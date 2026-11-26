@@ -684,11 +684,9 @@ def motore_avvia(path, cambio_campo="non cambiare"):
     if cambio_campo != "non cambiare":
         _imposta_partita(name, cambio_campo=cambio_campo)
     info = load_partite()[name]
-    avviati = []
-    for k, _ in PASSI:
-        if pannello.step_status(k, name, info)[0] in ("dafare", "errore"):
-            pannello.launch(k, name)
-            avviati.append(k)
+    avviati = [k for k, _ in PASSI if pannello.step_status(k, name, info)[0] in ("dafare", "errore")]
+    if avviati:
+        pannello.launch_unificato(avviati, name)
     return {"avviati": avviati, **motore_stato(path)}
 
 
@@ -866,9 +864,9 @@ def motore_azione(body):
         if "cambio_campo" in body:
             _imposta_partita(chiave, cambio_campo=body["cambio_campo"])
             info = load_partite()[chiave]
-        for k, _ in PASSI:
-            if pannello.step_status(k, chiave, info)[0] in ("dafare", "errore"):
-                pannello.launch(k, chiave)
+        mancanti = [k for k, _ in PASSI if pannello.step_status(k, chiave, info)[0] in ("dafare", "errore")]
+        if mancanti:
+            pannello.launch_unificato(mancanti, chiave)
     elif az == "sincronizza":
         start_sync(chiave)
     elif az == "cambio_campo":
@@ -3211,7 +3209,7 @@ def _distro():
 
 
 def aggiornamenti_stato(controlla=False):
-    return _distro().stato_api(controlla=controlla)
+    return _distro().stato_api(controlla=controlla, inst=os.path.dirname(HERE))
 
 
 def aggiornamenti_config(body):
@@ -3324,6 +3322,10 @@ def main():
     try:
         srv.serve_forever()
     finally:
+        try:
+            srv.server_close()
+        except OSError:
+            pass
         diario.scrivi({"tipo": "uscita"})
         telefono.TELEFONO.disattiva()        # il ricevitore del telefono non resta in ascolto a server spento
         PANCHINA.ferma()                     # e il tunnel della Panchina (cloudflared) non resta aperto da solo

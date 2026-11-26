@@ -112,7 +112,40 @@ def test_distro_stagioni_sicurezza():
         assert open(dvw, encoding="utf-8").read() == "dvw-intatto", "File .dvw toccato!"
         assert "B" in distro.leggi_json(st_cur)["squadre"]
         assert os.path.isdir(os.path.join(inst, "dv4-studio", "stagioni", "Coppa", "scout"))
-        print("OK  distro stagioni (aggiorna rose, crea scout/, preserva .dvw e stagioni locali)")
+
+        # Modifica locale di preferenze.json / stagione.json dopo l'aggiornamento:
+        # NON deve innescare un loop di aggiornamento sulla stessa release, ma una nuova release si'
+        pref = os.path.join(inst, "dv4-studio", "preferenze.json")
+        pref_rem = b'{"scout.videoMuto": true}'
+        with open(pref, "wb") as f:
+            f.write(b'{"scout.videoMuto": true, "locale": 1}')
+        man2 = {
+            "versione": "2026.11.26-1100",
+            "file": {
+                **man["file"],
+                "dv4-studio/preferenze.json": {"h": hashlib.sha256(pref_rem).hexdigest(), "n": len(pref_rem), "pack": "codice"},
+            },
+        }
+        inst2 = {"versione": "2026.11.26-1100", "file": dict(man2["file"])}
+        # Modifica locale anche su stagione.json
+        with open(st_cur, "w", encoding="utf-8") as f:
+            f.write('{"nome": "Serie B", "squadre": {"LOCAL": {}}}')
+        c2, t2, _, _ = distro.da_installare(inst, man2, inst2)
+        assert c2 == [] and t2 == [], f"Loop aggiornamento su file dati modificati localmente: {c2}, {t2}"
+
+        # Nuova release con preferenze.json cambiato: deve risultare da aggiornare
+        pref_rem2 = b'{"scout.videoMuto": false}'
+        man3 = {
+            "versione": "2026.11.26-1200",
+            "file": {
+                **man2["file"],
+                "dv4-studio/preferenze.json": {"h": hashlib.sha256(pref_rem2).hexdigest(), "n": len(pref_rem2), "pack": "codice"},
+            },
+        }
+        c3, _, _, _ = distro.da_installare(inst, man3, inst2)
+        assert c3 == ["dv4-studio/preferenze.json"], f"Nuova versione preferenze non rilevata: {c3}"
+
+        print("OK  distro stagioni e dati sync (niente loop locale, aggiorna su nuova release)")
     finally:
         distro.BACKUP = old_bk
         shutil.rmtree(tmp, ignore_errors=True)

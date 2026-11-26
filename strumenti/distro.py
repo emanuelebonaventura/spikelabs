@@ -26,6 +26,7 @@ uso:
 import datetime
 import fnmatch
 import hashlib
+import http.client
 import json
 import os
 import re
@@ -66,8 +67,15 @@ def salta(nome):
     return any(fnmatch.fnmatch(nome, s) for s in SALTA)
 
 
+DATI_SYNC = ("dv4-studio/tasti.json", "dv4-studio/impostazioni.json", "dv4-studio/preferenze.json")
+
+
 def _e_stagione(rel):
     return rel.startswith("dv4-studio/stagioni/") and rel.endswith("/stagione.json") and rel.count("/") == 3
+
+
+def _e_dati_sync(rel):
+    return _e_stagione(rel) or rel in DATI_SYNC
 
 
 def _riepilogo_stagioni(el):
@@ -236,14 +244,25 @@ def _gh_api(path, token="", method="GET", data=None, ctype="application/json", a
         raise RuntimeError(f"Connessione a GitHub non riuscita: {e.reason}") from e
 
 
-def _gh_download_asset(repo, asset_id, token, dest_path, timeout=120):
+def _gh_download_asset(repo, asset_id, token, dest_path, timeout=300, tentativi=3):
     url = f"https://api.github.com/repos/{repo}/releases/assets/{asset_id}"
     hdr = {"User-Agent": "SpikeLabs-Updater", "Accept": "application/octet-stream", "X-GitHub-Api-Version": "2022-11-28"}
     if token:
         hdr["Authorization"] = f"Bearer {token}"
-    req = urllib.request.Request(url, headers=hdr)
-    with _OPENER.open(req, timeout=timeout) as r, open(dest_path, "wb") as f:
-        shutil.copyfileobj(r, f, 1 << 18)
+    ultimo = None
+    for i in range(tentativi):
+        try:
+            req = urllib.request.Request(url, headers=hdr)
+            with _OPENER.open(req, timeout=timeout) as r, open(dest_path, "wb") as f:
+                shutil.copyfileobj(r, f, 1 << 18)
+            return
+        except (urllib.error.URLError, http.client.HTTPException, OSError) as e:
+            ultimo = e
+            if isinstance(e, urllib.error.HTTPError) and e.code in (401, 403, 404):
+                raise RuntimeError(f"GitHub HTTP {e.code} durante il download asset") from e
+            if i + 1 < tentativi:
+                time.sleep(2 * (i + 1))
+    raise RuntimeError(f"Download da GitHub non riuscito: {ultimo}") from ultimo
 
 
 def _gh_upload_asset(upload_url, name, src_path, token):
@@ -517,7 +536,8 @@ def pulisci(cartella):
 
 # ---------- ricevi ----------
 def trova_installazione(arg=None):
-    for p in (arg, config().get("installazione"), QUI if os.path.isfile(os.path.join(QUI, "dv4-studio", "studio.py")) else None):
+    qui_ok = QUI if os.path.isfile(os.path.join(QUI, "dv4-studio", "studio.py")) else None
+    for p in (arg, qui_ok, config().get("installazione")):
         if p and os.path.isfile(os.path.join(p, "dv4-studio", "studio.py")):
             return os.path.abspath(p)
     try:
@@ -578,6 +598,10 @@ def da_installare(inst, man, installato, cartella_file=None):
         if rel.startswith("App telefono/"):
             alt = os.path.join(inst, "spikelabs-camera", os.path.basename(rel))
             if os.path.isfile(alt) and os.path.getsize(alt) == x["n"] and impronta(alt) == x["h"]:
+                continue
+        if _e_dati_sync(rel) and os.path.isfile(p):
+            prec = installato.get("file", {}).get(rel, {})
+            if prec.get("h") == x["h"]:
                 continue
         if cartella_file is not None:
             blob = os.path.join(cartella_file, x["h"][:2], x["h"])
@@ -657,11 +681,13 @@ def aggiorna(repo=None, cartella=None, inst=None, si=False, avvio=False):
     dom = Domande(si)
     tipo, val = sorgente(repo, cartella)
     inst = trova_installazione(inst)
-    if not inst:
-        if avvio:
-            return 1
-        dom.avvisa("Aggiornamento SpikeLabs", "Cartella di installazione di SpikeLabs non trovata.", True)
+    def fallisci(msg, silenzioso=False):
+        scrivi_json(ESITO_FILE, {"ok": False, "quando": time.strftime("%H:%M:%S"), "msg": msg})
+        if not silenzioso:
+            dom.avvisa("Aggiornamento SpikeLabs", msg, True)
         return 1
+    if not inst:
+        return fallisci("Cartella di installazione di SpikeLabs non trovata.", silenzioso=avvio)
     installato = leggi_json(os.path.join(inst, "versione.json"), {}) or {}
 
     if tipo == "github":
@@ -676,19 +702,13 @@ def aggiorna(repo=None, cartella=None, inst=None, si=False, avvio=False):
         try:
             rel, man, rel_pesanti = _gh_ultima_release(val, token)
         except Exception as e:
-            if not avvio:
-                dom.avvisa("Aggiornamento SpikeLabs", str(e), True)
-            return 1
+            return fallisci(str(e), silenzioso=avvio)
         if not man:
-            if not avvio:
-                dom.avvisa("Aggiornamento SpikeLabs", f"Nessuna versione pubblicata su {val}.", True)
-            return 1
+            return fallisci(f"Nessuna versione pubblicata su {val}.", silenzioso=avvio)
         if avvio and installato.get("versione", "") >= man["versione"]:
             return 0
         if server_acceso():
-            if not avvio:
-                dom.avvisa("Aggiornamento SpikeLabs", "SpikeLabs è in esecuzione: chiuderlo con ⏻ Esci e ripetere.", True)
-            return 1
+            return fallisci("SpikeLabs è in esecuzione: chiuderlo con ⏻ Esci e ripetere.", silenzioso=avvio)
         copia, togli, modello_locale, _ = da_installare(inst, man, installato, cartella_file=None)
         if not copia and not togli:
             scrivi_json(os.path.join(inst, "versione.json"), man)
@@ -725,6 +745,8 @@ def aggiorna(repo=None, cartella=None, inst=None, si=False, avvio=False):
                     a_cod = next((a for a in rel.get("assets", []) if a["name"] == "codice.zip"), None)
                     if not a_cod:
                         raise RuntimeError("Asset codice.zip mancante nella release")
+                    if sys.stdout:
+                        print(f"Scaricamento codice.zip ({mb(a_cod.get('size', 0))})…", flush=True)
                     zpath = os.path.join(tmp, "codice.zip")
                     _gh_download_asset(val, a_cod["id"], token, zpath)
                     zf = zipfile.ZipFile(zpath, "r")
@@ -745,6 +767,8 @@ def aggiorna(repo=None, cartella=None, inst=None, si=False, avvio=False):
                                 aid = pesanti_assets.get(pack)
                                 if not aid:
                                     raise RuntimeError(f"Asset pesante mancante: {pack} ({r})")
+                                if sys.stdout:
+                                    print(f"Scaricamento {os.path.basename(r)} ({mb(meta['n'])})…", flush=True)
                                 bpath = os.path.join(tmp, pack)
                                 _gh_download_asset(val, aid, token, bpath)
                                 scaricati_pesanti[pack] = bpath
@@ -759,8 +783,12 @@ def aggiorna(repo=None, cartella=None, inst=None, si=False, avvio=False):
             finally:
                 shutil.rmtree(tmp, ignore_errors=True)
 
-        msg = _applica_piano(inst, man, installato, copia, togli, modello_locale, scarica_e_scrivi)
+        try:
+            msg = _applica_piano(inst, man, installato, copia, togli, modello_locale, scarica_e_scrivi)
+        except Exception as e:
+            return fallisci(f"Aggiornamento non riuscito: {e}", silenzioso=False)
         salva_config(tipo="github", repo=val, installazione=inst)
+        scrivi_json(ESITO_FILE, {"ok": True, "quando": time.strftime("%H:%M:%S"), "msg": msg})
         dom.avvisa("Aggiornamento SpikeLabs", msg)
         return 0
 
@@ -870,9 +898,9 @@ def _attendi_chiusura(sec=15.0):
 
 
 # ---------- API per SpikeLabs (Preferenze → Aggiornamenti) ----------
-def stato_api(controlla=False):
+def stato_api(controlla=False, inst=None):
     tipo, val = sorgente()
-    inst = trova_installazione() or QUI
+    inst = trova_installazione(inst) or QUI
     loc = leggi_json(os.path.join(inst, "versione.json"), {}) or {}
     tok, fonte_tok = github_token()
     bks = sorted(n[9:] for n in (os.listdir(BACKUP) if os.path.isdir(BACKUP) else []) if n.startswith("prima di "))
@@ -881,6 +909,7 @@ def stato_api(controlla=False):
         "tipo": tipo,
         "repo": val if tipo == "github" else (config().get("repo") or REPO_DEF),
         "cartella": val if tipo == "cartella" else (config().get("cartella") or ""),
+        "installazione": inst,
         "token_stato": fonte_tok,
         "versione_locale": loc.get("versione") or "",
         "data_locale": loc.get("data") or "",
@@ -901,6 +930,7 @@ def stato_api(controlla=False):
                     "pc": man.get("pc", ""), "nota": man.get("nota", ""),
                     "url": rel.get("html_url", ""),
                     "da_aggiornare": len(copia), "da_rimuovere": len(togli),
+                    "file": copia[:15],
                     "modello_locale": bool(mod),
                     "disponibile": bool(copia or togli),
                 }
@@ -912,6 +942,7 @@ def stato_api(controlla=False):
                     "versione": man.get("versione", ""), "data": man.get("data", ""),
                     "pc": man.get("pc", ""), "nota": man.get("nota", ""),
                     "da_aggiornare": len(copia), "da_rimuovere": len(togli),
+                    "file": copia[:15],
                     "assenti": len(ass), "modello_locale": bool(mod),
                     "disponibile": bool(copia or togli),
                 }
@@ -958,11 +989,14 @@ def main(argv):
         inst = trova_installazione(opz("--installazione")) or QUI
         if not _attendi_chiusura(15.0):
             scrivi_json(ESITO_FILE, {"ok": False, "quando": time.strftime("%H:%M:%S"), "msg": "Il server non si è chiuso in tempo."})
+            _riavvia_app(inst)
             return 1
         try:
             rc = aggiorna(opz("--repo"), opz("--cartella"), inst, si=True)
-            scrivi_json(ESITO_FILE, {"ok": rc == 0, "quando": time.strftime("%H:%M:%S"),
-                                     "msg": "Aggiornamento completato." if rc == 0 else "Aggiornamento non riuscito."})
+            if rc != 0:
+                prec = leggi_json(ESITO_FILE) or {}
+                if prec.get("ok", True):
+                    scrivi_json(ESITO_FILE, {"ok": False, "quando": time.strftime("%H:%M:%S"), "msg": "Aggiornamento non riuscito."})
         except Exception as e:
             scrivi_json(ESITO_FILE, {"ok": False, "quando": time.strftime("%H:%M:%S"), "msg": str(e)})
         _riavvia_app(inst)

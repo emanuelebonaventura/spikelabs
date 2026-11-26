@@ -99,13 +99,15 @@ function disegnaAggiornamenti() {
     : s.token_stato === "salvato" ? "Token salvato su questo PC"
       : s.token_stato === "env" ? "Da variabile d'ambiente"
         : "Nessun token (necessario per repo privato sul portatile)";
+  const listaFile = (rem && rem.file && rem.file.length)
+    ? `<div class="small" style="margin-top:4px">${rem.file.map((f) => `<code>${esc(f)}</code>`).join(" · ")}${rem.da_aggiornare > rem.file.length ? ` … (+${rem.da_aggiornare - rem.file.length})` : ""}</div>` : "";
   const statoRem = s.errore ? `<div class="small err">${esc(s.errore)}</div>`
     : !rem ? `<span class="small">Premere «Controlla ora» per verificare se esiste una nuova versione.</span>`
       : rem.disponibile
-        ? `<div><b>Nuova versione disponibile: ${esc(rem.versione)}</b> (${rem.da_aggiornare} file da aggiornare${rem.da_rimuovere ? `, ${rem.da_rimuovere} da rimuovere` : ""})${rem.nota ? `<div class="small">Nota: ${esc(rem.nota)}</div>` : ""}</div>`
+        ? `<div><b>Nuova versione disponibile: ${esc(rem.versione)}</b> (${rem.da_aggiornare} file da aggiornare${rem.da_rimuovere ? `, ${rem.da_rimuovere} da rimuovere` : ""})${rem.nota ? `<div class="small">Nota: ${esc(rem.nota)}</div>` : ""}${listaFile}</div>`
         : `<div class="small ok">SpikeLabs è già aggiornato alla versione <b>${esc(rem.versione)}</b>.</div>`;
   const bk = (s.backup || []).length ? s.backup[s.backup.length - 1] : "";
-  const esitoPrec = s.ultimo_esito ? `<div class="small" style="margin-top:6px">Ultimo aggiornamento (${esc(s.ultimo_esito.quando || "")}): ${esc(s.ultimo_esito.msg || "")}</div>` : "";
+  const esitoPrec = s.ultimo_esito ? `<div class="small ${s.ultimo_esito.ok === false ? "err" : ""}" style="margin-top:6px">Ultimo aggiornamento (${esc(s.ultimo_esito.quando || "")}): ${esc(s.ultimo_esito.msg || "")}</div>` : "";
   const lav = PF.aggLav || { stato: "pronto", righe: [] };
   const lavHtml = lav.righe && lav.righe.length
     ? `<pre class="pf-log ${lav.stato === "errore" ? "err" : ""}">${esc(lav.righe.join("\n"))}</pre>` : "";
@@ -118,7 +120,7 @@ function disegnaAggiornamenti() {
       <div class="pf-r">
         <div class="pf-l">
           <b>Versione installata: ${esc(s.versione_locale || "non registrata")}</b>
-          <span class="small">Canale attivo: ${s.tipo === "github" ? `GitHub Releases (<code>${esc(s.repo || "")}</code>)` : `Cartella (${esc(s.cartella || "-")})`}</span>
+          <span class="small">Canale attivo: ${s.tipo === "github" ? `GitHub Releases (<code>${esc(s.repo || "")}</code>)` : `Cartella (${esc(s.cartella || "-")})`}${s.installazione ? ` · Cartella: <code>${esc(s.installazione)}</code>` : ""}</span>
           ${esitoPrec}
         </div>
         <div class="pf-c" style="gap:8px">
