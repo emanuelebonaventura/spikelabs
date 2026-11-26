@@ -541,6 +541,10 @@ def da_installare(inst, man, installato, cartella_file=None):
         p = os.path.join(inst, *rel.split("/"))
         if os.path.isfile(p) and os.path.getsize(p) == x["n"] and impronta(p) == x["h"]:
             continue
+        if rel.startswith("App telefono/"):
+            alt = os.path.join(inst, "spikelabs-camera", os.path.basename(rel))
+            if os.path.isfile(alt) and os.path.getsize(alt) == x["n"] and impronta(alt) == x["h"]:
+                continue
         if cartella_file is not None:
             blob = os.path.join(cartella_file, x["h"][:2], x["h"])
             if not (os.path.isfile(blob) and os.path.getsize(blob) == x["n"]):
