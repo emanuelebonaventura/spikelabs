@@ -1,0 +1,133 @@
+/* Il tabellino è un foglio A4 verticale solo: stesse misure e stesso ordine di DataVolley 4.
+ * In pagina si vede com'è, e la stampa esce in una pagina sola. */
+.tab { height: calc(100% - 56px); overflow: auto; padding: 10px 0 40px; }
+.setbar { display: flex; gap: 6px; justify-content: center; margin: 4px 0 12px; flex-wrap: wrap; }
+.setbar .chip { font-size: 13px; padding: 5px 14px; border-radius: 20px; }
+.setbar .chip.on { background: var(--sec-cont); color: var(--on-sec-cont); border-color: transparent; font-weight: 600; }
+
+.foglio {
+  width: 210mm; min-height: 297mm; margin: 0 auto; padding: 8mm 7mm;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 4px;
+  font-family: "Segoe UI Variable Text", "Segoe UI", sans-serif; font-size: 7.2pt; line-height: 1.25;
+  font-variant-numeric: tabular-nums; color: var(--fg);
+}
+
+/* ---------------------------------------------------------------- testa */
+.testa { display: grid; grid-template-columns: 1fr 86mm; gap: 6mm; margin-bottom: 3mm; }
+.testa .comp { font-size: 8.5pt; font-weight: 700; }
+.testa .gio { color: var(--muted); }
+.testa .tit { font-size: 13pt; font-weight: 700; margin: 1mm 0 2mm; }
+.testa .info { display: grid; grid-template-columns: 18mm 26mm 18mm 26mm; gap: 0 2mm; align-items: baseline; }
+.testa .info .et { color: var(--muted); }
+.testa .info .va { border-bottom: 1px solid var(--line-soft); min-height: 3.6mm; }
+.testa .sq { display: flex; align-items: baseline; gap: 4mm; }
+.testa .sq .nome { flex: 1; font-size: 9pt; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.testa .sq .nome.casa { color: var(--home); } .testa .sq .nome.osp { color: var(--away); }
+.testa .sq b { font-size: 12pt; }
+table.setset { width: 100%; border-collapse: collapse; margin-top: 2mm; }
+table.setset th { color: var(--muted); font-weight: 600; text-align: center; border-bottom: 1px solid var(--line); padding: 0 1mm; }
+table.setset td { text-align: center; padding: 0 1mm; }
+table.setset .c { color: var(--muted); }
+table.setset .fin { font-weight: 700; }
+table.setset tfoot td { border-top: 1px solid var(--line); font-weight: 700; }
+
+/* ---------------------------------------------------------------- squadre */
+.squadra { margin-bottom: 2.5mm; }
+/* griglia a tabella: ogni cella con il suo bordo, gruppi (Set, Punti, Battuta…) staccati da un bordo pieno */
+table.tb { width: 100%; border-collapse: collapse; border: 1px solid var(--line); }
+table.tb th, table.tb td { padding: 0.35mm 0.9mm; text-align: center; white-space: nowrap; border: 1px solid #ffffff24; }
+table.tb thead tr.g th { font-size: 6.4pt; color: var(--accent); letter-spacing: .3px; font-weight: 700;
+  background: #9f86ff1f; border-bottom: 1px solid var(--line); text-transform: uppercase; }
+table.tb thead tr.h th { font-size: 6.4pt; color: var(--muted); font-weight: 600; background: #ffffff0a;
+  border-bottom: 1.5px solid var(--line); }
+table.tb .nm { text-align: left; }
+table.tb th.sqnome { font-size: 8pt; font-weight: 700; }
+table.tb th.sqnome.casa { color: var(--home); } table.tb th.sqnome.osp { color: var(--away); }
+table.tb td.n { width: 6mm; color: var(--muted); text-align: right; }
+table.tb td.fl { width: 3mm; color: var(--accent); text-align: center; font-weight: 700; }
+table.tb td.nm { width: 36mm; overflow: hidden; text-overflow: ellipsis; }
+table.tb .st { width: 5mm; text-align: center; color: var(--muted); }
+table.tb td.st.tit { color: var(--fg); font-weight: 700; }
+table.tb td.st.ent { color: var(--accent); font-weight: 700; }
+table.tb tbody tr:nth-child(even) { background: #ffffff09; }
+table.tb .sep { border-left: 1.5px solid var(--line); }
+table.tb .b { font-weight: 700; }
+table.tb .pf { color: var(--muted); }
+table.tb tfoot tr.tot td { border-top: 1.5px solid var(--line); font-weight: 700; background: #ffffff0d; }
+table.tb tfoot tr.pv td { color: var(--muted); font-size: 6.2pt; padding-top: 1mm; }
+table.tb tfoot tr.setrow td { color: var(--muted); }
+table.tb tfoot tr.setrow td.b { color: var(--fg); font-weight: 600; }
+.panchina { display: flex; gap: 10mm; color: var(--muted); padding: 0.6mm 0 0 0.8mm; }
+.panchina i { font-style: normal; opacity: .75; margin-right: 1.5mm; }
+
+/* ---------------------------------------------------------------- riepiloghi in fondo */
+.fondo { display: grid; grid-template-columns: 1fr 1.25fr 1fr; gap: 3mm; margin-top: 2mm;
+  border-top: 1px solid var(--line); padding-top: 2mm; }
+.fondo .bl { min-width: 0; }
+.fondo .tit2 { font-size: 7pt; font-weight: 700; margin-bottom: 1mm; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fondo .tit2.casa { color: var(--home); } .fondo .tit2.osp { color: var(--away); }
+.fondo .sotto { color: var(--muted); font-size: 6.4pt; margin-bottom: 0.6mm; }
+.trio { display: grid; grid-template-columns: 22mm 1fr; gap: 2mm; align-items: start; }
+table.mini { width: 100%; border-collapse: collapse; }
+table.mini th { font-size: 6.2pt; color: var(--muted); font-weight: 600; text-align: right; padding: 0.2mm 0.8mm; border-bottom: 1px solid var(--line-soft); }
+table.mini td { padding: 0.2mm 0.8mm; text-align: right; }
+table.mini td:first-child, table.mini th:first-child { text-align: left; }
+table.mini .c { text-align: center; color: var(--muted); }
+table.mini .b { font-weight: 700; }
+table.mini .su { color: #7ee2a8; } table.mini .giu { color: var(--bad); }
+table.mini tr.nota td { color: var(--muted); font-size: 6.2pt; padding-bottom: 1mm; }
+table.rotaz th { text-align: center; }
+table.duo th, table.duo td { text-align: center; }
+table.duo .mid { border-left: 1px solid var(--line); }
+.fondo .bl.att { margin-bottom: 0.5mm; }
+.attacchi { display: grid; gap: 1.5mm; }
+.piede { display: flex; justify-content: space-between; gap: 4mm; color: var(--muted); font-size: 6pt; margin-top: 2mm;
+  border-top: 1px solid var(--line-soft); padding-top: 1mm; }
+
+/* stessa griglia anche per la tabella dei set e i riepiloghi */
+table.setset, table.mini { border: 1px solid var(--line); }
+table.setset th, table.setset td, table.mini th, table.mini td { border: 1px solid #ffffff24; padding: 0.3mm 1mm; }
+table.setset thead th, table.mini thead th { background: #ffffff0a; }
+table.mini tr.nota td { border-top: 0; }
+
+/* ---------------------------------------------------------------- stampa: una pagina sola */
+@page { size: A4 portrait; margin: 0; }
+@media print {
+  .no-print, .top, .setbar { display: none !important; }
+  html, body { background: #fff; margin: 0; padding: 0; height: auto; overflow: visible; }
+  .foglio { break-inside: avoid; }
+  .tab { height: auto; overflow: visible; padding: 0; }
+  .foglio { width: 210mm; min-height: 0; height: 297mm; margin: 0; padding: 7mm;
+    background: #fff; color: #111; border: 0; border-radius: 0; page-break-after: avoid; overflow: hidden; }
+  .foglio, .foglio * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .testa .gio, .testa .info .et, table.setset th, table.setset .c, table.tb td.n, table.tb .st,
+  table.tb .pf, table.tb thead tr.h th, table.tb tfoot tr.pv td, table.tb tfoot tr.setrow td,
+  .panchina, .fondo .sotto, table.mini th, table.mini .c, table.mini tr.nota td, .piede { color: #555; }
+  table.tb thead tr.g th { color: #111; }
+  table.tb th.sqnome.casa, table.tb th.sqnome.osp, .fondo .tit2.casa, .fondo .tit2.osp,
+  .testa .sq .nome.casa, .testa .sq .nome.osp, table.duo th.sqn.casa, table.duo th.sqn.osp { color: #111; }
+  table.tb tbody tr:nth-child(even) { background: #f3f3f3; }
+  table.tb th, table.tb td { border-color: #c8c8c8; }
+  table.tb { border-color: #555; }
+  table.tb thead tr.g th { background: #e4e4e4; color: #111; }
+  table.tb thead tr.h th { background: #f0f0f0; }
+  table.tb tfoot tr.tot td { background: #e9e9e9; }
+  table.tb td.st.tit { color: #111; } table.tb td.st.ent { color: #111; }
+  table.tb .sep { border-left-color: #555; }
+  table.mini th, table.setset th { border-color: #bbb; }
+  table.tb thead tr.h th, table.tb tfoot tr.tot td { border-top-color: #555; border-bottom-color: #555; }
+  table.setset tfoot td, .fondo, .piede { border-color: #888; }
+  table.mini .su, table.mini .giu { color: #111; }
+  table.tb tfoot tr.setrow td.b, table.tb .b { color: #111; }
+}
+
+.legenda { color: var(--muted); font-size: 6pt; margin-top: 1mm; }
+@media print {
+  .legenda { color: #555; }
+  table.setset, table.mini { border-color: #555; }
+  table.setset th, table.setset td, table.mini th, table.mini td { border-color: #c8c8c8; }
+  table.setset thead th, table.mini thead th { background: #f0f0f0; }
+}
+
+/* dentro la Rilevazione: solo la scelta del set e il foglio */
+body.incorporato header.top { display: none; }

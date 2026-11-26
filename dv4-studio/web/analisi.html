@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Analisi · SpikeLabs</title>
+<link rel="stylesheet" href="/web/style.css">
+<link rel="stylesheet" href="/web/montaggi.css">
+<link rel="stylesheet" href="/web/analisi.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">Spike<b>Labs</b></div>
+  <div id="nav"></div>
+  <div class="grow"></div>
+  <span id="titolo" class="small"></span>
+  <label class="small">Stagione <select id="sel-stagione"></select></label>
+  <button id="btn-help" class="ghost icon" title="Legenda">?</button>
+</header>
+
+<!-- schermata iniziale: le analisi salvate della stagione -->
+<main id="menu" class="sv-menu hidden">
+  <div class="rv-testa">
+    <div><h2>Analisi</h2>
+      <p class="small">Stagione <b id="sv-stagione"></b>. Selezione dei file della stagione, poi apertura di un'analisi salvata o creazione di una nuova, applicata ai file selezionati. Ogni file è una voce (scout e versione sync sono due file).</p></div>
+  </div>
+  <div class="sv-due">
+    <section class="sv-col sv-col-p">
+      <h3>1 · Partite</h3>
+      <div id="sv-partite"></div>
+    </section>
+    <section class="sv-col">
+      <h3>2 · Analisi</h3>
+      <p class="small sv-nota">Modelli di filtro salvati nella stagione: filtro, foglio e opzioni. Non contengono partite né squadra: si applicano ai file selezionati a sinistra.</p>
+      <div class="sv-col-t"><input type="text" id="sv-cerca" placeholder="Cerca per nome, squadra, filtro…"><button id="sv-foglio" title="Incolla le immagini delle analisi salvate nel Foglio Gara (Excel)">Foglio Gara…</button><button class="primary" id="sv-nuova">+ Nuova analisi</button></div>
+      <div id="sv-elenco"></div>
+    </section>
+  </div>
+</main>
+
+<div id="lavoro" class="sv-lavoro hidden">
+<div class="sv-bar">
+  <button id="sv-indietro" title="Torna all'elenco delle analisi salvate">← Analisi salvate</button>
+  <b id="sv-nome"></b><span id="sv-stato" class="small"></span>
+  <div class="grow"></div>
+  <button id="sv-salva" class="primary" title="Salva le modifiche di questa analisi">Salva</button>
+  <button id="sv-salvacome" title="Salva come nuova analisi, con un altro nome">Salva come…</button>
+</div>
+<main class="mont an">
+  <!-- filtro comune a tutti i fogli -->
+  <section class="left">
+    <h3>Squadra</h3>
+    <div class="box">
+      <select id="f-squadra"></select>
+      <div class="tools-min"><button id="b-alias" title="La stessa squadra con nomi diversi nelle stagioni">Squadre con più nomi…</button></div>
+      <div id="f-chi" class="chips"></div>
+    </div>
+
+    <h3>Partite <span class="small" id="n-partite"></span></h3>
+    <div class="box">
+      <div class="tools-min"><button id="p-cambia" title="Selezione di altri file della stagione">Cambia i file…</button><button id="p-tutte">Tutte</button><button id="p-nessuna">Nessuna</button></div>
+      <div class="small p-nota" id="p-nota"></div>
+      <div id="partite" class="partite"></div>
+    </div>
+
+    <h3>Filtro</h3>
+    <div class="box">
+      <div class="f">Fondamentale<div id="f-skill" class="chips"></div></div>
+      <div class="f" id="f-fatt-box" title="Vale per attacchi e alzate (per l'alzata conta l'attacco che segue)">Attacco e alzata<div id="f-fatt" class="chips"></div></div>
+      <div class="f">Valutazione<div id="f-eval" class="chips"></div></div>
+      <div class="f">Tipo di palla<div id="f-tipo" class="chips"></div></div>
+      <div class="f">Colpo<div id="f-est" class="chips"></div></div>
+      <div class="f">Fase<div id="f-fase" class="chips"></div></div>
+      <div class="f">Ricezione dello scambio<div id="f-ric" class="chips"></div></div>
+      <div class="f">Rotazione <span class="small">(palleggiatore in P…)</span><div id="f-rot" class="chips"></div></div>
+      <div class="f">Set<div id="f-set" class="chips"></div></div>
+      <div class="f">Punteggio <span class="small">(punti della squadra che esegue)</span>
+        <div class="due2"><input type="number" id="f-pda" min="0" max="40" placeholder="da"><span class="small">–</span><input type="number" id="f-pa" min="0" max="40" placeholder="a"></div></div>
+      <div class="f">Giocatori<div id="f-giocatori" class="chips lista"></div></div>
+      <div class="f">Combinazione / chiamata<div id="f-combo" class="chips lista"></div></div>
+      <div class="f">Regole sui codici <span class="small">(es. attacchi con "Stesso possesso, prima: R+|R#" o "Codice precedente: *14E")</span><div id="f-regole"></div></div>
+      <div class="tools-min"><button id="f-azzera">Azzera il filtro</button></div>
+    </div>
+  </section>
+
+  <section class="center an-center">
+    <div class="an-bar">
+      <div class="seg" id="fogli">
+        <button data-f="tabella" class="on">Tabella</button><button data-f="zone">Zone</button><button data-f="direzioni">Direzioni</button><button data-f="coni">Coni</button>
+        <button data-f="combinazioni">Combinazioni</button><button data-f="basi">Basi</button>
+      </div>
+      <div id="opz" class="an-opz"></div>
+      <div class="grow"></div>
+      <span class="small" id="n-azioni"></span>
+      <button id="b-excel" title="I numeri del foglio in un file per Excel">⬇ Excel</button>
+      <button id="b-stampa" title="Stampa del foglio o salvataggio in PDF">🖨 Stampa / PDF</button>
+    </div>
+    <div id="stampa-tit" class="solo-stampa"></div>
+    <div id="foglio" class="foglio"></div>
+
+    <!-- azioni della cella cliccata -->
+    <div id="det" class="det hidden">
+      <div class="det-head"><b id="det-tit"></b><span class="small" id="det-n"></span><div class="grow"></div>
+<button id="det-x" title="Chiudi">✕</button></div>
+      <div class="det-body">
+        <div class="det-video"><video id="video" preload="auto" controls></video><div class="small" id="v-msg"></div></div>
+        <div id="det-elenco" class="elenco"></div>
+      </div>
+    </div>
+  </section>
+</main>
+</div>
+
+<div id="help" class="modal hidden"><div class="card" style="max-width:820px;max-height:86vh;overflow:auto">
+  <h2>Analisi</h2>
+  <p class="note">Il filtro a sinistra vale per tutti i fogli. Clic su una cella, una zona o un campetto: elenco delle azioni e video.</p>
+  <table class="grid">
+    <tr><td><b>Eff</b></td><td>
+      Battuta (# − =) / tot · Ricezione (# + − / − =) / tot · Attacco (# − / − =) / tot · Muro (# − / − =) / tot ·
+      Difesa (# + − =) / tot · Alzata (# − =) / tot · Free ball (# + − =) / tot</td></tr>
+    <tr><td><b>Ind</b></td><td>indice: media dei pesi delle valutazioni (tabella PesiVot della stagione, la stessa di DataVolley 4). Pesi predefiniti: Battuta / 8, − 4, + 7, # 10 · Ricezione = −3, / −3, − −1, + 7, # 10 · Attacco − 5, + 5, # 10 · Muro, Difesa, Free ball # 10 · Alzata + 7, # 10</td></tr>
+    <tr><td><b>Pos%</b></td><td>(# + +) / tot</td></tr>
+    <tr><td><b>#%</b></td><td># / tot (per l'attacco: palle a terra)</td></tr>
+    <tr><td><b>Fase</b></td><td>cambio palla = azione della squadra in ricezione · break = azione della squadra in battuta</td></tr>
+    <tr><td><b>Attacco</b></td><td>dopo ricezione = primo attacco dello scambio della squadra in ricezione · contrattacco = tutti gli altri</td></tr>
+    <tr><td><b>Colpo</b></td><td>tipo esteso dell'attacco: forte (H), piazzato (P), pallonetto (T). Nelle direzioni: forte = linea dritta, piazzato = zig-zag, pallonetto = arco tratteggiato; le traiettorie ricavate dalle zone sono più sottili, con il punto di arrivo vuoto</td></tr>
+    <tr><td><b>Zone</b></td><td>quattro valori a scelta per zona (colpi, %, Eff, #%, break point vinti e persi…). Più scuro = più colpi. Con "un campo per rotazione" i campetti sono disposti come le posizioni in campo: P4 P3 P2 sopra, P5 P6 P1 sotto</td></tr>
+    <tr><td><b>Break point</b></td><td>vinti = azioni della squadra in battuta in scambi vinti · persi = in scambi persi</td></tr>
+    <tr><td><b>Coni</b></td><td>attacco: da posto 4 (e 7, 5) e da posto 2 (e 9, 1) sette settori, 1 lungo linea … 7 diagonale stretta; dal centro (3, 8, pipe) 1 e 7 ai lati vicino a rete, 8 dietro il muro, 2-6 in fondo da sinistra a destra. Il cono si ricava dal punto di arrivo (o dalla zona, se il punto manca). Battuta: le zone di arrivo, un campetto per zona di partenza</td></tr>
+    <tr><td><b>Basi</b></td><td>alzate con chiamata del palleggiatore: per ogni chiamata la % di palle a F (front), C (centro), B (back), P (pipe), S (palleggiatore) e il #% dell'attacco che segue</td></tr>
+  </table>
+  <div class="row-actions"><div class="grow"></div><button class="primary" onclick="$('#help').classList.add('hidden')">Chiudi</button></div>
+</div></div>
+<div id="dlg" class="modal hidden"><div class="card" id="dlg-card" style="max-width:760px;max-height:86vh;overflow:auto"></div></div>
+<div id="toast" class="toast hidden"></div>
+<script src="/web/comune.js"></script>
+<script src="/web/scout-engine.js"></script>
+<script src="/web/tasti.js"></script>
+<script src="/web/regole.js"></script>
+<script src="/web/analisi.js"></script>
+</body>
+</html>

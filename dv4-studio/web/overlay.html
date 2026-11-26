@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<title>Overlay punteggio · SpikeLabs</title>
+<!-- Sorgente Browser di OBS: http://127.0.0.1:8765/overlay (1920x1080, sfondo trasparente).
+     Punteggio e impostazioni arrivano dalla Rilevazione aperta (/api/overlay). -->
+<style>
+  :root {
+    --fondo: rgba(20, 19, 22, .94); --riga: rgba(255, 255, 255, .07); --testo: #f3eff4; --tenue: #b9b2bf;
+    --viola: #9f86ff; --viola-c: #4b21bd; --oro: #ffd166;
+  }
+  html, body { margin: 0; background: transparent; overflow: hidden; }
+  body { width: 100vw; height: 100vh; font-family: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif; color: var(--testo); }
+  #ov { position: absolute; transform-origin: top left; display: flex; flex-direction: column; gap: 6px; transition: opacity .35s; }
+  #ov.nascosto { opacity: 0; }
+  #ov.tl { left: 48px; top: 40px; transform-origin: top left; }
+  #ov.tr { right: 48px; top: 40px; transform-origin: top right; align-items: flex-end; }
+  #ov.bl { left: 48px; bottom: 40px; transform-origin: bottom left; flex-direction: column-reverse; }
+  #ov.br { right: 48px; bottom: 40px; transform-origin: bottom right; align-items: flex-end; flex-direction: column-reverse; }
+  #ov.tc { left: 50%; top: 40px; transform-origin: top center; align-items: center; }
+  #ov.bc { left: 50%; bottom: 40px; transform-origin: bottom center; align-items: center; flex-direction: column-reverse; }
+  .bug { display: grid; grid-template-columns: auto auto auto; background: var(--fondo); border-radius: 14px; overflow: hidden;
+    box-shadow: 0 6px 24px rgba(0, 0, 0, .35); font-variant-numeric: tabular-nums; }
+  .sq { display: contents; }
+  .nome { display: flex; align-items: center; gap: 12px; padding: 0 18px 0 0; height: 56px; font-size: 28px; font-weight: 650;
+    letter-spacing: .02em; white-space: nowrap; }
+  .sq + .sq .nome, .sq + .sq .set, .sq + .sq .pt { border-top: 1px solid var(--riga); }
+  .barra { width: 8px; align-self: stretch; }
+  .batte { width: 12px; height: 12px; border-radius: 50%; background: var(--oro); box-shadow: 0 0 10px var(--oro); visibility: hidden; margin-left: 4px; }
+  .batte.on { visibility: visible; }
+  .set { display: grid; place-items: center; min-width: 46px; padding: 0 4px; background: rgba(75, 33, 189, .55); font-size: 28px; font-weight: 600; color: #e7deff; }
+  .pt { display: grid; place-items: center; min-width: 70px; padding: 0 12px; font-size: 36px; font-weight: 750; }
+  .pt.lampo { animation: lampo .9s ease-out; }
+  @keyframes lampo { 0% { background: var(--viola); color: #1a0056; } 100% { background: transparent; } }
+  .info { display: flex; gap: 8px; align-items: center; font-size: 19px; font-weight: 600; }
+  .chip { background: var(--fondo); border-radius: 10px; padding: 5px 12px; white-space: nowrap; }
+  .chip.set-n { background: var(--viola-c); color: #e7deff; letter-spacing: .04em; text-transform: uppercase; }
+  .chip.parz { color: var(--tenue); font-variant-numeric: tabular-nums; }
+  .chip.parz b { color: var(--testo); font-weight: 700; }
+  .chip.avviso { background: var(--oro); color: #241a00; text-transform: uppercase; letter-spacing: .05em; }
+  .hidden { display: none !important; }
+  /* ?prova = anteprima su uno sfondo che imita la ripresa (in OBS lo sfondo resta trasparente) */
+  body.prova { background: linear-gradient(180deg, #3d4a5c 0%, #6b5a45 55%, #a0794f 100%); }
+</style>
+</head>
+<body>
+<div id="ov" class="tl hidden">
+  <div class="bug" id="bug"></div>
+  <div class="info" id="info"></div>
+</div>
+<script>
+"use strict";
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const QS = new URLSearchParams(location.search);
+if (QS.has("prova")) document.body.classList.add("prova");
+// da un altro PC si passa dal tunnel della Panchina: la chiave dell'indirizzo vale anche per i dati
+const API = "/api/overlay" + (QS.get("k") ? "?k=" + encodeURIComponent(QS.get("k")) : "");
+const O = { v: -1, prec: null, toFino: 0, toSq: "", toTimer: 0 };
+
+/* set point / match point: chi è avanti e arriva a quota − 1 vince il set con il punto seguente */
+function avviso(st) {
+  if (st.finished || !st.set) return "";
+  const quota = st.set === 5 ? 15 : 25, s = st.score;
+  for (const t of ["*", "a"]) {
+    const o = t === "*" ? "a" : "*";
+    if (s[t] >= quota - 1 && s[t] > s[o]) return (st.setsWon[t] === 2 ? "Match point " : "Set point ") + nome(st, t);
+  }
+  return "";
+}
+function nome(st, t) {
+  const q = st.squadre[t] || {};
+  return (st.cfg.nomi === "nome" ? q.nome : q.sigla || q.nome) || (t === "*" ? "Casa" : "Ospite");
+}
+function disegna(st) {
+  const cfg = st.cfg || {};
+  const ov = $("#ov");
+  ov.className = (cfg.pos || "tl") + (cfg.visibile === false ? " nascosto" : "");
+  const sc = Number(cfg.scala) || 1;
+  ov.style.transform = (cfg.pos === "tc" || cfg.pos === "bc" ? "translateX(-50%) " : "") + `scale(${sc})`;
+  const ordine = cfg.ordine === "lati" ? [st.sx, st.sx === "*" ? "a" : "*"] : ["*", "a"];
+  const p = O.prec;
+  $("#bug").innerHTML = ordine.map((t) => {
+    const col = (cfg.col || {})[t] || (t === "*" ? "#ffb870" : "#8ad7ff");
+    const cambiato = p && p.set === st.set && p.score[t] !== st.score[t];
+    return `<div class="sq"><div class="nome"><span class="barra" style="background:${esc(col)}"></span>${esc(nome(st, t))}<span class="batte ${!st.finished && st.serving === t ? "on" : ""}"></span></div>`
+      + `<div class="set">${st.setsWon[t]}</div><div class="pt ${cambiato ? "lampo" : ""}">${st.finished ? "" : st.score[t]}</div></div>`;
+  }).join("");
+  // time-out: per 30 s dopo che il contatore sale (nello stesso set)
+  if (p && p.set === st.set) for (const t of ["*", "a"]) if (st.timeouts[t] > p.timeouts[t]) { O.toFino = Date.now() + 30000; O.toSq = t; }
+  if (p && p.set !== st.set) O.toFino = 0;
+  const chip = [];
+  chip.push(`<span class="chip set-n">${st.finished ? "Finale" : "Set " + st.set}</span>`);
+  if (cfg.parziali !== false && st.parziali.length) {
+    chip.push(`<span class="chip parz">${st.parziali.map((x) => {
+      const a = x[ordine[0]], b = x[ordine[1]];
+      return a > b ? `<b>${a}</b>-${b}` : `${a}-<b>${b}</b>`;
+    }).join(" &nbsp;")}</span>`);
+  }
+  if (cfg.avvisi !== false) {
+    if (O.toFino > Date.now()) chip.push(`<span class="chip avviso">Time-out ${esc(nome(st, O.toSq))}</span>`);
+    else { const a = avviso(st); if (a) chip.push(`<span class="chip avviso">${esc(a)}</span>`); }
+  }
+  $("#info").innerHTML = chip.join("");
+  clearTimeout(O.toTimer);
+  if (O.toFino > Date.now()) O.toTimer = setTimeout(() => disegna(st), O.toFino - Date.now() + 50);
+  O.prec = JSON.parse(JSON.stringify(st));
+}
+const REMOTO = !!QS.get("k");
+async function giro() {
+  try {
+    const u = API + (O.v >= 0 ? (REMOTO ? "&" : "?") + "v=" + O.v : "");
+    const r = await fetch(u, { cache: "no-store" });
+    if (r.status === 401) { $("#ov").classList.add("hidden"); setTimeout(giro, 5000); return; }   // chiave rigenerata
+    const d = await r.json();
+    if (!d.uguale && d.v !== O.v) {
+      O.v = d.v;
+      if (d.stato) disegna(d.stato);
+      else $("#ov").classList.add("hidden");     // nessuna partita aperta nella Rilevazione
+    }
+  } catch (e) { /* server spento: resta l'ultimo punteggio */ }
+  setTimeout(giro, REMOTO ? 500 : 300);
+}
+giro();
+</script>
+</body>
+</html>

@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Posizioni · SpikeLabs</title>
+<link rel="stylesheet" href="/web/style.css">
+<link rel="stylesheet" href="/web/posizioni.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">Spike<b>Labs</b></div>
+  <div id="nav"></div>
+  <div class="grow"></div>
+  <label class="small">Stagione <select id="sel-stagione"></select></label>
+  <button id="btn-help" class="ghost icon" title="Comandi (?)">?</button>
+</header>
+
+<!-- elenco delle partite della stagione -->
+<main id="scelta" class="rv-scelta hidden">
+  <div class="rv-testa">
+    <div><h2>Posizioni in ricezione e in difesa</h2>
+      <p class="small">Posizione dei giocatori all'istante della battuta o del colpo d'attacco avversario, selezionato sul video. Richiede l'analisi video della partita; affidabile solo per la squadra nella metà campo vicina alla telecamera.</p></div>
+    <div class="grow"></div>
+    <input type="text" id="ps-cerca" placeholder="Cerca squadra, data, file…">
+  </div>
+  <div class="table-wrap">
+    <table class="matches ps-tab">
+      <thead><tr><th>Data</th><th>Partita</th><th>Analisi video</th><th>Ricezione</th><th>Difesa</th><th></th></tr></thead>
+      <tbody id="ps-righe"></tbody>
+    </table>
+    <div id="ps-vuoto" class="empty hidden"></div>
+  </div>
+</main>
+
+<main id="lavoro" class="ps hidden">
+  <aside class="ps-side">
+    <div class="ps-r"><button id="b-elenco" title="Elenco delle partite">← Partite</button><b id="titolo"></b></div>
+    <div class="seg ps-vista" id="vista"><button data-v="rev" class="on">Revisione</button><button data-v="tutte">Tutte le posizioni</button></div>
+    <h3>Fondamentale</h3>
+    <div class="seg" id="tipo"><button data-t="ricezione" class="on">Ricezione</button><button data-t="difesa">Difesa</button></div>
+    <h3>Squadra analizzata</h3>
+    <div class="seg" id="squadra"></div>
+    <h3>Giocatore</h3>
+    <div class="ps-filtri">
+      <label class="ps-f">Posizione di <select id="f-gioc"><option value="">tutti i giocatori</option></select></label>
+    </div>
+    <h3>Filtri <button id="f-azzera" class="ghost ps-azz hidden" title="Svuota tutti i filtri">Svuota filtri</button></h3>
+    <div class="ps-filtri ps-g2">
+      <label class="ps-f">Set <select id="f-set" class="f"></select></label>
+      <label class="ps-f">Rotazione <select id="f-rot" class="f" title="Posizione del palleggiatore della squadra analizzata"></select></label>
+      <label class="ps-f"><span id="f-chi-lab">Battitore</span> <select id="f-chi" class="f"></select></label>
+      <label class="ps-f">Valutazione <select id="f-val" class="f"></select></label>
+      <label class="ps-f">Zona di partenza <select id="f-zona" class="f"></select></label>
+      <label class="ps-f">Zona di arrivo <select id="f-za" class="f"></select></label>
+      <label class="ps-f" id="f-comb-lab">Combinazione <select id="f-comb" class="f"></select></label>
+      <label class="ps-f">Stato <select id="f-stato" class="f"><option value="">tutte</option><option value="riv">revisionate</option><option value="stima">solo stima</option></select></label>
+    </div>
+    <label class="small"><input type="checkbox" id="f-lontana"> includi la metà campo lontana</label>
+    <div class="small" id="n-elenco"></div>
+    <div id="elenco" class="ps-elenco"></div>
+  </aside>
+
+  <section id="rev" class="ps-rev">
+    <div class="ps-azione" id="azione"></div>
+    <div class="ps-video">
+      <video id="video" preload="auto" muted playsinline></video>
+      <canvas id="sovra"></canvas>
+    </div>
+    <div class="ps-comandi">
+      <button id="b-m1" title="Indietro 1 s (Shift+←)">−1 s</button>
+      <button id="b-m01" title="Indietro 0,1 s (←)">−0,1</button>
+      <button id="b-play" title="Riproduci / pausa (Spazio)">▶</button>
+      <button id="b-p01" title="Avanti 0,1 s (→)">+0,1</button>
+      <button id="b-p1" title="Avanti 1 s (Shift+→)">+1 s</button>
+      <span id="ora" class="ps-ora"></span>
+      <label class="small">Velocità <select id="vel"><option value="1">1×</option><option value="0.5" selected>0,5×</option><option value="0.25">0,25×</option></select></label>
+      <button id="b-spezzone" title="Riproduci lo spezzone (R)">⟲ Spezzone</button>
+      <div class="grow"></div>
+      <button id="b-istante" class="primary" title="Istante scelto: posizioni in questo momento (Invio)">⏎ Istante qui</button>
+    </div>
+    <p class="small ps-nota" id="nota"></p>
+  </section>
+
+  <section id="tutte" class="ps-tutte hidden">
+    <div class="ps-r"><label class="small"><input type="checkbox" id="t-media"> <span id="t-media-lab">posizione media</span></label>
+      <label class="small"><input type="checkbox" id="t-compagni" checked> compagni</label>
+      <label class="small"><input type="checkbox" id="t-stime" checked> stime non revisionate</label>
+      <span class="small" id="t-n"></span></div>
+    <div id="griglia" class="ps-griglia"></div>
+  </section>
+
+  <aside class="ps-campo-box">
+    <h3 id="campo-tit">Campo</h3>
+    <div id="campo" class="ps-campo"></div>
+    <div id="menu-g" class="ps-menu hidden"></div>
+    <div class="small" id="campo-info"></div>
+    <div class="ps-r"><button id="b-conferma" class="primary" title="Conferma la stima con l'assegnazione dei giocatori (Invio a video fermo sull'istante proposto)">Conferma stima</button>
+      <button id="b-togli" class="ghost" title="Elimina le posizioni revisionate di questa azione (torna la stima)">Elimina revisione</button></div>
+    <p class="small ps-leg">Rete in alto; numero = giocatore assegnato (stessi numeri dei riquadri nel video). Viola = libero, giallo = giocatore selezionato, grigio = compagni; contorno tratteggiato = stima non revisionata. Pallino arancione = partenza della battuta o dell'attacco, X = zona d'arrivo nello scout. Clic su un giocatore = assegnazione del numero; le azioni revisionate migliorano l'assegnazione delle stime nella stessa rotazione.</p>
+  </aside>
+</main>
+
+<div id="dlg" class="modal hidden"></div>
+<script src="/web/comune.js"></script>
+<script src="/web/posizioni.js"></script>
+</body>
+</html>

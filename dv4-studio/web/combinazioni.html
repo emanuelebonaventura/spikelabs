@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Combinazioni e chiamate · SpikeLabs</title>
+<link rel="stylesheet" href="/web/style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">Spike<b>Labs</b></div>
+  <div id="nav"></div>
+  <div class="grow"></div>
+  <select id="sel-stagione" title="Stagione"></select>
+  <div id="save-state" class="save-state"></div>
+  <button id="btn-save" class="primary">Salva</button>
+</header>
+<main class="main" style="height: calc(100% - 56px)">
+  <div class="seg" id="tabs" style="margin-bottom:12px">
+    <button data-t="combinazioni" class="on">Combinazioni d'attacco</button>
+    <button data-t="chiamate">Chiamate del palleggiatore</button>
+  </div>
+  <div id="spiega"></div>
+  <div id="editor"></div>
+  <div class="row-actions" style="margin:0 0 10px"><button id="btn-add">+ Nuova</button>
+    <button id="btn-dvw" title="Importa nella stagione le combinazioni e le basi di un file .dvw">Importa da un .dvw…</button>
+    <span class="small" id="conta"></span></div>
+  <div id="cards" class="cards"></div>
+</main>
+<div id="dlg" class="modal hidden"><div class="card" id="dlg-card" style="max-width:680px"></div></div>
+<div id="toast" class="toast hidden"></div>
+<script src="/web/comune.js"></script>
+<script src="/web/combinazioni.js"></script>
+</body>
+</html>

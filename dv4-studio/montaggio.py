@@ -1,0 +1,240 @@
+"""Montaggi video: dalle azioni di uno scout (.dvw) a un unico filmato.
+
+Si sceglie la partita, si filtrano le azioni (squadra, giocatore, fondamentale, valutazione,
+rotazione, set, esito), e con ffmpeg si tagliano gli spezzoni e si attaccano uno dopo l'altro.
+
+Ogni spezzone va da (tempo del codice − secondi prima) a (tempo del codice + secondi dopo);
+con "tutta l'azione" si parte dalla battuta e si finisce al punto.
+"""
+import os
+import subprocess
+import threading
+
+SKILL = {"S": "Battuta", "R": "Ricezione", "E": "Alzata", "A": "Attacco", "B": "Muro", "D": "Difesa",
+         "F": "Free ball", "&": "Azione non attribuita"}
+TIPO = {"H": "alta", "M": "mezza", "Q": "veloce", "T": "tesa", "U": "super", "N": "fast", "O": "altro"}
+NO_WINDOW = 0x08000000 | 0x00000200
+
+
+def campi(code):
+    """Il codice normalizzato a posizioni fisse (manuale DV4 4.1.3) spezzato nei suoi pezzi."""
+    c = (code or "").replace("~", " ")
+    g = lambda i, j=None: c[i:(j if j is not None else i + 1)].strip()  # noqa: E731
+    return {"squadra": g(0), "giocatore": g(1, 3), "fondamentale": g(3), "tipo": g(4), "valutazione": g(5),
+            "combinazione": g(6, 8), "servito": g(8), "partenza": g(9), "arrivo": g(10), "sottozona": g(11)}
+
+
+def _vero(t):
+    """Tocco di un giocatore (non una riga $$& completata dal programma)."""
+    return "$$" not in (t.row.code or "")[1:3]
+
+
+def _decisivo(tocchi, k):
+    """Il tocco k chiude lo scambio per la sua squadra: è il suo ultimo tocco e dopo ci sono
+    solo errori diretti degli avversari (D=, B=, A/…) o righe $$&. Es.: A# seguito da a13DH=."""
+    t = tocchi[k]
+    if not _vero(t):
+        return False
+    for x in tocchi[k + 1:]:
+        if not _vero(x):
+            continue
+        if x.team == t.team or (x.eval or "") not in ("=", "/"):
+            return False
+    return True
+
+
+def azioni(m, nomi):
+    """Elenco delle azioni della partita, pronte per i filtri (una riga = un codice).
+
+    Oltre al codice portiamo quello che serve per cercare: fase (cambio palla o break),
+    valutazione della ricezione dello scambio, palleggiatore in campo, esito dell'azione.
+    """
+    out = []
+    ultimo = {}                                   # punteggio dopo l'ultimo punto, per set
+    for ra in m.rallies:
+        prima = ultimo.get(ra.set, (0, 0))
+        tempi = [t.video_time for t in ra.touches if t.video_time is not None]
+        t_in = min(tempi) if tempi else None
+        t_fin = ra.point_row.video_time if ra.point_row is not None and ra.point_row.video_time is not None else (max(tempi) if tempi else None)
+        batte = ra.touches[0].team if ra.touches and ra.touches[0].skill == "S" else None
+        ric = next((t for t in ra.touches if t.skill == "R"), None)
+        chiamata = {}                               # squadra → chiamata dell'ultima alzata (K1…), per l'attacco dopo
+        for k, t in enumerate(ra.touches):
+            f = campi(t.row.code)
+            team = t.team
+            riga = t.row.fields
+            rot = riga[9 if team == "*" else 10].strip()
+            # numero del palleggiatore in campo: la posizione (campi 9-10) letta nei giocatori (14-19 casa, 20-25 ospite)
+            pal = ""
+            if rot.isdigit():
+                i = (13 if team == "*" else 19) + int(rot)
+                pal = riga[i].strip() if i < len(riga) else ""
+            ultimo_tocco = _decisivo(ra.touches, k)
+            # per le analisi: coordinate (campi 4-6), tipo esteso (H forte, P piazzato, T pallonetto),
+            # attaccante servito dall'alzata, chiamata, primo attacco dopo ricezione o contrattacco
+            cod = t.row.code
+            coord = lambda i: (riga[i].strip() if i < len(riga) and riga[i].strip().isdigit() else "")  # noqa: E731
+            if t.skill == "E":
+                chiamata[team] = f["combinazione"] if f["combinazione"].startswith("K") else ""
+            if t.skill in ("R", "D", "F") or (t.skill == "A" and k > 0 and ra.touches[k - 1].team != team):
+                chiamata.pop(team, None)                  # nuovo possesso senza alzata con chiamata
+            fase_att = ""
+            if t.skill == "A":
+                c2 = riga[2].strip() if len(riga) > 2 else ""
+                fase_att = "ricezione" if c2 == "r" else "contrattacco" if c2 in ("p", "s") else ""
+                if not fase_att:                          # file senza campo 2: primo attacco di chi riceve
+                    prima_a = next((x for x in ra.touches if x.skill in ("A", "F")), None)
+                    fase_att = "ricezione" if prima_a is t and ric is not None and team == ric.team else "contrattacco"
+            out.append({
+                "riga": t.row.index, "set": ra.set, "scambio": ra.number,
+                "punteggio": f"{prima[0]}-{prima[1]}", "squadra": team,
+                "giocatore": t.player, "nome": nomi.get(f"{team}{t.player:02d}", "") if t.player is not None else "",
+                "fondamentale": t.skill, "tipo": t.type or "", "valutazione": t.eval or "",
+                "combinazione": f["combinazione"], "partenza": f["partenza"], "arrivo": f["arrivo"],
+                "sottozona": f["sottozona"], "rotazione": rot if rot.isdigit() else "", "palleggiatore": pal,
+                "codice": t.row.code,
+                "p0": coord(4), "p1": coord(5), "p2": coord(6),
+                "est": cod[12] if len(cod) > 12 and cod[12] != "~" else "",
+                "servito": f["servito"], "chiamata": chiamata.get(team, "") if t.skill in ("E", "A") else "",
+                "fase_att": fase_att, "k": k,
+                "t": t.video_time, "t_azione": t_in, "t_fine": t_fin,
+                "vinto": ra.winner == team if ra.winner else None,
+                "batte": batte or "",                     # per il pallino di chi batte sul tabellone
+                # fase: chi esegue stava battendo (break) o ricevendo (cambio palla)
+                "fase": ("" if batte is None else ("break" if batte == team else "cambio palla")),
+                # com'era la ricezione di quello scambio (serve per "attacchi dopo ricezione +")
+                "ricezione": (ric.eval or "") if ric is not None else "",
+                "ric_squadra": ric.team if ric is not None else "",
+                "esito": ("punto" if ultimo_tocco and ra.winner == team else
+                          "errore" if ultimo_tocco and ra.winner and ra.winner != team else "continua"),
+            })
+        if ra.score:
+            ultimo[ra.set] = ra.score
+    return out
+
+
+W, H = 1280, 720
+NORMALIZZA = f"scale={W}:{H}:force_original_aspect_ratio=decrease,pad={W}:{H}:(ow-iw)/2:(oh-ih)/2,setsar=1"
+X264 = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-pix_fmt", "yuv420p", "-r", "25", "-vsync", "cfr"]
+
+
+def _png(dati, path):
+    """Scrive un'immagine arrivata dalla pagina come data URL (data:image/png;base64,...)."""
+    import base64
+    with open(path, "wb") as f:
+        f.write(base64.b64decode(dati.split(",", 1)[-1]))
+    return path
+
+
+def _esegui(cmd, cosa):
+    # -nostdin: ffmpeg non legge la console (il server gira con pythonw, senza console)
+    cmd = [cmd[0], "-nostdin", *cmd[1:]]
+    r = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="ignore",
+                       creationflags=NO_WINDOW)
+    if r.returncode != 0:
+        raise RuntimeError(f"{cosa}: {r.stderr.strip()[-200:]}")
+
+
+def esporta(ffmpeg, clip, out, cartello=None, aggiorna=None):
+    """Taglia gli spezzoni e li attacca. clip: [{sorgente, inizio, fine, png, y}] in secondi.
+
+    La grafica la disegna la pagina (stesso tema di SpikeLabs) e arriva già pronta come PNG:
+    - png / y: la sovraimpressione di quello spezzone, una striscia larga 1280 da mettere ad altezza y;
+    - cartello: {png, durata} il cartello iniziale, 1280x720, diventa un pezzo fermo con dissolvenza;
+    - una voce {cartello: png, durata} dentro clip è un cartello fermo in quel punto (inizio di un blocco).
+    Con la grafica o con più video tutti i pezzi vengono portati a 1280x720, 25 fps, se no il
+    concat non li attacca.
+    """
+    cartella = os.path.dirname(out) or "."
+    tmp = os.path.join(cartella, ".spikelabs-montaggio")
+    os.makedirs(tmp, exist_ok=True)
+    fermi = [c for c in clip if c.get("cartello")]
+    normalizza = (len({c["sorgente"] for c in clip if not c.get("cartello")}) > 1 or bool(cartello) or bool(fermi)
+                  or any(c.get("png") for c in clip))
+    pezzi, file_tmp = [], []
+
+    def fermo(png, durata, nome):
+        img = _png(png, os.path.join(tmp, nome + ".png"))
+        file_tmp.append(img)
+        dur = max(1.0, float(durata or 4))
+        p = os.path.join(tmp, nome + ".mp4")
+        _esegui([ffmpeg, "-hide_banner", "-y", "-loop", "1", "-framerate", "25", "-t", f"{dur:.2f}", "-i", img,
+                 "-vf", f"scale={W}:{H},setsar=1,fade=t=in:st=0:d=0.4,fade=t=out:st={dur - 0.5:.2f}:d=0.5",
+                 *X264, p], "cartello")
+        pezzi.append(p)
+
+    try:
+        if cartello and cartello.get("png"):
+            if aggiorna:
+                aggiorna(0, "cartello iniziale")
+            fermo(cartello["png"], cartello.get("durata"), "0000c")
+        for i, c in enumerate(clip):
+            if c.get("cartello"):
+                if aggiorna:
+                    aggiorna(int(95 * i / max(1, len(clip))), "cartello del blocco")
+                fermo(c["cartello"], c.get("durata"), f"{i:04d}b")
+                continue
+            inizio, dur = max(0.0, float(c["inizio"])), max(0.4, float(c["fine"]) - float(c["inizio"]))
+            p = os.path.join(tmp, f"{i:04d}.mp4")
+            cmd = [ffmpeg, "-hide_banner", "-y", "-ss", f"{inizio:.3f}", "-t", f"{dur:.3f}", "-i", c["sorgente"]]
+            if c.get("png"):
+                img = _png(c["png"], os.path.join(tmp, f"{i:04d}.png"))
+                file_tmp.append(img)
+                y = int(c.get("y") or 0)
+                cmd += ["-i", img, "-filter_complex", f"[0:v]{NORMALIZZA}[v];[v][1:v]overlay=0:{y}[o]", "-map", "[o]"]
+            else:
+                cmd += ["-map", "0:v:0"] + (["-vf", NORMALIZZA] if normalizza else [])
+            cmd += ["-an", *X264, p]
+            _esegui(cmd, f"spezzone {i + 1}")
+            if not os.path.exists(p):
+                raise RuntimeError(f"spezzone {i + 1}: file non creato")
+            pezzi.append(p)
+            if aggiorna:
+                aggiorna(int(95 * (i + 1) / max(1, len(clip))), f"spezzone {i + 1} di {len(clip)}")
+        if aggiorna:
+            aggiorna(97, f"unione di {len(pezzi)} pezzi")
+        lista = os.path.join(tmp, "lista.txt")
+        file_tmp.append(lista)
+        with open(lista, "w", encoding="utf-8") as f:
+            for p in pezzi:
+                f.write("file '" + p.replace("\\", "/").replace("'", "'\\''") + "'\n")
+        _esegui([ffmpeg, "-hide_banner", "-y", "-f", "concat", "-safe", "0", "-i", lista,
+                 "-c", "copy", "-movflags", "+faststart", out], "unione")
+    finally:
+        for p in pezzi + file_tmp:
+            try:
+                os.remove(p)
+            except OSError:
+                pass
+        try:
+            os.rmdir(tmp)
+        except OSError:
+            pass
+    return out
+
+_FILA = threading.Lock()   # un'esportazione alla volta: due insieme hanno fatto cadere il server (29/10)
+
+
+def avvia(jobs, lock, chiave, ffmpeg, clip, out, cartello=None):
+    """Fa il montaggio in un thread, aggiornando jobs[chiave] (come le conversioni video).
+    Le esportazioni vanno in fila: le altre restano "in coda" finché quella in corso non finisce."""
+    with lock:
+        jobs[chiave] = {"tipo": "montaggio", "stato": "in corso", "avanzamento": 0,
+                        "messaggio": "in coda: attesa dell'esportazione in corso…" if _FILA.locked() else "avvio…"}
+
+    def agg(pct, msg):
+        with lock:
+            jobs[chiave].update(avanzamento=pct, messaggio=msg)
+
+    def run():
+        try:
+            with _FILA:
+                agg(0, "avvio…")
+                esporta(ffmpeg, clip, out, cartello, agg)
+            with lock:
+                jobs[chiave].update(stato="fatto", avanzamento=100, messaggio=out)
+        except Exception as e:                      # noqa: BLE001
+            with lock:
+                jobs[chiave].update(stato="errore", avanzamento=0, messaggio=str(e))
+
+    threading.Thread(target=run, daemon=True).start()

@@ -1,0 +1,59 @@
+/* Analisi video e modello (prima l'app DV4 Sync) */
+.mo { display: flex; height: calc(100vh - 56px); }
+.mo-side { width: 400px; flex: none; display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; background: var(--panel); border-right: 1px solid var(--line-soft); min-height: 0; }
+.mo-testa { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
+.mo-testa h3 { margin: 0; font-size: 13px; text-transform: uppercase; letter-spacing: .4px; color: var(--muted); }
+.mo-testa button { font-size: 12px; padding: 5px 12px; }
+.mo-filtro button { font-size: 12px; }
+#cerca { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 6px 10px; }
+.mo-elenco { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; min-height: 0; padding-right: 2px; }
+.mo-gr { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .4px; margin: 8px 4px 2px; }
+.mo-it { padding: 8px 12px; border-radius: 14px; background: var(--card); cursor: pointer; border: 1px solid transparent; }
+.mo-it:hover { border-color: var(--line); }
+.mo-it.on { background: var(--sel); border-color: var(--accent); }
+.mo-it b { display: block; font-size: 13px; }
+.mo-it .s { font-size: 11.5px; color: var(--muted); display: flex; gap: 6px; flex-wrap: wrap; margin-top: 3px; align-items: center; }
+.mo-it .s .ok { color: var(--ok); }
+.mo-it .s .warn { color: var(--warn); }
+.mo-it .s .ko { color: var(--bad); }
+.mo-it .s .acc { color: var(--accent); }
+
+.mo-mod { background: var(--bg); border-radius: var(--r-m); padding: 12px 14px; border: 1px solid var(--line-soft); }
+.mo-mod h3 { margin: 0 0 4px; font-size: 14px; }
+.mo-mod p { margin: 2px 0 8px; font-size: 12px; color: var(--muted); }
+.mo-mod .row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.mo-mod .row button { font-size: 12px; padding: 5px 12px; }
+
+.mo-dett { flex: 1; overflow-y: auto; padding: 18px 26px 30px; min-width: 0; }
+.mo-dett h2 { margin: 0; font-size: 20px; }
+.mo-dett .mo-sub { color: var(--muted); font-size: 12.5px; margin: 4px 0 2px; }
+.mo-file { font-size: 12px; color: var(--muted); display: grid; grid-template-columns: 110px 1fr; gap: 2px 10px; margin: 8px 0 4px; }
+.mo-file span:nth-child(odd) { color: var(--fg); }
+.mo-file .ko { color: var(--bad); }
+.mo-sez { background: var(--panel); border-radius: var(--r-l); padding: 14px 18px; margin-top: 12px; border: 1px solid var(--line-soft); }
+.mo-sez h3 { margin: 0 0 10px; font-size: 15px; display: flex; align-items: center; gap: 10px; }
+.mo-sez h3 .n { width: 24px; height: 24px; border-radius: 50%; background: var(--card); display: grid; place-items: center; font-size: 12px; color: var(--muted); }
+.mo-sez h3 .n.ok { background: var(--ok); color: #10301e; }
+.mo-cal { display: flex; gap: 16px; align-items: flex-start; flex-wrap: wrap; }
+.mo-cal img { width: 420px; max-width: 100%; border-radius: 12px; border: 1px solid var(--line); display: block; }
+.mo-cal .t { flex: 1; min-width: 220px; font-size: 13px; }
+.mo-passi { display: grid; gap: 8px; }
+.mo-passo { display: grid; grid-template-columns: 110px 1fr 220px; gap: 12px; align-items: center; font-size: 13px; }
+.mo-passo .bar { width: 100%; }
+.mo-passo .st { font-size: 12px; color: var(--muted); }
+.mo-passo .st.ok { color: var(--ok); }
+.mo-passo .st.ko { color: var(--bad); }
+.mo-passo .st.acc { color: var(--accent); }
+.mo-az { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 12px; }
+.mo-az .small { display: inline; }
+.mo-nota { font-size: 12px; color: var(--muted); margin: 8px 0 0; }
+.mo-set { display: flex; gap: 4px; flex-wrap: wrap; }
+.mo-set button { padding: 3px 10px; font-size: 12px; }
+.mo-set button.on { background: var(--accent-cont); border-color: var(--accent); color: var(--on-accent-cont); }
+.mo-ver { display: grid; gap: 4px; max-height: 50vh; overflow-y: auto; margin: 10px 0; }
+.mo-ver div { display: grid; grid-template-columns: 1fr auto; gap: 10px; align-items: center; padding: 6px 10px; border-radius: 10px; background: var(--card); font-size: 13px; }
+.mo-agg { display: grid; gap: 8px; min-width: 560px; }
+.mo-agg .f { display: flex; gap: 8px; align-items: center; }
+.mo-agg .f span { flex: 1; font-size: 12.5px; background: var(--bg); border-radius: 10px; padding: 7px 10px; word-break: break-all; min-height: 32px; }
+.mo-agg label { font-size: 13px; display: flex; gap: 8px; align-items: flex-start; }
+.mo-agg label input { accent-color: var(--accent); margin-top: 3px; }

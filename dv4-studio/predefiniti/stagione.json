@@ -1,0 +1,616 @@
+{
+ "_nota": "Predefiniti di SpikeLabs per una stagione nuova: combinazioni, chiamate, tabelle e opzioni della stagione Serie B 2026 dell'utente (decisione del 2026-10-16).",
+ "combinazioni": [
+  {
+   "codice": "X2",
+   "zona": 2,
+   "lato": "L",
+   "tipo": "Q",
+   "descrizione": "veloce dietro",
+   "note": "",
+   "colore": 65280,
+   "punto": "4868",
+   "attaccante": "C",
+   "seconda_linea": false
+  },
+  {
+   "codice": "X1",
+   "zona": 3,
+   "lato": "R",
+   "tipo": "Q",
+   "descrizione": "veloce davanti",
+   "note": "",
+   "colore": 65280,
+   "punto": "4956",
+   "attaccante": "C",
+   "seconda_linea": false
+  },
+  {
+   "codice": "XM",
+   "zona": 3,
+   "lato": "C",
+   "tipo": "Q",
+   "descrizione": "Veloce in punto 3",
+   "note": "",
+   "colore": 65280,
+   "punto": "4949",
+   "attaccante": "C",
+   "seconda_linea": false
+  },
+  {
+   "codice": "XG",
+   "zona": 3,
+   "lato": "R",
+   "tipo": "Q",
+   "descrizione": "7-1 Gun",
+   "note": "",
+   "colore": 65280,
+   "punto": "4946",
+   "attaccante": "C",
+   "seconda_linea": false
+  },
+  {
+   "codice": "XC",
+   "zona": 3,
+   "lato": "R",
+   "tipo": "Q",
+   "descrizione": "veloce spostata",
+   "note": "",
+   "colore": 65280,
+   "punto": "4947",
+   "attaccante": "C",
+   "seconda_linea": false
+  },
+  {
+   "codice": "XD",
+   "zona": 3,
+   "lato": "R",
+   "tipo": "Q",
+   "descrizione": "DoppiaC",
+   "note": "",
+   "colore": 65280,
+   "punto": "4941",
+   "attaccante": "C",
+   "seconda_linea": false
+  },
+  {
+   "codice": "X7",
+   "zona": 4,
+   "lato": "R",
+   "tipo": "Q",
+   "descrizione": "Sette Davanti",
+   "note": "",
+   "colore": 65280,
+   "punto": "4932",
+   "attaccante": "C",
+   "seconda_linea": false
+  },
+  {
+   "codice": "XS",
+   "zona": 2,
+   "lato": "L",
+   "tipo": "Q",
+   "descrizione": "Sette Dietro",
+   "note": "Sette giocata dietro al palleggiatore",
+   "colore": 65280,
+   "punto": "4981",
+   "attaccante": "C",
+   "seconda_linea": false
+  },
+  {
+   "codice": "XO",
+   "zona": 2,
+   "lato": "L",
+   "tipo": "Q",
+   "descrizione": "Veloce Dietro Opp.",
+   "note": "Veloce Dietro dell'Opposto",
+   "colore": 65280,
+   "punto": "4973",
+   "attaccante": "B",
+   "seconda_linea": false
+  },
+  {
+   "codice": "XF",
+   "zona": 2,
+   "lato": "L",
+   "tipo": "Q",
+   "descrizione": "Fast  Opposto",
+   "note": "",
+   "colore": 65280,
+   "punto": "4976",
+   "attaccante": "B",
+   "seconda_linea": false
+  },
+  {
+   "codice": "PP",
+   "zona": 3,
+   "lato": "L",
+   "tipo": "O",
+   "descrizione": "Pallonetto Alzatore",
+   "note": "",
+   "colore": 16711680,
+   "punto": "4964",
+   "attaccante": "S",
+   "seconda_linea": false
+  },
+  {
+   "codice": "X9",
+   "zona": 4,
+   "lato": "R",
+   "tipo": "M",
+   "descrizione": "Mezza davanti dopo 7",
+   "note": "",
+   "colore": 16711680,
+   "punto": "4924",
+   "attaccante": "F",
+   "seconda_linea": false
+  },
+  {
+   "codice": "XT",
+   "zona": 3,
+   "lato": "R",
+   "tipo": "M",
+   "descrizione": "Mezza da posto 4",
+   "note": "",
+   "colore": 16711680,
+   "punto": "4950",
+   "attaccante": "F",
+   "seconda_linea": false
+  },
+  {
+   "codice": "X3",
+   "zona": 3,
+   "lato": "L",
+   "tipo": "M",
+   "descrizione": "Mezza da posto 2",
+   "note": "",
+   "colore": 16711680,
+   "punto": "4950",
+   "attaccante": "B",
+   "seconda_linea": false
+  },
+  {
+   "codice": "X4",
+   "zona": 2,
+   "lato": "L",
+   "tipo": "M",
+   "descrizione": "Mezza dietro C.A.",
+   "note": "Mezza Dietro con centrale che fa la rincorsa davanti al palleggiatore",
+   "colore": 16711680,
+   "punto": "4976",
+   "attaccante": "B",
+   "seconda_linea": false
+  },
+  {
+   "codice": "XQ",
+   "zona": 2,
+   "lato": "L",
+   "tipo": "M",
+   "descrizione": "Mezza Dietro C.D.",
+   "note": "Mezza Dietro con il centrale che va fa la rincorsa andando dietro al palleggiatore",
+   "colore": 16711680,
+   "punto": "4976",
+   "attaccante": "B",
+   "seconda_linea": false
+  },
+  {
+   "codice": "XB",
+   "zona": 8,
+   "lato": "C",
+   "tipo": "M",
+   "descrizione": "Pipe spostata 6-1",
+   "note": "",
+   "colore": 16711680,
+   "punto": "4163",
+   "attaccante": "P",
+   "seconda_linea": true
+  },
+  {
+   "codice": "XP",
+   "zona": 8,
+   "lato": "C",
+   "tipo": "M",
+   "descrizione": "Pipe",
+   "note": "",
+   "colore": 16711680,
+   "punto": "4150",
+   "attaccante": "P",
+   "seconda_linea": true
+  },
+  {
+   "codice": "XR",
+   "zona": 8,
+   "lato": "C",
+   "tipo": "M",
+   "descrizione": "Pipe spostata 6-5",
+   "note": "",
+   "colore": 16711680,
+   "punto": "4138",
+   "attaccante": "P",
+   "seconda_linea": true
+  },
+  {
+   "codice": "X5",
+   "zona": 4,
+   "lato": "R",
+   "tipo": "T",
+   "descrizione": "Spinta in posto 4",
+   "note": "",
+   "colore": 16711680,
+   "punto": "4912",
+   "attaccante": "F",
+   "seconda_linea": false
+  },
+  {
+   "codice": "X0",
+   "zona": 7,
+   "lato": "C",
+   "tipo": "T",
+   "descrizione": "Spinta in posto 5",
+   "note": "",
+   "colore": 16711680,
+   "punto": "4114",
+   "attaccante": "F",
+   "seconda_linea": true
+  },
+  {
+   "codice": "X6",
+   "zona": 2,
+   "lato": "L",
+   "tipo": "T",
+   "descrizione": "Spinta in posto 2",
+   "note": "",
+   "colore": 16711680,
+   "punto": "4988",
+   "attaccante": "B",
+   "seconda_linea": false
+  },
+  {
+   "codice": "X8",
+   "zona": 9,
+   "lato": "C",
+   "tipo": "T",
+   "descrizione": "Spinta in posto 1",
+   "note": "",
+   "colore": 16711680,
+   "punto": "4186",
+   "attaccante": "B",
+   "seconda_linea": true
+  },
+  {
+   "codice": "CD",
+   "zona": 2,
+   "lato": "L",
+   "tipo": "Q",
+   "descrizione": "Fast vicino al palleggiatore",
+   "note": "",
+   "colore": 16711680,
+   "punto": "4970",
+   "attaccante": "C",
+   "seconda_linea": false
+  },
+  {
+   "codice": "CB",
+   "zona": 2,
+   "lato": "L",
+   "tipo": "Q",
+   "descrizione": "Fast spostata dal palleggiatore",
+   "note": "",
+   "colore": 16711680,
+   "punto": "4976",
+   "attaccante": "C",
+   "seconda_linea": false
+  },
+  {
+   "codice": "CF",
+   "zona": 2,
+   "lato": "L",
+   "tipo": "Q",
+   "descrizione": "Fast lontano dal palleggiatore",
+   "note": "",
+   "colore": 16711680,
+   "punto": "4986",
+   "attaccante": "C",
+   "seconda_linea": false
+  },
+  {
+   "codice": "C5",
+   "zona": 4,
+   "lato": "R",
+   "tipo": "U",
+   "descrizione": "Super in posto 4",
+   "note": "",
+   "colore": 0,
+   "punto": "4912",
+   "attaccante": "F",
+   "seconda_linea": false
+  },
+  {
+   "codice": "C0",
+   "zona": 7,
+   "lato": "C",
+   "tipo": "U",
+   "descrizione": "Super in posto 5",
+   "note": "",
+   "colore": 0,
+   "punto": "4114",
+   "attaccante": "F",
+   "seconda_linea": true
+  },
+  {
+   "codice": "C6",
+   "zona": 2,
+   "lato": "L",
+   "tipo": "U",
+   "descrizione": "Super in posto 2",
+   "note": "",
+   "colore": 0,
+   "punto": "4988",
+   "attaccante": "B",
+   "seconda_linea": false
+  },
+  {
+   "codice": "C8",
+   "zona": 9,
+   "lato": "C",
+   "tipo": "U",
+   "descrizione": "Super in posto 1",
+   "note": "",
+   "colore": 0,
+   "punto": "4186",
+   "attaccante": "B",
+   "seconda_linea": true
+  },
+  {
+   "codice": "V5",
+   "zona": 4,
+   "lato": "R",
+   "tipo": "H",
+   "descrizione": "Alta in posto 4",
+   "note": "",
+   "colore": 255,
+   "punto": "4912",
+   "attaccante": "F",
+   "seconda_linea": false
+  },
+  {
+   "codice": "V0",
+   "zona": 7,
+   "lato": "C",
+   "tipo": "H",
+   "descrizione": "Alta in posto 5",
+   "note": "",
+   "colore": 255,
+   "punto": "4114",
+   "attaccante": "F",
+   "seconda_linea": true
+  },
+  {
+   "codice": "V6",
+   "zona": 2,
+   "lato": "L",
+   "tipo": "H",
+   "descrizione": "Alta in posto 2",
+   "note": "",
+   "colore": 255,
+   "punto": "4988",
+   "attaccante": "B",
+   "seconda_linea": false
+  },
+  {
+   "codice": "V8",
+   "zona": 9,
+   "lato": "C",
+   "tipo": "H",
+   "descrizione": "Alta in posto 1",
+   "note": "",
+   "colore": 255,
+   "punto": "4186",
+   "attaccante": "B",
+   "seconda_linea": true
+  },
+  {
+   "codice": "VB",
+   "zona": 8,
+   "lato": "C",
+   "tipo": "H",
+   "descrizione": "Pipe Alta spostata 6-1",
+   "note": "",
+   "colore": 255,
+   "punto": "4163",
+   "attaccante": "P",
+   "seconda_linea": true
+  },
+  {
+   "codice": "VP",
+   "zona": 8,
+   "lato": "C",
+   "tipo": "H",
+   "descrizione": "Pipe Alta",
+   "note": "",
+   "colore": 255,
+   "punto": "4150",
+   "attaccante": "P",
+   "seconda_linea": true
+  },
+  {
+   "codice": "VR",
+   "zona": 8,
+   "lato": "C",
+   "tipo": "H",
+   "descrizione": "Pipe Alta spostata 6-5",
+   "note": "",
+   "colore": 255,
+   "punto": "4137",
+   "attaccante": "P",
+   "seconda_linea": true
+  },
+  {
+   "codice": "V3",
+   "zona": 3,
+   "lato": "C",
+   "tipo": "O",
+   "descrizione": "Alta in posto 3",
+   "note": "",
+   "colore": 255,
+   "punto": "4950",
+   "attaccante": "-",
+   "seconda_linea": false
+  },
+  {
+   "codice": "P2",
+   "zona": 3,
+   "lato": "C",
+   "tipo": "O",
+   "descrizione": "Secondo tocco di  là",
+   "note": "",
+   "colore": 255,
+   "punto": "4949",
+   "attaccante": "-",
+   "seconda_linea": false
+  },
+  {
+   "codice": "PR",
+   "zona": 3,
+   "lato": "C",
+   "tipo": "O",
+   "descrizione": "Rigore",
+   "note": "",
+   "colore": 255,
+   "punto": "4949",
+   "attaccante": "-",
+   "seconda_linea": false
+  }
+ ],
+ "chiamate": [
+  {
+   "codice": "K1",
+   "descrizione": "Veloce Davanti",
+   "note": "",
+   "colore": 16711680,
+   "punti": [
+    "3949",
+    "4454",
+    "4958"
+   ],
+   "area": [],
+   "colore_area": 12632256
+  },
+  {
+   "codice": "K2",
+   "descrizione": "Veloce Dietro",
+   "note": "",
+   "colore": 16711680,
+   "punti": [
+    "3864",
+    "4278",
+    "4974"
+   ],
+   "area": [],
+   "colore_area": 12632256
+  },
+  {
+   "codice": "K7",
+   "descrizione": "Sette",
+   "note": "",
+   "colore": 16711680,
+   "punti": [
+    "3923",
+    "4426",
+    "4930"
+   ],
+   "area": [],
+   "colore_area": 12632256
+  },
+  {
+   "codice": "KC",
+   "descrizione": "Veloce in punto 3",
+   "note": "Dovunque si sposti il palleggiatore il centrale corre verso il centro ESATTO della rete",
+   "colore": 16711680,
+   "punti": [
+    "3849",
+    "4449",
+    "5049"
+   ],
+   "area": [],
+   "colore_area": 12632256
+  },
+  {
+   "codice": "KM",
+   "descrizione": "Spostata in 2",
+   "note": "La ricezione si sposta verso posto 2 ed il centrale segue l'alzatore",
+   "colore": 16711680,
+   "punti": [],
+   "area": [
+    "4924",
+    "5524",
+    "5530",
+    "6332",
+    "6312",
+    "5012",
+    "5024"
+   ],
+   "colore_area": 12632256
+  },
+  {
+   "codice": "KP",
+   "descrizione": "Spostata verso 4",
+   "note": "La ricezione si sposta verso 4 e le 7 si trasformano in 1",
+   "colore": 16711680,
+   "punti": [],
+   "area": [
+    "5457",
+    "5057",
+    "5557",
+    "5552",
+    "6352",
+    "6364",
+    "5377",
+    "5077",
+    "5058",
+    "5058"
+   ],
+   "colore_area": 12632256
+  },
+  {
+   "codice": "KE",
+   "descrizione": "No primo Tempo",
+   "note": "Ricezione a cavallo dei 3 metri da zona 2-3 a zona 3 in cui si possono alzare ancora le palle spinte in banda ma non i primi tempi",
+   "colore": 0,
+   "punti": [],
+   "area": [
+    "5858",
+    "5826",
+    "6426",
+    "6458",
+    "6458"
+   ],
+   "colore_area": 12632256
+  }
+ ],
+ "tabelle": {
+  "CodComposti": [
+   "   #  +  !  -  =  ",
+   "      +#    -  =  ",
+   "   /  #+ !  -  =  "
+  ],
+  "EffPunti": [
+   "=   #   =       =/  #   =/  #   =       =       =       "
+  ],
+  "PesiVot": [
+   "0;8;4;0;7;10;5;1;",
+   "-3;-3;-1;0;7;10;12;1;",
+   "0;0;5;0;5;10;7;1;",
+   "0;0;0;0;0;10;5;1;",
+   "0;0;0;0;0;10;5;1;",
+   "0;0;0;0;7;10;50;1;",
+   "0;0;0;0;0;10;5;1;"
+  ],
+  "Efficiency": [
+   "#+!/        #+          #         /=#+        /=#+/         #+        /=#+        /="
+  ]
+ },
+ "opzioni": {
+  "tipo_default": "H"
+ }
+}

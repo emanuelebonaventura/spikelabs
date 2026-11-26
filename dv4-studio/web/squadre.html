@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stagioni e squadre · SpikeLabs</title>
+<link rel="stylesheet" href="/web/style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">Spike<b>Labs</b></div>
+  <div id="nav"></div>
+  <div class="grow"></div>
+  <div id="save-state" class="save-state"></div>
+  <button id="btn-save" class="primary">Salva stagione</button>
+</header>
+<main class="page" style="grid-template-columns: 250px 290px 1fr">
+  <section class="col">
+    <h3>Stagioni</h3>
+    <div class="tools">
+      <button id="st-nuova">+ Nuova</button>
+      <button id="st-clona" title="Copia la stagione selezionata con un altro nome: tabelle, squadre, analisi e montaggi, a scelta le partite">Clona</button>
+      <button id="st-elimina" title="Elimina la stagione selezionata con tutti i suoi file (nel Cestino di Windows)">Elimina</button>
+      <button id="st-importa" title="Importa una Season di DataVolley 4: squadre, combinazioni, chiamate e tabelle">Importa da DV4</button>
+    </div>
+    <div id="stagioni" class="scroll"></div>
+  </section>
+  <section class="col">
+    <h3>Squadre <span id="n-squadre" class="pill"></span></h3>
+    <div class="tools">
+      <button id="sq-nuova">+ Nuova squadra</button>
+      <button id="sq-dvw" title="Importa squadre e giocatori da un file .dvw, con la scelta dell'azione per le squadre già presenti">Da un .dvw</button>
+      <button id="sq-sq" title="Importa uno o più file squadra di DataVolley (.sq)">Importa .sq</button>
+      <button id="sq-esp" title="Esporta tutte le squadre della stagione in file .sq (uno per squadra), da aprire in DataVolley 4">Esporta tutte in .sq</button>
+    </div>
+    <div id="squadre" class="scroll"></div>
+  </section>
+  <section class="main" id="editor"><div class="empty">Nessuna stagione selezionata.</div></section>
+</main>
+
+<div id="dlg" class="modal hidden"><div class="card" id="dlg-card"></div></div>
+<div id="toast" class="toast hidden"></div>
+<script src="/web/comune.js"></script>
+<script src="/web/squadre.js"></script>
+</body>
+</html>

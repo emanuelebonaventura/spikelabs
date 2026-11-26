@@ -1,0 +1,52 @@
+/* Pagina Video: due colonne, unione a sinistra e cattura a destra. */
+.vid { height: calc(100% - 56px); display: grid; grid-template-columns: 1fr 1fr; gap: 0; overflow: hidden; }
+.vid .col { padding: 16px 20px 24px; overflow: auto; display: flex; flex-direction: column; gap: 10px; }
+.vid .col + .col { border-left: 1px solid var(--line-soft); background: var(--panel); }
+.vid h2 { margin: 0; font: 700 18px "Segoe UI Variable Display", "Segoe UI", sans-serif; }
+.vid .lead { margin: 0; color: var(--muted); font-size: 13px; max-width: 70ch; }
+.vid .tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.vid label.f { display: grid; gap: 4px; font-size: 12px; color: var(--muted); }
+.vid label.f select { width: 100%; }
+.vid .opz { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+
+/* elenco delle parti */
+.parti { border: 1px solid var(--line); border-radius: var(--r-m); background: var(--panel-2); min-height: 120px; max-height: 42vh; overflow: auto; }
+.vid .col + .col .parti { background: var(--panel-2); }
+.parti .empty { padding: 22px 16px; color: var(--muted); font-size: 13px; text-align: center; }
+.parte { display: grid; grid-template-columns: 26px 1fr auto; gap: 8px; align-items: center;
+  padding: 8px 10px; border-bottom: 1px solid var(--line-soft); }
+.parte:last-child { border-bottom: 0; }
+.parte .n { width: 24px; height: 24px; border-radius: 50%; background: var(--sec-cont); color: var(--on-sec-cont);
+  display: grid; place-items: center; font-size: 12px; font-weight: 700; }
+.parte .nm { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.parte .dt { font: 11px "Cascadia Mono", Consolas, monospace; color: var(--muted); }
+.parte .dt b { color: var(--accent); font-weight: 600; }
+.parte.ko .nm { color: var(--bad); }
+.parte .az { display: flex; gap: 4px; }
+.parte .az button { font-size: 12px; padding: 2px 8px; }
+
+.piano { font-size: 12px; border-radius: var(--r-s); padding: 8px 12px; background: var(--panel-2); border: 1px solid var(--line); color: var(--muted); }
+.piano.copia { border-color: #2f6b4a; color: var(--ok); }
+.piano.riconverti { border-color: #6b5a2f; color: var(--warn); }
+.piano b { color: var(--fg); }
+
+.prog .bar { height: 8px; border-radius: 4px; background: var(--card); overflow: hidden; }
+.prog .bar i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .3s; }
+.fatto { border: 1px solid var(--line); border-radius: var(--r-m); padding: 10px 14px; background: var(--panel-2); font-size: 13px; }
+.fatto h4 { margin: 0 0 6px; font-size: 13px; color: var(--accent); }
+.fatto table { border-collapse: collapse; font: 12px "Cascadia Mono", Consolas, monospace; margin-top: 6px; }
+.fatto td { padding: 2px 10px 2px 0; }
+.fatto .ok { color: var(--ok); }
+.fatto .warn { color: var(--warn); }
+
+/* cattura */
+.anteprima-box { position: relative; border: 1px solid var(--line); border-radius: var(--r-m); background: #000;
+  aspect-ratio: 16/9; overflow: hidden; display: grid; place-items: center; }
+.anteprima-box img { width: 100%; height: 100%; object-fit: contain; display: none; }
+.anteprima-box.on img { display: block; }
+.anteprima-box.on .ant-vuota { display: none; }
+.ant-vuota { color: var(--muted); font-size: 13px; padding: 0 20px; text-align: center; }
+.rec-badge { position: absolute; top: 10px; left: 10px; }
+.attesa-badge { position: absolute; top: 10px; left: 10px; display: inline-flex; gap: 6px; align-items: center;
+  background: #2b2416; border: 1px solid #6b5a2f; color: var(--warn); border-radius: 20px; padding: 3px 12px;
+  font: 600 13px "Cascadia Mono", Consolas, monospace; }

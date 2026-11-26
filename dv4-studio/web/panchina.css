@@ -1,0 +1,108 @@
+/* Panchina: pagina pubblica per telefono e tablet */
+body.pn { overflow: auto; min-height: 100vh; }
+.pn-login { max-width: 320px; margin: 18vh auto 0; display: grid; gap: 12px; padding: 0 16px; text-align: center; }
+.pn-login .brand { font-size: 26px; }
+.pn-login input { font: 600 28px "Cascadia Mono", Consolas, monospace; text-align: center; letter-spacing: 8px; padding: 10px; border-radius: 14px; }
+.pn-login .err { color: var(--bad); justify-content: center; }
+.pn-top { display: flex; align-items: center; justify-content: space-between; padding: 8px 16px; background: var(--panel); border-bottom: 1px solid var(--line-soft); }
+.pn-tab { display: grid; grid-template-columns: 1fr auto 1fr; gap: 8px; align-items: center; padding: 10px 16px 8px; background: var(--panel); position: sticky; top: 0; z-index: 5; border-bottom: 1px solid var(--line-soft); }
+.pn-sq { display: grid; gap: 2px; min-width: 0; }
+.pn-sq.dx { text-align: right; justify-items: end; }
+.pn-sq .nm { font-weight: 700; font-size: 14px; line-height: 1.15; overflow-wrap: anywhere; }
+.pn-sq.home .nm { color: var(--home); } .pn-sq.away .nm { color: var(--away); }
+.pn-sq .tc { color: var(--muted); font-size: 11.5px; }
+.pn-sq .srv { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--warn); margin: 0 4px; vertical-align: middle; }
+.pn-sc { text-align: center; }
+.pn-sc .pt { font: 700 40px/1 "Segoe UI Variable Display", "Segoe UI", system-ui; font-variant-numeric: tabular-nums; }
+.pn-sc .pt i { font-style: normal; color: var(--muted); margin: 0 6px; }
+.pn-sc .st { font-size: 12px; color: var(--muted); }
+.pn-sc .sw { font-size: 15px; font-weight: 700; }
+.pn-parz { grid-column: 1 / -1; display: flex; gap: 6px; justify-content: center; flex-wrap: wrap; font-size: 12px; color: var(--muted); }
+.pn-parz b.v { color: var(--fg); }
+.pn-nav { display: flex; gap: 4px; padding: 8px 12px; overflow-x: auto; background: var(--bg); position: sticky; top: var(--tab-h, 112px); z-index: 4; }
+.pn-nav button { padding: 6px 14px; font-size: 13px; border-radius: 18px; white-space: nowrap; }
+.pn-nav button.on { background: var(--sec-cont); color: var(--on-sec-cont); border-color: var(--sec-cont); font-weight: 600; }
+.pn-main { padding: 4px 16px 40px; max-width: 980px; margin: 0 auto; }
+.pn-main h3 { margin: 16px 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: .5px; color: var(--muted); font-weight: 600; }
+/* video: fotogramma sempre intero (contain), alto al massimo lo spazio sotto tabellone e schede fisse (--fisso,
+   misurato in panchina.js) meno la barra del video; se lo spazio è poco il video si stringe invece di uscire dallo schermo */
+.pn-video { background: #000; border-radius: 16px; overflow: hidden; scroll-margin-top: var(--fisso, 0px); }
+.pn-video video { width: 100%; height: auto; display: block; aspect-ratio: var(--ar, 16 / 9); object-fit: contain; background: #000;
+  max-height: calc(100vh - var(--fisso, 0px) - 46px); max-height: calc(100dvh - var(--fisso, 0px) - 46px); }
+.pn-video:fullscreen { display: flex; flex-direction: column; border-radius: 0; width: 100vw; height: 100vh; }
+.pn-video:fullscreen video { flex: 1; min-height: 0; height: 100%; max-height: none; aspect-ratio: auto; }
+.pn-video:-webkit-full-screen { display: flex; flex-direction: column; border-radius: 0; width: 100vw; height: 100vh; }
+.pn-video:-webkit-full-screen video { flex: 1; min-height: 0; height: 100%; max-height: none; aspect-ratio: auto; }
+.pn-vbar .b-fs { color: var(--fg); }
+/* schermo basso (telefono in orizzontale): tabellone e schede scorrono con la pagina, lo spazio va al video */
+@media (max-height: 560px) {
+  .pn-tab, .pn-nav { position: static; }
+}
+.pn-vbar { display: flex; align-items: center; gap: 8px; padding: 6px 10px; background: var(--panel); }
+.pn-vbar button { padding: 4px 12px; font-size: 12.5px; color: var(--bad); }
+.pn-novideo { display: block; padding: 10px 0 0; }
+.pn-form { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.pn-court { background: var(--panel); border-radius: 14px; padding: 8px; border: 1px solid var(--line-soft); }
+.pn-court .t { font-size: 12px; font-weight: 700; margin-bottom: 6px; display: flex; gap: 6px; align-items: center; }
+.pn-court.home .t { color: var(--home); } .pn-court.away .t { color: var(--away); }
+.pn-court .g { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
+.pn-court .p { background: var(--card); border-radius: 10px; padding: 5px 4px; text-align: center; min-width: 0; }
+.pn-court .p b { display: block; font-size: 17px; }
+.pn-court .p span { display: block; font-size: 10.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pn-court .p.pal { background: var(--accent-cont); color: var(--on-accent-cont); }
+.pn-court .p.pal span { color: var(--on-accent-cont); }
+.pn-court .p .ps { font-size: 9.5px; color: var(--muted); }
+.pn-court .rete { grid-column: 1 / -1; height: 2px; background: #f2f2f2; opacity: .6; margin: 2px 0; }
+.pn-corso { display: flex; flex-wrap: wrap; gap: 6px; min-height: 24px; }
+.pn-cod { display: inline-flex; gap: 6px; align-items: baseline; font-size: 13px; padding: 3px 9px; border-radius: 10px; background: var(--card); }
+.pn-cod.home { border-left: 3px solid var(--home); } .pn-cod.away { border-left: 3px solid var(--away); }
+.pn-cod .v { font-weight: 700; }
+.pn-cod .v.ok { color: var(--ok); } .pn-cod .v.ko { color: var(--bad); }
+.pn-cod .x { color: var(--accent); font-size: 12px; }
+.pn-scambi { display: grid; gap: 8px; }
+.pn-ra { background: var(--panel); border: 1px solid var(--line-soft); border-radius: 14px; padding: 8px 10px; display: grid; gap: 6px; }
+.pn-ra .h { display: flex; gap: 8px; align-items: center; font-size: 13px; }
+.pn-ra .h .sc { font-weight: 700; font-variant-numeric: tabular-nums; }
+.pn-ra .h .w.home { color: var(--home); } .pn-ra .h .w.away { color: var(--away); }
+.pn-ra .h button { margin-left: auto; padding: 3px 12px; font-size: 12.5px; }
+.pn-ra .c { display: flex; flex-wrap: wrap; gap: 5px; }
+.pn-filtri { display: flex; gap: 8px; flex-wrap: wrap; margin: 8px 0; }
+.pn-filtri .seg button { padding: 5px 11px; font-size: 12.5px; }
+.pn-num { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.pn-box { background: var(--panel); border: 1px solid var(--line-soft); border-radius: 14px; padding: 10px 12px; }
+.pn-box h4 { margin: 0 0 6px; font-size: 13px; }
+.pn-box.home h4 { color: var(--home); } .pn-box.away h4 { color: var(--away); }
+.pn-kv { display: grid; grid-template-columns: 1fr auto; gap: 3px 10px; font-size: 13px; }
+.pn-kv span:nth-child(odd) { color: var(--muted); }
+.pn-kv b { font-variant-numeric: tabular-nums; }
+table.pn-t { width: 100%; border-collapse: collapse; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+table.pn-t th { color: var(--muted); font-weight: 600; font-size: 11px; text-align: right; padding: 4px 5px; border-bottom: 1px solid var(--line); }
+table.pn-t th:first-child, table.pn-t td:first-child { text-align: left; }
+table.pn-t td { padding: 4px 5px; text-align: right; border-bottom: 1px solid var(--line-soft); }
+table.pn-t tr.tot td { font-weight: 700; }
+table.pn-t td i { font-style: normal; color: var(--muted); font-size: 10.5px; margin-left: 3px; }
+table.pn-t td.max { color: var(--accent); font-weight: 700; }
+.pn-frame { width: 100%; height: 80vh; border: 0; border-radius: 14px; background: #fff; }
+@media (max-width: 640px) {
+  .pn-num, .pn-form { grid-template-columns: 1fr; }
+  .pn-sc .pt { font-size: 34px; }
+}
+/* distribuzione sul campo */
+.pn-dist { max-width: 460px; }
+.pn-dist .p.dz { padding: 12px 4px; background: color-mix(in srgb, var(--accent-cont) calc(var(--q, 0) * 70%), var(--card)); }
+.pn-dist .p.dz b { font-size: 22px; }
+.pn-dist .p.dz.pal { outline: 2px solid var(--accent); }
+.pn-dnota { display: block; margin-top: 6px; }
+table.pn-t tr.sel td { background: var(--sel); }
+/* distribuzione dell'avversario nella rotazione attuale */
+.pn-adesso { align-items: center; }
+.pn-adesso #b-adesso { padding: 6px 14px; font-size: 13px; font-weight: 600; }
+.pn-ora { display: grid; gap: 2px; padding: 8px 12px; margin: 4px 0 8px; border-radius: 14px; background: var(--accent-cont); color: var(--on-accent-cont); max-width: 460px; box-sizing: border-box; }
+.pn-ora b { font-size: 16px; }
+.pn-ora .small { color: var(--on-accent-cont); opacity: .85; }
+.seg button .now { color: var(--accent); margin-left: 3px; }
+.seg button.on .now { color: inherit; }
+table.pn-t td .now { color: var(--accent); font-size: 10.5px; margin-left: 4px; }
+/* filtri lunghi su telefono: una riga che scorre di lato invece di pulsanti spezzati su più righe */
+.pn-filtri .seg { max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+.pn-filtri .seg:not(#pal-mia):not(#pal-sq) button { white-space: nowrap; flex: none; }

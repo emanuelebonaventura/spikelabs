@@ -1,0 +1,438 @@
+"""Passo 3: tempi degli attacchi e delle free ball dentro lo scambio.
+
+Partendo dalla battuta (già sincronizzata) si cerca, per ogni attacco/free ball
+del `.dvw`, l'istante in cui chi alza ha la palla in mano (convenzione
+dell'utente). Due pezzi:
+
+1. un classificatore per istante (ogni 0,2 s) che stima "adesso c'è un'alzata
+   della squadra X", da dove sono i giocatori in cm (calibrazione) e dal
+   movimento; la metà campo della squadra che attacca si ricava da sola,
+   set per set, guardando da quale fondo partono le sue battute;
+2. per ogni scambio, programmazione dinamica che piazza in ordine le K azioni
+   del `.dvw` scegliendo gli istanti più probabili con intervalli plausibili.
+
+Valutazione: ogni partita viene stimata con un modello addestrato sulle ALTRE.
+Confronto con il metodo fisso di DV4 (battuta + 3 s, poi + 4 s).
+"""
+import collections
+import os
+
+import numpy as np
+
+from court_calibration import COURT_L, COURT_W, load_calibration
+from verita import HERE, carica, partite
+
+STEP = 0.2                                   # passo della griglia temporale (s)
+OFFS = (-0.8, -0.4, 0.0, 0.4, 0.8)           # istanti attorno a t usati come contesto
+BALL_OFFS = np.arange(-1.0, 3.01, 0.2)       # istanti della traiettoria della palla attorno a t
+JUMP_OFFS = np.arange(0.0, 2.41, 0.4)        # salti: attacco ~1,5 s dopo il tempo dell'utente
+OROLOGIO = os.environ.get("OROLOGIO", "1") == "1"
+OROLOGIO_MARGINE = float(os.environ.get("OROLOGIO_MARGINE", "1"))
+POSE_OFFS = np.arange(-0.4, 1.21, 0.2)       # mani alte di chi alza: attorno e subito dopo il tempo
+XE = np.array([-300, 0, 300, 600, 900, 1200])
+YE = np.array([-1500, -60, 300, 600, 900, 1200, 1500, 1860, 3000])
+
+
+class Partita:
+    """Dati di una partita pronti per il Passo 3: giocatori in cm, movimento, scambi."""
+
+    def __init__(self, name, use_ball=True, use_extra=True):
+        self.name = name
+        info = partite()[name]
+        self.m = carica(name)
+        P = np.load(os.path.join(HERE, "dati", f"persone_{name}.npz"))
+        self.pt, B = P["t"], P["boxes"]
+        self.off = np.r_[0, np.cumsum(P["n"])]
+        cal = load_calibration(info["calibrazione"])
+        H = cal.data["image_size"][1]
+        feet = cal.to_court(np.c_[(B[:, 0] + B[:, 2]) / 2, B[:, 3]])
+        cut = B[:, 3] >= H - 3
+        feet[cut, 1] = np.maximum(feet[cut, 1], 1870)       # piedi fuori quadro in basso
+        self.feet = feet
+        sp = os.path.join(HERE, "dati", f"segnali_{name}.npz")
+        if os.path.exists(sp):
+            S = np.load(sp)
+            self.st = S["t"]
+            v = S["v"][:, list(S["names"]).index("tutto")]
+            self.sv = np.log(v / np.median(v) + 1e-3)
+        else:
+            self.st, self.sv = None, None
+        self.ball = None
+        if use_ball and os.path.exists(os.path.join(HERE, "dati", f"palla_{name}.npz")):
+            from traiettoria import load as load_ball
+            b = load_ball(name)
+            # sintesi ogni 0,1 s: cambio di direzione (log), palla vista, velocità verticale
+            k = 3
+            n = len(b["t"]) // k * k
+            self.ball = dict(
+                turn=np.log1p(b["turn"][:n].reshape(-1, k).max(1) / 100),
+                seen=b["seen"][:n].reshape(-1, k).mean(1),
+                vy=np.clip(np.nan_to_num(b["vy"][:n]).reshape(-1, k).mean(1) / 500, -3, 3),
+            )
+        # salti dai tracciati dei giocatori (calcolati una volta e messi da parte)
+        self.jump = None
+        if use_extra:
+            tp = os.path.join(HERE, "dati", f"tracce_{name}.npz")
+            if not os.path.exists(tp):
+                from tracking import track
+                T = track(name)
+                np.savez_compressed(tp, id=T["id"], jump=T["jump"])
+            self.jump = np.load(tp)["jump"]
+        # posa nella zona di rete: quanto sono alte le mani rispetto alle spalle
+        self.pose = None
+        pp = os.path.join(HERE, "dati", f"posa_{name}.npz")
+        if use_extra and os.path.exists(pp) and os.environ.get("POSA", "0") == "1":
+            D = np.load(pp)
+            kb, kp = D["boxes"], D["kps"]
+            pf = cal.to_court(np.c_[(kb[:, 0] + kb[:, 2]) / 2, kb[:, 3]]) if len(kb) else np.zeros((0, 2))
+            h = np.maximum(kb[:, 3] - kb[:, 1], 1)
+            ok = (kp[:, 5, 2] > 0.3) & (kp[:, 6, 2] > 0.3) & (kp[:, 9, 2] > 0.3) & (kp[:, 10, 2] > 0.3)
+            shoulders = (kp[:, 5, 1] + kp[:, 6, 1]) / 2
+            lower_wrist = np.maximum(kp[:, 9, 1], kp[:, 10, 1])       # tutte e due le mani in alto
+            hands = np.where(ok, (shoulders - lower_wrist) / h, -0.5)
+            self.pose = dict(t=D["t"], off=np.r_[0, np.cumsum(D["n"])], fy=pf[:, 1], hands=hands)
+        self.clock = self._rally_clock()
+        # 5° set: cambio campo quando una squadra arriva a 8
+        self._after8, prev = set(), {}
+        for ra in self.m.rallies:
+            if ra.set >= 5 and max(prev.get(ra.set, (0, 0))) >= 8:
+                self._after8.add((ra.set, ra.number))
+            if ra.score:
+                prev[ra.set] = ra.score
+        self.near_team = self._near_team_per_set()
+        if info.get("cambio_campo") is False:
+            # amichevole senza cambi di campo (detto dall'utente): un solo voto su tutta la partita
+            team = "*" if sum(self._side_score.values()) > 0 else "a"
+            self.near_team = {s: team for s in self.near_team}
+
+    def _rally_clock(self):
+        """Durata dello scambio dall'orologio DV (punto - battuta), solo se lo scout è stato fatto live:
+        lo si riconosce perché l'orologio tra una battuta e l'altra avanza come il video."""
+        def sec(c):
+            try:
+                h, mi, se = map(int, c.strip().split("."))
+                return h * 3600 + mi * 60 + se
+            except ValueError:
+                return None
+        rs = [r for r in self.m.rallies if r.serve and r.serve.video_time is not None and r.point_row is not None]
+        cs = [sec(r.serve.row.fields[7]) for r in rs]
+        ok = [(cs[k + 1] - cs[k]) - (rs[k + 1].serve.video_time - rs[k].serve.video_time)
+              for k in range(len(rs) - 1) if cs[k] is not None and cs[k + 1] is not None and rs[k + 1].set == rs[k].set]
+        if not ok or np.median(np.abs(ok)) > 3:
+            return {}
+        out = {}
+        for r, c in zip(rs, cs):
+            cp = sec(r.point_row.fields[7])
+            if c is not None and cp is not None and 0 < cp - c < 90:
+                out[(r.set, r.number)] = cp - c
+        return out
+
+    def _grid(self, i):
+        f = self.feet[self.off[i]:self.off[i + 1]]
+        h, _, _ = np.histogram2d(f[:, 0], f[:, 1], bins=[XE, YE])
+        return np.sqrt(h)
+
+    def _near_team_per_set(self):
+        """Per ogni set, la squadra che sta nella metà vicina alla telecamera.
+
+        Alla battuta, chi batte sta dietro il proprio fondo: si conta quante volte
+        c'è qualcuno dietro il fondo vicino quando batte la casa e quando batte l'ospite.
+        """
+        score = collections.defaultdict(float)
+        for ra in self.m.rallies:
+            if not ra.serve or ra.serve.video_time is None:
+                continue
+            # la S può essere segnata anche 2-3 s prima del colpo: si guarda tutta la finestra
+            i0 = np.searchsorted(self.pt, ra.serve.video_time - 0.4)
+            i1 = np.searchsorted(self.pt, ra.serve.video_time + 3.0)
+            idx = range(min(i0, len(self.pt) - 1), max(min(i1, len(self.pt)), i0 + 1))
+            behind_near = np.mean([self._grid(i)[:, -1].sum() > 0 for i in idx if i < len(self.pt)]) > 0.3
+            vote = (1 if behind_near else -1) * (1 if ra.serve.team == "*" else -1)
+            score[ra.set] += -vote if self.side_key(ra) != ra.set else vote   # 5° set dopo il cambio: lati invertiti
+        self._side_score = dict(score)
+        out = {s: ("*" if v > 0 else "a") for s, v in score.items()}
+        # partita ufficiale (detto dall'utente): si cambia campo a ogni set → set 1-4 decisi insieme
+        # con l'alternanza; il 5° parte a sorteggio (voto suo) e cambia a 8 punti.
+        regular = [s for s in score if s <= 4]
+        if regular:
+            v = sum(score[s] * (1 if s % 2 else -1) for s in regular)
+            odd = "*" if v > 0 else "a"
+            for s in regular:
+                out[s] = odd if s % 2 else other(odd)
+        for s in list(out):
+            if s >= 5:
+                out[s + 0.5] = other(out[s])
+        return out
+
+    def side_key(self, ra):
+        """Chiave del lato per uno scambio: il numero del set, o set + 0,5 nel 5° set dopo il cambio a 8 punti."""
+        return ra.set + 0.5 if (ra.set, ra.number) in self._after8 else ra.set
+
+    def features(self, t, team, set_):
+        """Contesto attorno a t, orientato in modo che la squadra `team` sia sempre nella metà vicina."""
+        flip = self.near_team.get(set_, "*") != team
+        out = []
+        for o in OFFS:
+            i = min(np.searchsorted(self.pt, t + o), len(self.pt) - 1)
+            g = self._grid(i)
+            if flip:
+                # specchio campo: y → 1800 - y (le fasce di YE sono simmetriche attorno alla rete,
+                # tranne le due esterne, che si scambiano) e x → 900 - x
+                g = g[::-1, ::-1]
+            out.append(g.ravel())
+            if self.sv is not None:
+                j = min(np.searchsorted(self.st, t + o), len(self.st) - 1)
+                out.append([self.sv[j]])
+        if self.ball is not None:
+            # traiettoria da −1 s a +3 s: il tempo dell'utente cade poco prima del tocco di alzata,
+            # il colpo d'attacco arriva ~1,5 s dopo
+            n = len(self.ball["turn"])
+            idx = np.clip(np.round((t + BALL_OFFS) * 10).astype(int), 0, n - 1)
+            out += [self.ball["turn"][idx], self.ball["seen"][idx], self.ball["vy"][idx]]
+        own_near = not flip
+        if self.jump is not None:
+            # salto più alto della propria squadra (attacco) e dell'altra vicino a rete (muro)
+            vals = []
+            for o in JUMP_OFFS:
+                i = min(np.searchsorted(self.pt, t + o), len(self.pt) - 1)
+                sl = slice(self.off[i], self.off[i + 1])
+                vals += _per_side(self.jump[sl], self.feet[sl, 1], own_near, own_reach=600, other_reach=250)
+            out.append(vals)
+        if self.pose is not None:
+            vals = []
+            pt = self.pose["t"]
+            for o in POSE_OFFS:
+                i = min(np.searchsorted(pt, t + o), len(pt) - 1)
+                if len(pt) and abs(pt[i] - (t + o)) < 0.15:
+                    sl = slice(self.pose["off"][i], self.pose["off"][i + 1])
+                    vals += _per_side(self.pose["hands"][sl], self.pose["fy"][sl], own_near, 450, 250, empty=-0.5)
+                else:
+                    vals += [-0.5, -0.5]
+            out.append(vals)
+        return np.concatenate(out)
+
+
+def correggi_lati(p, model, quota=0.6, scarto=0.15):
+    """Controlla i lati del campo con il modello stesso, sui tempi di attacchi e free ball già scritti nello scout
+    (dal vivo o del collega: vicini al vero di qualche secondo). Per ogni azione si guarda se il modello la riconosce
+    meglio con i lati stimati o invertiti; i set si decidono a gruppi che cambiano lato insieme (set 1-4 con
+    l'alternanza, 5° set con il cambio a 8, tutta la partita se non si cambia campo). Il gruppo si inverte solo se
+    lo preferisce invertito almeno il 60% delle azioni e la probabilità media sale di almeno 0,15.
+    Perché (2026-10-18, AQ26 - JON ripresa dal vivo): il voto "chi sta dietro il fondo vicino quando batte" era
+    debole e contraddittorio (4, 9, −2, −3) e ha scelto il verso sbagliato in tutti e 4 i set; il modello vedeva
+    gli attacchi nel momento giusto ma della squadra sbagliata (lati stimati 0,25-0,35, invertiti 0,75-0,91), e
+    negli scambi lunghi ogni attacco finiva sul momento di quello dell'altra squadra. Restituisce i gruppi invertiti."""
+    sig = lambda x: 1 / (1 + np.exp(-np.asarray(x)))
+    per_key = collections.defaultdict(list)
+    for ra in p.m.rallies:
+        if not ra.serve or ra.serve.video_time is None:
+            continue
+        key = p.side_key(ra)
+        for t in rally_actions(ra):
+            if t.video_time is None:
+                continue
+            ts = [t.video_time + o for o in (-1.2, -0.8, -0.4, 0.0, 0.4, 0.8)]
+            giusto = sig(model([p.features(x, t.team, key) for x in ts])).max()
+            inv = sig(model([p.features(x, other(t.team), key) for x in ts])).max()
+            per_key[key].append((giusto, inv))
+    info = partite().get(p.name, {})
+    if info.get("cambio_campo") is False:
+        gruppi = [list(per_key)]
+    else:
+        gruppi = [[k for k in per_key if k <= 4], [k for k in per_key if k > 4]]
+    invertiti = []
+    for g in gruppi:
+        v = np.array([x for k in g for x in per_key[k]])
+        if not len(v):
+            continue
+        meglio = float(np.mean(v[:, 1] > v[:, 0]))
+        salto = float(v[:, 1].mean() - v[:, 0].mean())
+        if meglio >= quota and salto >= scarto:
+            for k in list(p.near_team):
+                if k in g or (k - 0.5) in g or (k + 0.5) in g:
+                    p.near_team[k] = other(p.near_team[k])
+            invertiti.append((sorted(g), round(meglio, 2), round(salto, 2)))
+    return invertiti
+
+
+def _per_side(values, fy, own_near, own_reach, other_reach, empty=0.0):
+    """Massimo di `values` tra chi è vicino a rete nella propria metà e nell'altra."""
+    own = (fy > 900) if own_near else (fy < 900)
+    d = np.abs(fy - 900)
+    a = values[own & (d < own_reach)]
+    b = values[~own & (d < other_reach)]
+    return [a.max() if len(a) else empty, b.max() if len(b) else empty]
+
+
+def rally_actions(ra):
+    """Azioni da sincronizzare nello scambio: attacchi e free ball, in ordine."""
+    return [t for t in ra.touches if t.skill in "AF"]
+
+
+def azioni_con_passaggi(ra):
+    """Azioni da piazzare con la programmazione dinamica: quelle di rally_actions più una "nascosta" per ogni
+    passaggio della palla nell'altro campo senza A o F scritti (difesa, alzata o ricezione che passa di là e
+    l'altra squadra la gioca, tipico quando la F non viene scritta: `*11DT- a17ET+ a08AT#`). L'azione nascosta
+    è della squadra che gioca la palla arrivata; si piazza ma non si scrive. Senza, l'azione dopo il passaggio
+    finiva 3-6 s in anticipo, su quel passaggio (2026-10-18, AQ26 - JON: 27% delle coppie di azioni con un
+    passaggio non scritto, nelle partite di addestramento 6%). Lista di (tocco, nascosta)."""
+    out, prev, ultima = [], None, None
+    for i, t in enumerate(ra.touches):
+        if t.skill == "&":
+            continue
+        if t.skill in "AF":
+            if (t.skill == "A" and ultima is not None and ultima.skill == "A" and ultima.team == t.team
+                  and ultima.eval != "!"
+                  and not any(u.team != t.team for u in ra.touches[ra.touches.index(ultima) + 1:i])):
+                # due attacchi della stessa squadra senza nessun tocco avversario scritto (nemmeno il muro): la palla
+                # è andata di là ed è tornata. Scout dei colleghi senza difese né free ball (BUI-ECO: secondo
+                # attacco messo 1 s dopo il primo invece di 8-10 s); nelle partite di addestramento A+ E A = 6,5 s.
+                # Con A! la palla torna dal muro e la squadra copre: niente passaggio (3-4 s).
+                out.append((Passaggio(other(t.team)), True))
+            out.append((t, False))
+            ultima = t
+        elif prev is not None and t.team != prev.team and prev.skill not in "SAFB" and t.skill != "B":
+            out.append((t, True))
+        prev = t
+    return out
+
+
+class Passaggio:
+    """Azione nascosta senza un tocco scritto: della squadra serve solo il lato."""
+    skill = "?"
+
+    def __init__(self, team):
+        self.team = team
+
+
+def build(p, only_sets=None, squadre="*a", scambi=None):
+    """Campioni (istante, squadra) dentro gli scambi, con etichetta 1 se c'è un'azione di quella squadra.
+    squadre: solo i campioni di queste squadre (partita di un collega corretta in Post-scout per una squadra sola:
+    gli attacchi dell'altra hanno timecode non verificati e non devono diventare né esempi né "qui non c'è niente");
+    scambi: insieme di (set, numero) da usare (quelli con i timecode della squadra tutti validati)."""
+    X, y, grp = [], [], []
+    rs = [ra for ra in p.m.rallies if ra.serve and ra.serve.video_time is not None]
+    for k, ra in enumerate(rs):
+        if only_sets and ra.set not in only_sets:
+            continue
+        if scambi is not None and (ra.set, ra.number) not in scambi:
+            continue
+        acts = rally_actions(ra)
+        if any(a.video_time is None for a in acts):
+            continue
+        s = ra.serve.video_time
+        end = (rs[k + 1].serve.video_time - 2) if k + 1 < len(rs) else s + 30
+        end = min(end, s + 4 + 5 * max(len(acts), 1))
+        for t in np.arange(s + 1.0, end, STEP):
+            for team in squadre:
+                lab = any(a.team == team and a.video_time <= t < a.video_time + 1 for a in acts)
+                near = any(a.team == team and abs(t - (a.video_time + 0.5)) < 1.5 for a in acts)
+                if near and not lab:
+                    continue                    # zona grigia attorno all'etichetta (precisione 1 s)
+                X.append(p.features(t, team, p.side_key(ra)))
+                y.append(lab)
+                grp.append((ra.set, ra.number))
+    return np.array(X), np.array(y, float), grp
+
+
+def train_lr(X, y, l2=1.0, iters=300, lr=0.5):
+    mu, sd = X.mean(0), X.std(0) + 1e-6
+    Z = (X - mu) / sd
+    w, b = np.zeros(Z.shape[1]), 0.0
+    pos = y.mean()
+    sw = np.where(y == 1, 0.5 / pos, 0.5 / (1 - pos))
+    for _ in range(iters):
+        p = 1 / (1 + np.exp(-(Z @ w + b)))
+        g = sw * (p - y)
+        w -= lr * (Z.T @ g / len(y) + l2 * w / len(y))
+        b -= lr * g.mean()
+    return lambda Xn: ((np.asarray(Xn) - mu) / sd) @ w + b
+
+
+def train_gbm(X, y):
+    """Classificatore ad alberi (LightGBM): coglie combinazioni come 'palla che scende + mani alte + salto dopo'."""
+    import lightgbm as lgb
+    model = lgb.LGBMClassifier(n_estimators=400, learning_rate=0.05, num_leaves=31, min_child_samples=40,
+                               subsample=0.8, subsample_freq=1, colsample_bytree=0.7, reg_lambda=1.0,
+                               is_unbalance=True, verbose=-1)
+    model.fit(X, y)
+    return lambda Xn: model.predict(np.asarray(Xn), raw_score=True)
+
+
+def other(team):
+    return "a" if team == "*" else "*"
+
+
+def gap_logp(gap, first, mu_first=3.0):
+    """Probabilità a priori dell'intervallo (s) dalla battuta (prima azione) o dall'azione precedente."""
+    mu, sd = (mu_first, 0.8) if first else (4.0, 1.6)
+    return -0.5 * ((gap - mu) / sd) ** 2
+
+
+# due attacchi di fila della stessa squadra (copertura dopo il muro, o passaggio non scritto): almeno 2 s
+# (addestramento, A+ e A! seguiti da un attacco della stessa squadra: 1 su 85 sotto i 2 s). Provato e scartato
+# (2026-11-03): primo attacco di chi batte dopo ricezione / più tardi (+1-1,5 s), o con un passaggio nascosto
+# dopo ricezione −: BUI-ECO 76% → 79%, ma 17 partite di addestramento 80,2% → 79,5%.
+STESSA_MIN = 2.0
+
+
+def place(p, ra, model, w_prior=1.0, w_first=None):
+    """Tempi stimati delle azioni dello scambio (stesso ordine di rally_actions)."""
+    if not rally_actions(ra):
+        return []
+    seq = azioni_con_passaggi(ra)
+    acts = [t for t, _ in seq]
+    s = ra.serve.video_time
+    grid = np.arange(s + 1.0, s + 4 + 5 * len(acts) + 6, STEP)
+    em = {team: model([p.features(t, team, p.side_key(ra)) for t in grid]) for team in {a.team for a in acts}}
+    K, M = len(acts), len(grid)
+    best = np.full((K, M), -1e18)
+    back = np.zeros((K, M), int)
+    mu1 = getattr(p, "first_mu", 3.0)
+    best[0] = em[acts[0].team] + (w_first * gap_logp(grid - s, True, mu1) if w_first is not None else w_prior * gap_logp(grid - s, True, mu1))
+    G = grid[None, :] - grid[:, None]
+    for k in range(1, K):
+        stessa = acts[k].team == acts[k - 1].team and acts[k].skill == "A" and acts[k - 1].skill == "A"
+        tr = np.where(G >= (STESSA_MIN if stessa else 1.0), w_prior * gap_logp(G, False), -1e18)
+        tot = best[k - 1][:, None] + tr
+        back[k] = np.argmax(tot, axis=0)
+        best[k] = tot[back[k], np.arange(M)] + em[acts[k].team]
+    dur = p.clock.get((ra.set, ra.number)) if OROLOGIO else None
+    if dur is not None:
+        # l'utente preme il punto dopo la fine dello scambio: l'ultima azione non può essere molto dopo
+        over = np.maximum(0, grid - (s + dur - OROLOGIO_MARGINE))
+        best[-1] -= 0.5 * (over / 1.0) ** 2
+    j = int(np.argmax(best[-1]))
+    path = [j]
+    for k in range(K - 1, 0, -1):
+        j = back[k, j]
+        path.append(j)
+    return [x for (_, nascosta), x in zip(seq, grid[path[::-1]]) if not nascosta]
+
+
+def stima_anticipo_battuta(p, model=None, sets=None):
+    """Quanto dopo la S arriva di solito il primo attacco in QUESTA partita.
+
+    Ogni scout mette la S un po' prima del colpo, e di quanto cambia da partita a partita
+    (Vibo trasferta e Sciacca: 2-3 s prima). Attorno alla S il movimento in campo cala e poi
+    riparte di colpo al colpo di battuta: si media il profilo su tutte le battute e si prende
+    l'istante della ripartenza. Misurato su 10 partite: ripartenza ~+0,2 s → primo attacco a 3 s,
+    +1,0/+1,4 → 4 s, +2,8 → 5 s, +3,6 → 6 s.
+    """
+    D = np.load(os.path.join(HERE, "dati", f"segnali_{p.name}.npz"))
+    t, v = D["t"], D["v"][:, [str(x) for x in D["names"]].index("tutto")]
+    rel = np.arange(-3, 6.01, 0.2)
+    prof = []
+    for ra in p.m.rallies:
+        if ra.serve and ra.serve.video_time is not None and (not sets or ra.set in sets):
+            x = v[np.clip(np.searchsorted(t, ra.serve.video_time + rel), 0, len(t) - 1)]
+            prof.append(x / (x.mean() + 1e-9))
+    if len(prof) < 10:
+        p.first_mu = 3.0
+        return p.first_mu
+    prof = np.mean(prof, 0)
+    k = int(np.argmin(prof[:30]))                    # minimo entro S+3
+    rise = rel[k + int(np.argmax(np.diff(prof[k:k + 20])))] if k > 0 else 0.0   # minimo sul bordo = profilo strano
+    p.first_mu = float(3.0 + 0.85 * np.clip(rise - 0.3, 0, 4))
+    p.serve_rise = float(rise)
+    return p.first_mu

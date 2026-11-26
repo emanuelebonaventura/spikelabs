@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Calibrazione · SpikeLabs</title>
+<link rel="stylesheet" href="/web/style.css">
+<link rel="stylesheet" href="/web/calibrazione.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">Spike<b>Labs</b></div>
+  <div id="nav"></div>
+  <div class="grow"></div>
+  <button id="b-guida" class="ghost icon" title="Guida alla calibrazione (?)">?</button>
+</header>
+
+<main class="cal">
+  <section class="cal-vista">
+    <div class="cal-tempo">
+      <button data-d="-10">−10 s</button><button data-d="-1">−1 s</button>
+      <input type="range" id="t-slider" min="0" max="1" step="0.1" value="0">
+      <button data-d="1">+1 s</button><button data-d="10">+10 s</button>
+      <span id="t-lbl" class="cal-tlbl">0:00.0</span>
+    </div>
+    <div class="cal-canvas-wrap" id="wrap">
+      <canvas id="cv"></canvas>
+      <div id="caricamento" class="cal-car hidden">Lettura del fotogramma…</div>
+    </div>
+    <p class="cal-piede small">Clic: punto sulla linea attiva (o trascina un punto) · clic destro: elimina il punto · rotellina: zoom · Shift+trascina o tasto centrale: sposta la vista · F: adatta</p>
+  </section>
+
+  <aside class="cal-side">
+    <div class="cal-r"><a id="b-torna" class="cal-torna" href="/">← Indietro</a></div>
+    <h2 id="titolo">Calibrazione del campo</h2>
+    <p class="small cal-file" id="file"></p>
+
+    <h3>Linee del campo</h3>
+    <p class="small">Almeno 2 punti su ogni linea visibile, anche solo in parte. Minimo: le due laterali e due linee trasversali.</p>
+    <div id="linee" class="cal-linee"></div>
+    <p id="aiuto" class="cal-aiuto"></p>
+    <div id="stato" class="cal-stato"></div>
+
+    <div class="cal-opz">
+      <label><input type="checkbox" id="o-campo" checked> Campo proiettato</label>
+      <label><input type="checkbox" id="o-zone"> Zone</label>
+      <label title="Stima della curvatura dell'obiettivo: servono 3+ punti su una linea lunga"><input type="checkbox" id="o-obiettivo" checked> Correzione obiettivo</label>
+    </div>
+    <div class="cal-btn">
+      <button id="b-annulla" title="Ctrl+Z">Annulla</button>
+      <button id="b-svuota" title="Canc">Svuota linea</button>
+      <button id="b-adatta" title="F">Adatta vista</button>
+      <button id="b-ricomincia">Ricomincia</button>
+    </div>
+    <button id="b-salva" class="primary cal-salva" title="Ctrl+S">Salva calibrazione</button>
+
+    <div class="cal-anteprime">
+      <div><h4>Lente</h4><canvas id="lente" width="150" height="150"></canvas><p id="coord" class="small cal-coord"></p></div>
+      <div><h4>Vista dall'alto</h4><div id="alto" class="cal-alto">—</div></div>
+    </div>
+  </aside>
+</main>
+
+<div id="dlg" class="modal hidden"><div class="card" id="dlg-card"></div></div>
+<script src="/web/comune.js"></script>
+<script src="/web/calibrazione.js"></script>
+</body>
+</html>

@@ -1,0 +1,3334 @@
+"""SpikeLabs: revisione degli spezzoni video dello scout (.dvw) — server locale + interfaccia web.
+
+Avvio:  pythonw studio.py   (apre una finestra di Chrome in modalità app su http://127.0.0.1:8765)
+        python studio.py --no-window   (solo server, per sviluppo)
+
+Regole (vedi CLAUDE.md):
+  - il .dvw ORIGINALE non si tocca mai: le correzioni vanno in "<nome> - sync.dvw"
+    (creato copiando l'originale se manca); al primo salvataggio si tiene una copia .bak;
+  - si riscrive solo il campo del tempo video delle righe cambiate (dvw.Match.set_video_time);
+  - i video che il browser non legge (XVID/AVI) vengono convertiti una volta in MP4 H.264
+    mantenendo i tempi originali (-fps_mode passthrough), in cache/video/.
+"""
+import argparse
+import datetime
+import hashlib
+import json
+import mimetypes
+import os
+import re
+import shutil
+import subprocess
+import sys
+import threading
+import time
+import urllib.parse
+import webbrowser
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+TRACKER = os.path.join(os.path.dirname(HERE), "dv4-vision-tracker")
+DATI = os.path.join(TRACKER, "dati")
+PARTITE_JSON = os.path.join(DATI, "partite.json")
+WEB = os.path.join(HERE, "web")
+sys.path.insert(0, TRACKER)
+import percorsi  # noqa: E402
+# cache dei video convertiti: di questo PC, fuori dalla cartella che va su Drive (percorsi.LOCALE);
+# la vecchia dv4-studio/cache vale finché c'è (si sposta a server spento)
+CACHE = os.path.join(percorsi.LOCALE, "cache")
+if not os.path.isdir(CACHE) and os.path.isdir(os.path.join(HERE, "cache")):
+    CACHE = os.path.join(HERE, "cache")
+VENV_PY = percorsi.python_exe()
+PORT = 8765
+NO_WINDOW = 0x08000000 | 0x00000200          # CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP
+
+sys.path.insert(0, TRACKER)
+from dvw import Match  # noqa: E402
+
+sys.path.insert(0, HERE)
+import dvw_scrivi  # noqa: E402
+import propaga  # noqa: E402
+import squadra_partita  # noqa: E402
+import montaggio  # noqa: E402
+import stagioni  # noqa: E402
+import converti  # noqa: E402
+import tabellino  # noqa: E402
+import video  # noqa: E402
+import telefono  # noqa: E402
+# HLS locale della registrazione dalla telecamera: diretta e differita nella Rilevazione (720p, poco peso)
+video.CATTURA.hls_def = {"dir": os.path.join(CACHE, "live", "hls"), "altezza": 720, "br": "1800k"}
+import panchina  # noqa: E402
+import posizioni  # noqa: E402
+import diario  # noqa: E402
+import foglio_gara  # noqa: E402
+import collections  # noqa: E402
+
+_last_ping = time.time()
+_jobs = {}            # nome → {"tipo", "stato", "avanzamento", "messaggio"}
+_lock = threading.Lock()
+
+
+# --------------------------------------------------------------------- partite
+def load_partite():
+    with open(PARTITE_JSON, encoding="utf-8") as f:
+        data = json.load(f)
+    out = {}
+    for name, info in data.items():
+        if name.startswith("_") or not isinstance(info, dict):
+            continue
+        out[name] = percorsi.risolvi(info, DATI)            # video per nome e calibrazione su questo PC
+    return out
+
+
+def sync_path(dvw):
+    root, ext = os.path.splitext(dvw)
+    return dvw if root.endswith(" - sync") else f"{root} - sync{ext}"
+
+
+def files_of(info):
+    """File .dvw apribili per una partita, dal più utile al meno."""
+    out = []
+    sp = sync_path(info["dvw"])   # lo stesso nome che usa sincronizza.output_path
+    if os.path.exists(sp):
+        out.append({"tipo": "sync", "etichetta": "Sincronizzato dal programma", "path": sp})
+    out.append({"tipo": "dvw", "etichetta": "Scout (" + ("già sincronizzato a mano" if info.get("alzate_vere") else "originale") + ")",
+                "path": info["dvw"]})
+    if info.get("dvw_non_sync"):
+        out.append({"tipo": "orig", "etichetta": "Scout non sincronizzato", "path": info["dvw_non_sync"]})
+    return out
+
+
+# ----------------------------------------------------------------------- video
+_codec_cache = {}
+CODEC_JSON = os.path.join(CACHE, "codec.json")
+try:
+    with open(CODEC_JSON, encoding="utf-8") as _f:
+        _codec_disk = json.load(_f)
+except (OSError, ValueError):
+    _codec_disk = {}
+
+
+def ffmpeg():
+    try:
+        import imageio_ffmpeg
+        return imageio_ffmpeg.get_ffmpeg_exe()
+    except ImportError:
+        return shutil.which("ffmpeg")
+
+
+def codec_of(path):
+    if path in _codec_cache:
+        return _codec_cache[path]
+    # su disco, per non rileggere ogni video a ogni avvio (chiave: percorso + dimensione + data)
+    key = f"{path}|{os.path.getsize(path)}|{int(os.path.getmtime(path))}" if os.path.exists(path) else None
+    if key and key in _codec_disk:
+        _codec_cache[path], _codec_cache[path + "#dur"] = _codec_disk[key]
+        return _codec_cache[path]
+    ff = ffmpeg()
+    if not ff or not key:
+        # non si ricorda: un video non raggiungibile in quel momento restava "da convertire" fino al
+        # riavvio, e la conversione partiva senza durata (2026-10-21: avanzamento fermo al 99%)
+        return None
+    r = subprocess.run([ff, "-hide_banner", "-i", path], capture_output=True, text=True, errors="ignore",
+                       creationflags=NO_WINDOW)
+    m = re.search(r"Video: (\w+)", r.stderr)
+    codec = m.group(1) if m else None
+    if not codec:
+        return None                                    # file illeggibile adesso (es. in copia): si riprova la volta dopo
+    d = re.search(r"Duration: (\d+):(\d+):([\d.]+)", r.stderr)
+    _codec_cache[path + "#dur"] = int(d.group(1)) * 3600 + int(d.group(2)) * 60 + float(d.group(3)) if d else None
+    _codec_cache[path] = codec
+    _codec_disk[key] = [codec, _codec_cache.get(path + "#dur")]
+    os.makedirs(CACHE, exist_ok=True)
+    with open(CODEC_JSON, "w", encoding="utf-8") as f:
+        json.dump(_codec_disk, f)
+    return codec
+
+
+def web_video(name, info):
+    """(percorso da servire, serve conversione?)"""
+    src = info.get("video")
+    if not src or not os.path.exists(src):
+        return None, False
+    if codec_of(src) == "h264" and src.lower().endswith((".mp4", ".mov", ".m4v")):
+        return src, False
+    conv = os.path.join(CACHE, "video", f"{name}.mp4")
+    return (conv, False) if os.path.exists(conv) else (None, True)
+
+
+def start_conversion(name, info):
+    with _lock:
+        if _jobs.get(name, {}).get("stato") == "in corso":
+            return
+        _jobs[name] = {"tipo": "conversione", "stato": "in corso", "avanzamento": 0, "messaggio": "avvio…"}
+
+    def run():
+        # un errore prima di ffmpeg lasciava il lavoro "in corso" a 0 per sempre (2026-10-19: venv senza ffmpeg)
+        try:
+            converti()
+        except Exception as e:
+            with _lock:
+                _jobs[name].update(stato="errore", avanzamento=0, messaggio=f"conversione non riuscita: {e}")
+
+    def converti():
+        if not ffmpeg():
+            raise RuntimeError("ffmpeg non trovato nell'installazione di Python")
+        src = info["video"]
+        codec_of(src)
+        dur = _codec_cache.get(src + "#dur")          # None: durata non letta, si dicono solo i minuti fatti
+        os.makedirs(os.path.join(CACHE, "video"), exist_ok=True)
+        tmp = os.path.join(CACHE, "video", f"{name}.part.mp4")
+        out = os.path.join(CACHE, "video", f"{name}.mp4")
+        # passthrough: ogni fotogramma tiene il suo tempo originale (negli AVI con fotogrammi
+        # mancanti il conteggio non coincide con l'orologio del video, che è quello di DV4)
+        cmd = [ffmpeg(), "-hide_banner", "-y", "-i", src, "-map", "0:v:0", "-an", "-c:v", "libx264", "-preset", "veryfast",
+               "-crf", "23", "-pix_fmt", "yuv420p", "-fps_mode", "passthrough", "-movflags", "+faststart", tmp]
+        p = subprocess.Popen(cmd, stderr=subprocess.PIPE, text=True, errors="ignore", creationflags=NO_WINDOW)
+        for line in p.stderr:
+            m = re.search(r"time=(\d+):(\d+):([\d.]+)", line)
+            if m:
+                t = int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3))
+                with _lock:
+                    if dur:
+                        _jobs[name].update(avanzamento=min(99, int(100 * t / dur)), messaggio=f"{t / 60:.0f}/{dur / 60:.0f} min")
+                    else:
+                        _jobs[name].update(messaggio=f"{t / 60:.0f} min convertiti")
+        ok = p.wait() == 0 and os.path.exists(tmp)
+        if ok:
+            os.replace(tmp, out)
+        with _lock:
+            _jobs[name].update(stato="fatto" if ok else "errore", avanzamento=100 if ok else 0,
+                               messaggio="video pronto" if ok else "conversione non riuscita")
+
+    threading.Thread(target=run, daemon=True).start()
+
+
+def start_sync(name, dopo=None):
+    with _lock:
+        if _jobs.get(name, {}).get("stato") == "in corso":
+            return
+        _jobs[name] = {"tipo": "sincronizzazione", "stato": "in corso", "avanzamento": 0, "messaggio": "avvio…"}
+
+    def run():
+        p = subprocess.Popen([VENV_PY, "-u", os.path.join(TRACKER, "sincronizza.py"), name], cwd=TRACKER,
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="ignore",
+                             creationflags=NO_WINDOW, env={**os.environ, "PYTHONIOENCODING": "utf-8"})
+        last = ""
+        for line in p.stdout:
+            last = line.strip() or last
+            m = re.search(r"(\d+)/(\d+) scambi", line)
+            with _lock:
+                if m:
+                    _jobs[name]["avanzamento"] = int(100 * int(m.group(1)) / int(m.group(2)))
+                _jobs[name]["messaggio"] = last[-120:]
+        ok = p.wait() == 0
+        msg = "file sincronizzato pronto" if ok else last[-200:]
+        if ok and dopo:
+            try:
+                msg = dopo() or msg
+            except Exception as e:  # noqa: BLE001
+                ok, msg = False, f"Sincronizzazione eseguita, copia nella stagione non riuscita: {e}"
+        with _lock:
+            _jobs[name].update(stato="fatto" if ok else "errore", avanzamento=100 if ok else 0, messaggio=msg)
+
+    threading.Thread(target=run, daemon=True).start()
+
+
+# ------------------------------------------------------------------------ scout
+def players(m):
+    out = {}
+    for sec, team in (("3PLAYERS-H", "*"), ("3PLAYERS-V", "a")):
+        for line in m.section_lines(sec):
+            f = line.split(";")
+            if len(f) > 10 and f[1].strip().isdigit():
+                out[f"{team}{int(f[1]):02d}"] = (f[9].strip().title() + " " + f[10].strip()[:1] + ".").strip()
+    return out
+
+
+def side_files(path):
+    root = os.path.splitext(path)[0]
+    return percorsi.accessorio(root + ".stime.json", crea=True), percorsi.accessorio(root + ".revisione.json", crea=True)
+
+
+def read_json(path, default):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return default
+
+
+def tracker_name(path):
+    """La partita di DV4 Sync (partite.json) a cui appartiene questo .dvw, se c'è."""
+    n = os.path.normcase(os.path.abspath(path))
+    for name, info in load_partite().items():
+        for k in ("dvw", "dvw_non_sync"):
+            v = info.get(k)
+            if v and n in (os.path.normcase(v), os.path.normcase(sync_path(v))):
+                return name
+    return None
+
+
+def dvw_video(path):
+    """Il video scritto nel .dvw ([3VIDEO] Camera0=...)."""
+    try:
+        with open(path, encoding="cp1252", errors="replace") as f:
+            txt = f.read().split("[3SCOUT]")[0]
+        sec = txt.split("[3VIDEO]")[1] if "[3VIDEO]" in txt else ""
+        for l in sec.splitlines():
+            if "=" in l:
+                return percorsi.trova_video(l.split("=", 1)[1].strip())
+    except OSError:
+        pass
+    return ""
+
+
+def video_for(path):
+    """{url, conversione, conv:{tipo, chiave}, file} del video di una partita (da DV4 Sync o dal .dvw)."""
+    name = tracker_name(path)
+    if name:
+        info = load_partite()[name]
+        v, conv = web_video(name, info)
+        return {"url": "/video/" + urllib.parse.quote(name) if v else None, "conversione": conv,
+                "conv": {"tipo": "partita", "chiave": name}, "file": info.get("video")}
+    vp = dvw_video(path)
+    v, conv = media_video(vp)
+    return {"url": "/media?path=" + urllib.parse.quote(vp) if v else None, "conversione": conv,
+            "conv": {"tipo": "file", "chiave": media_key(vp) if vp else None, "path": vp}, "file": vp}
+
+
+def related_files(path):
+    """Il file aperto e il suo parente nella STESSA cartella: "<nome>.dvw" (scout) e "<nome> - sync.dvw"
+    (versione sincronizzata). Nient'altro: niente file di DV4 Sync o di altre cartelle."""
+    base = path[:-len(" - sync.dvw")] + ".dvw" if path.lower().endswith(" - sync.dvw") else path
+    out = []
+    sp = sync_path(base)
+    if os.path.exists(sp):
+        out.append({"tipo": "sync", "etichetta": "File sync", "path": sp})
+    if os.path.exists(base):
+        out.append({"tipo": "orig", "etichetta": "Scout originale", "path": base})
+    return out
+
+
+def match_payload(name, path):
+    name = name or tracker_name(path) or tracker_per_file(path)
+    m = Match(path)
+    stime_p, rev_p = side_files(path)
+    stime = read_json(stime_p, {}).get("righe", {})
+    rev = read_json(rev_p, {})
+    rallies = []
+    for ra in m.rallies:
+        rows = []
+        for t in ra.touches:
+            r = {"row": t.row.index, "code": t.row.code, "team": t.team, "player": t.player, "skill": t.skill,
+                 "type": t.type, "eval": t.eval, "t": t.video_time}
+            s = stime.get(str(t.row.index))
+            if s:
+                r.update(stima=s.get("stima"), prob=s.get("prob"), sicurezza=s.get("sicurezza"), livello=s.get("livello"))
+            if str(t.row.index) in rev:
+                r["stato"] = rev[str(t.row.index)]
+            rows.append(r)
+        rallies.append({"set": ra.set, "number": ra.number, "score": list(ra.score) if ra.score else None,
+                        "winner": ra.winner, "rows": rows,
+                        "point_row": ra.point_row.index if ra.point_row else None,
+                        "point_t": ra.point_row.video_time if ra.point_row else None})
+    vid = video_for(path)
+    return {"name": name, "titolo": " – ".join(m.teams), "path": path, "teams": m.teams,
+            "players": players(m), "rallies": rallies, "video": bool(vid["url"]), "video_url": vid["url"],
+            "video_file": vid["file"], "conversione": vid["conversione"], "conv": vid["conv"],
+            "files": related_files(path), "sincronizzabile": bool(name),
+            "dove": posizione(path),
+            "salva_in": sync_path(path), "originale": not path.endswith(" - sync.dvw")}
+
+
+def save(name, path, changes, revisione):
+    """changes: {riga: secondi} — scrive nel file sync (mai nell'originale)."""
+    target = sync_path(path)
+    if not os.path.exists(target):
+        shutil.copyfile(path, target)
+    elif not os.path.exists(percorsi.bak(target)):
+        shutil.copyfile(target, percorsi.bak(target))
+    if path != target and os.path.exists(side_files(path)[1]) and not os.path.exists(side_files(target)[1]):
+        shutil.copyfile(side_files(path)[1], side_files(target)[1])
+    m = Match(target)
+    by_index = {r.index: r for r in m.rows}
+    n = 0
+    for k, v in changes.items():
+        r = by_index.get(int(k))
+        if r is not None and r.video_time != (None if v is None else int(v)):
+            m.set_video_time(r, v)
+            n += 1
+    m.save(target)
+    rp = side_files(target)[1]
+    rev = read_json(rp, {})
+    rev.update({str(k): v for k, v in revisione.items() if v})
+    for k, v in revisione.items():
+        if not v:
+            rev.pop(str(k), None)
+    with open(rp, "w", encoding="utf-8") as f:
+        json.dump(rev, f)
+    return {"salvato": target, "righe_cambiate": n}
+
+
+# ------------------------------------------------------------------ video di un file qualsiasi
+def media_key(path):
+    import hashlib
+    return "f_" + hashlib.sha1(os.path.abspath(path).lower().encode("utf-8")).hexdigest()[:12]
+
+
+def media_video(path):
+    """(percorso da servire, serve conversione?) per un video qualsiasi (rilevazione con video)."""
+    path = percorsi.trova_video(path)                  # su un altro PC: lo stesso file nelle cartelle dei video
+    if not path or not os.path.exists(path):
+        return None, False
+    # lo stesso video di una partita di DV4 Sync (partita importata nella stagione): si usa la sua
+    # conversione, se c'è già, invece di rifarla (un XVID sono 10-15 minuti)
+    n = os.path.normcase(os.path.abspath(path))
+    for name, info in load_partite().items():
+        if info.get("video") and os.path.normcase(os.path.abspath(info["video"])) == n:
+            v, conv = web_video(name, info)
+            if v:
+                return v, conv
+    return web_video(media_key(path), {"video": path})
+
+
+def tracker_per_file(path):
+    """La partita di DV4 Sync con lo stesso nome di file (per una partita importata nella stagione):
+    serve solo a "Genera sincronizzazione", che parte dall'analisi video fatta in DV4 Sync."""
+    base = os.path.basename(path)
+    if base.lower().endswith(" - sync.dvw"):
+        base = base[:-len(" - sync.dvw")] + ".dvw"
+    for name, info in load_partite().items():
+        for k in ("dvw", "dvw_non_sync"):
+            if info.get(k) and os.path.basename(info[k]).lower() == base.lower():
+                return name
+    return None
+
+
+def sincronizza_file(path):
+    """"Genera sincronizzazione" per una partita della stagione: la stima dei tempi la fa DV4 Sync
+    (serve la sua analisi video), poi il risultato si copia accanto al file della stagione come
+    "<nome> - sync.dvw", con lo stesso video. Solo se la versione sync non c'è ancora: rigenerarla
+    sopra a una esistente perderebbe le correzioni fatte a mano."""
+    base = path[:-len(" - sync.dvw")] + ".dvw" if path.lower().endswith(" - sync.dvw") else path
+    name = tracker_name(base) or tracker_per_file(base)
+    if not name:
+        raise ValueError("Analisi video della partita non eseguita")
+    dest = sync_path(base)
+    info = load_partite()[name]
+    fuori_stagione = os.path.normcase(os.path.abspath(info["dvw"])) == os.path.normcase(os.path.abspath(base))
+    if os.path.exists(dest) and not fuori_stagione:
+        raise ValueError("File sync già presente: la rigenerazione sovrascriverebbe le correzioni")
+
+    def copia():
+        src = sync_path(info["dvw"])
+        shutil.copyfile(src, dest)
+        for a, b in zip(side_files(src), side_files(dest)):
+            if os.path.exists(a) and a != b:
+                shutil.copyfile(a, b)
+        vp = dvw_video(base)
+        if vp:
+            collega_video(dest, vp)
+        if os.path.exists(percorsi.bak(dest)):
+            os.remove(percorsi.bak(dest))              # file nuovo: il .bak di collega_video non serve
+        return "file sync generato: " + os.path.basename(dest)
+
+    start_sync(name, None if fuori_stagione else copia)
+    return {"ok": True, "chiave": name, "file": dest}
+
+
+# ------------------------------------------------- analisi video (il motore, prima "DV4 Sync")
+# Richiesta dell'utente 2026-10-15: un solo programma. Ogni partita della stagione si calibra, si
+# analizza (giocatori, palla, movimento) e si sincronizza da qui, senza aggiungerla prima in DV4 Sync.
+# Il motore lavora sulle partite di dv4-vision-tracker/dati/partite.json: una partita della stagione ci
+# viene scritta al primo "Analizza" o "Calibra" (chiave sl_…, dvw = il file della stagione), così il
+# "<nome> - sync.dvw" del motore nasce direttamente accanto al file della stagione.
+PASSI = (("persone", "Giocatori"), ("palla", "Palla"), ("segnali", "Movimento"))
+
+
+def _base_dvw(path):
+    return path[:-len(" - sync.dvw")] + ".dvw" if path.lower().endswith(" - sync.dvw") else path
+
+
+def _amichevole(path):
+    testo = os.path.basename(path).lower()
+    try:
+        testo += " ".join(Match(path).section_lines("3MATCH")).lower()
+    except Exception:  # noqa: BLE001
+        pass
+    return "amichevol" in testo
+
+
+def _video_motore(info, base):
+    """Il video su cui lavora il motore: quello di partite.json se c'è ancora, se no quello collegato
+    nel .dvw (Santa Teresa: il video è stato spostato da Amichevoli in Aquila Video)."""
+    for v in ((info or {}).get("video"), dvw_video(base)):
+        if v and os.path.exists(v):
+            return v
+    return (info or {}).get("video") or dvw_video(base)
+
+
+def motore_nome(path, crea=False):
+    """La partita del motore per questo .dvw della stagione; con crea=True la aggiunge a partite.json
+    (o, se c'era già ma il suo video è stato spostato, ci scrive il video collegato nel .dvw)."""
+    base = _base_dvw(path)
+    name = tracker_name(base) or tracker_per_file(base)
+    if name and crea:
+        info = load_partite()[name]
+        vp = _video_motore(info, base)
+        if vp != info.get("video") and os.path.exists(vp):
+            cal = info.get("calibrazione")
+            _imposta_partita(name, video=vp, calibrazione=percorsi.relativo(cal if cal and os.path.exists(cal) else percorsi.trova_calibrazione(None, vp)))
+    if name or not crea:
+        return name
+    vp = dvw_video(base)
+    if not vp or not os.path.exists(vp):
+        raise ValueError("Video non collegato alla partita")
+    slug = re.sub(r"[^a-z0-9]+", "_", os.path.splitext(os.path.basename(base))[0].lower()).strip("_")[:40]
+    name = "sl_" + slug + "_" + hashlib.md5(os.path.normcase(os.path.abspath(base)).encode()).hexdigest()[:6]
+    titolo = " – ".join(Match(base).teams)
+    with _lock:
+        with open(PARTITE_JSON, encoding="utf-8") as f:
+            data = json.load(f)
+        data[name] = {"descrizione": "Partita di SpikeLabs: " + titolo, "dvw": percorsi.relativo(os.path.abspath(base)), "video": vp,
+                      "calibrazione": percorsi.relativo(percorsi.trova_calibrazione(None, vp)),
+                      "battute_vere": [], "alzate_vere": [],
+                      # amichevoli: di solito non si cambia campo (Santa Teresa, JON-TIE); ufficiali: ogni set
+                      "cambio_campo": False if _amichevole(base) else None,
+                      "addestramento": False, "nota_addestramento": "aggiunta da SpikeLabs", "titolo": titolo}
+        tmp = PARTITE_JSON + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=2)
+        os.replace(tmp, PARTITE_JSON)
+    return name
+
+
+def _imposta_partita(name, **campi):
+    with _lock:
+        with open(PARTITE_JSON, encoding="utf-8") as f:
+            data = json.load(f)
+        # i file dentro la cartella di SpikeLabs con il percorso relativo (vale su tutti e due i PC)
+        data[name].update({k: (percorsi.relativo(v) if k in ("dvw", "dvw_verita", "dvw_non_sync", "calibrazione") and isinstance(v, str) else v)
+                           for k, v in campi.items()})
+        tmp = PARTITE_JSON + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=2)
+        os.replace(tmp, PARTITE_JSON)
+
+
+_QUOTA_BATT = {}
+
+
+def quota_battute(path):
+    """Quota di scambi con la ricezione a più di 1 s dalla battuta nello scout (battute.quota_non_allineate),
+    con cache per data di modifica. Sopra il 20% la sincronizzazione ritrova le battute nel video."""
+    try:
+        if not path or not os.path.exists(path):
+            return None
+        k = (os.path.normcase(os.path.abspath(path)), os.path.getmtime(path))
+        if k not in _QUOTA_BATT:
+            import battute
+            _QUOTA_BATT[k] = round(battute.quota_non_allineate(Match(path)), 3)
+        return _QUOTA_BATT[k]
+    except Exception:
+        return None
+
+
+def motore_stato(path):
+    """Calibrazione, passi dell'analisi (con avanzamento) e sincronizzazione di una partita della stagione."""
+    import pannello
+    base = _base_dvw(path)
+    name = motore_nome(base)
+    info = load_partite().get(name) if name else None
+    vp = _video_motore(info, base)
+    cal = (info or {}).get("calibrazione")
+    if not (cal and os.path.exists(cal)) and vp:
+        cal = percorsi.trova_calibrazione(cal, vp)
+    cal_ok, errore = bool(cal and os.path.exists(cal)), None
+    if cal_ok:
+        try:
+            with open(cal, encoding="utf-8") as f:
+                errore = json.load(f).get("rms_error_px")
+        except (OSError, ValueError):
+            cal_ok = False
+    passi = []
+    for k, titolo in PASSI:
+        if info:
+            stato, pct, testo = pannello.step_status(k, name, info)
+        else:
+            stato, pct, testo = ("bloccato", 0, "serve la calibrazione") if k == "segnali" and not cal_ok else ("dafare", 0, "da fare")
+        passi.append({"chiave": k, "titolo": titolo, "stato": stato, "pct": round(pct), "testo": testo})
+    sp = sync_path(base)
+    with _lock:
+        lavoro = dict(_jobs[name]) if name in _jobs else None
+    return {"chiave": name, "video": vp, "video_ok": bool(vp and os.path.exists(vp)),
+            "calibrazione": {"fatta": cal_ok, "errore": errore}, "passi": passi,
+            "analizzata": cal_ok and all(p["stato"] == "fatto" for p in passi),
+            "sync": sp if os.path.exists(sp) else None, "lavoro": lavoro,
+            "cambio_campo": info.get("cambio_campo") if info else (False if _amichevole(base) else None),
+            "battute": info.get("battute") if info else None, "quota_battute": quota_battute(base),
+            "insegna": bool(info and info.get("alzate_vere") and info.get("addestramento", True)),
+            "insegna_da": (info.get("dvw_verita") or info.get("dvw")) if info else None,
+            "corretto": corretto_path(base) if os.path.exists(corretto_path(base)) else None,
+            "modello": modello_stato(),
+            "nel_motore": bool(info) and os.path.normcase(os.path.abspath(info["dvw"])) == os.path.normcase(os.path.abspath(base))}
+
+
+# ------------------------------------------------------------- modello (insegna e riaddestra)
+# Richiesta dell'utente 2026-10-15: "c'è un modo per aggiornare il modello sui nuovi dati?". Una partita
+# insegna al modello se i tempi dei suoi attacchi sono giusti: lo scout dell'utente (sincronizzato a mano)
+# oppure il "- corretto" della Correzione, che allora fa da verità (dvw_verita in partite.json).
+MODELLO_INFO = os.path.join(TRACKER, "modelli", "azioni_info.json")
+
+
+def modello_stato():
+    info = read_json(MODELLO_INFO, {})
+    with _lock:
+        lavoro = dict(_jobs["_modello"]) if "_modello" in _jobs else None
+    insegnano = [n for n, i in load_partite().items() if i.get("alzate_vere") and i.get("addestramento", True)]
+    return {"partite": info.get("partite", []), "attacchi": info.get("attacchi"), "creato": info.get("creato"),
+            "insegnano": insegnano, "lavoro": lavoro}
+
+
+def verita_postscout(base, cp):
+    """Quali attacchi di una partita corretta in Post-scout sono veri per l'addestramento (2026-10-15: l'utente corregge
+    solo la sua squadra, l'altra resta col file del collega). Squadra corretta = quella con la combinazione confermata
+    su almeno metà degli attacchi; scambi validi = quelli in cui ogni attacco di quella squadra ha il timecode validato
+    (A/B o F12 nel registro, oppure scout uguale alla stima del motore)."""
+    reg = read_json(registro_path(cp), {}).get("A", {})
+    mot = (tempi_motore(base) or {}).get("tempi") or []
+    att = [(ra, t) for ra in Match(cp).rallies for t in ra.touches if t.skill == "A"]
+    squadre = ""
+    for team in "*a":
+        n = [k for k, (_, t) in enumerate(att) if t.team == team]
+        if n and sum(reg.get(str(k), {}).get("comb") in ("c", "a") for k in n) >= len(n) / 2:
+            squadre += team
+    if not squadre:
+        return {"squadre_verita": "*a"}
+    # anche gli scambi senza attacchi della squadra servono (esempi di "nessun attacco"): fuori solo quelli non validati
+    ok, ko = {(ra.set, ra.number) for ra in Match(cp).rallies if ra.set}, set()
+    for k, (ra, t) in enumerate(att):
+        if t.team not in squadre:
+            continue
+        m = mot[k][0] if k < len(mot) and len(mot) == len(att) else None
+        v = reg.get(str(k), {}).get("t") in ("c", "a") or (m is not None and m == t.video_time)
+        (ok if v else ko).add((ra.set, ra.number))
+    return {"squadre_verita": squadre, "scambi_verita": sorted(ok - ko)}
+
+
+def motore_insegna(path, usa):
+    name = motore_nome(path, crea=True)
+    info = load_partite()[name]
+    base = _base_dvw(path)
+    cp = corretto_path(base)
+    campi = {"addestramento": bool(usa)}
+    if usa:
+        if os.path.exists(cp):
+            campi["dvw_verita"] = cp
+            campi.update(verita_postscout(base, cp))
+        if not info.get("alzate_vere"):      # le partite vecchie hanno già i set verificati (Santa Teresa: 1-3)
+            campi["alzate_vere"] = sorted({ra.set for ra in Match(cp if os.path.exists(cp) else base).rallies if ra.set})
+        campi.pop("nota_addestramento", None)
+    _imposta_partita(name, **campi)
+    return motore_stato(path)
+
+
+def modello_addestra():
+    with _lock:
+        if (_jobs.get("_modello") or {}).get("stato") == "in corso":
+            return modello_stato()
+        _jobs["_modello"] = {"tipo": "modello", "stato": "in corso", "avanzamento": 0, "messaggio": "Preparazione dei dati…"}
+    modello_copia_attuale()                    # il modello in uso resta fra le versioni (si può ripristinare)
+
+    def run():
+        p = subprocess.Popen([VENV_PY, "-u", os.path.join(TRACKER, "sincronizza.py"), "--addestra"], cwd=TRACKER,
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="ignore",
+                             creationflags=NO_WINDOW, env={**os.environ, "PYTHONIOENCODING": "utf-8"})
+        last = ""
+        for line in p.stdout:
+            last = line.strip() or last
+            m = re.search(r"\((\d+)/(\d+) partite\)", line)
+            with _lock:
+                if m:
+                    _jobs["_modello"]["avanzamento"] = int(90 * int(m.group(1)) / int(m.group(2)))
+                _jobs["_modello"]["messaggio"] = last[-140:]
+        ok = p.wait() == 0
+        with _lock:
+            _jobs["_modello"].update(stato="fatto" if ok else "errore", avanzamento=100 if ok else 0,
+                                     messaggio="modello aggiornato" if ok else last[-200:])
+
+    threading.Thread(target=run, daemon=True).start()
+    return modello_stato()
+
+
+def analisi_breve(st):
+    """Una parola per la colonna "Analisi video" della schermata Partite."""
+    if not st["video_ok"]:
+        return {"stato": "novideo"}
+    corso = [p for p in st["passi"] if p["stato"] == "incorso"]
+    if corso or (st["lavoro"] or {}).get("stato") == "in corso":
+        return {"stato": "incorso", "pct": min(p["pct"] for p in corso) if corso else (st["lavoro"] or {}).get("avanzamento", 0)}
+    if any(p["stato"] == "errore" for p in st["passi"]):
+        return {"stato": "errore"}
+    if st["analizzata"]:
+        return {"stato": "pronta"}
+    if not st["calibrazione"]["fatta"]:
+        return {"stato": "dacalibrare"}
+    return {"stato": "dafare"}
+
+
+def motore_avvia(path, cambio_campo="non cambiare"):
+    """Lancia i passi dell'analisi che mancano (in parallelo, staccati: continuano a SpikeLabs chiuso)."""
+    import pannello
+    name = motore_nome(path, crea=True)
+    if cambio_campo != "non cambiare":
+        _imposta_partita(name, cambio_campo=cambio_campo)
+    info = load_partite()[name]
+    avviati = []
+    for k, _ in PASSI:
+        if pannello.step_status(k, name, info)[0] in ("dafare", "errore"):
+            pannello.launch(k, name)
+            avviati.append(k)
+    return {"avviati": avviati, **motore_stato(path)}
+
+
+def motore_prepara(path):
+    """Passo 1 "Prepara" del Post-scout (2026-10-15): un solo comando, lo fa il programma. Lancia i passi
+    dell'analisi che mancano e, quando sono finiti, la sincronizzazione dei tempi. Serve la calibrazione."""
+    st = motore_stato(path)
+    if not st["video_ok"]:
+        raise ValueError("Video non collegato alla partita")
+    if not st["calibrazione"]["fatta"]:
+        raise ValueError("Calibrazione del campo richiesta")
+    if st["sync"] and st["analizzata"]:
+        return st
+    motore_avvia(path)
+    name = motore_nome(path)
+    with _lock:
+        if (_jobs.get(name) or {}).get("tipo") == "preparazione" and _jobs[name].get("stato") == "in corso":
+            return motore_stato(path)
+        _jobs[name] = {"tipo": "preparazione", "stato": "in corso", "avanzamento": 0, "messaggio": "analisi del video…"}
+
+    def attendi():
+        import pannello
+        for _ in range(6 * 60 * 4):                  # al massimo 4 ore
+            info = load_partite()[name]
+            stati = [pannello.step_status(k, name, info)[0] for k, _ in PASSI]
+            if "errore" in stati:
+                with _lock:
+                    _jobs[name].update(stato="errore", messaggio="errore nell'analisi del video")
+                return
+            if all(s == "fatto" for s in stati):
+                break
+            time.sleep(10)
+        else:
+            return
+        with _lock:
+            _jobs.pop(name, None)
+        try:
+            motore_sincronizza(path)
+        except Exception as e:  # noqa: BLE001
+            with _lock:
+                _jobs[name] = {"tipo": "sincronizzazione", "stato": "errore", "avanzamento": 0, "messaggio": str(e)}
+
+    threading.Thread(target=attendi, daemon=True).start()
+    return motore_stato(path)
+
+
+def motore_calibra(path):
+    name = motore_nome(path, crea=True)
+    info = load_partite()[name]
+    py = VENV_PY.replace("python.exe", "pythonw.exe")
+    subprocess.Popen([py if os.path.exists(py) else VENV_PY, os.path.join(TRACKER, "1_calibrate_court.py"),
+                      "--video", info["video"], "--output", info["calibrazione"]], cwd=TRACKER)
+    return {"ok": True}
+
+
+# ------------------------------------------------- calibrazione nel browser e partite del motore
+# Richiesta dell'utente 2026-11-11: "portare DV4 Sync dentro SpikeLabs, proprio come interfaccia". La
+# calibrazione (prima la finestra Tk di 1_calibrate_court.py) è la pagina /calibrazione; l'elenco delle partite
+# del motore, l'addestramento e il modello (prima l'app DV4 Sync) sono la pagina /motore.
+def _chiave_di(body_o_q):
+    """La partita del motore: da `chiave`, oppure da `path` di un .dvw della stagione (creata se manca)."""
+    if body_o_q.get("chiave"):
+        if body_o_q["chiave"] not in load_partite():
+            raise ValueError("Partita non presente nell'elenco del motore")
+        return body_o_q["chiave"]
+    return motore_nome(body_o_q["path"], crea=True)
+
+
+def _calibra_ctx(chiave):
+    info = load_partite()[chiave]
+    vp = info.get("video")
+    if not vp or not os.path.exists(vp):
+        raise ValueError("Video della partita non trovato su questo PC")
+    cal = info.get("calibrazione")
+    if not (cal and os.path.exists(cal)):
+        cal = percorsi.trova_calibrazione(cal, vp)
+    uscita = cal if cal and os.path.exists(cal) else percorsi.calibrazione_di(vp)
+    return info, vp, uscita
+
+
+def calibra_apri(body):
+    import calibra_web
+    chiave = _chiave_di(body)
+    info, vp, uscita = _calibra_ctx(chiave)
+    return {"chiave": chiave, "titolo": info.get("titolo") or info.get("descrizione") or chiave, "video": vp,
+            "file": uscita, "linee": calibra_web.linee(), **calibra_web.info_video(vp),
+            "salvata": calibra_web.leggi(uscita)}
+
+
+def calibra_salva(body):
+    import calibra_web
+    chiave = _chiave_di(body)
+    _, vp, uscita = _calibra_ctx(chiave)
+    r = calibra_web.salva(vp, uscita, body.get("punti"), body.get("t", 1.0), body.get("obiettivo", True))
+    _imposta_partita(chiave, calibrazione=uscita)
+    return r
+
+
+def _sets_di(dvw):
+    try:
+        return sorted({ra.set for ra in Match(dvw).rallies if ra.set})
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def motore_elenco():
+    """Tutte le partite del motore (dati/partite.json): stagione o addestramento, stato di calibrazione, analisi,
+    sincronizzazione e ruolo nell'addestramento, con il modello in uso."""
+    import pannello
+    mod = read_json(MODELLO_INFO, {})
+    nel_modello = set(mod.get("partite", []))
+    stag = os.path.normcase(stagioni.ROOT)
+    out = []
+    for name, info in load_partite().items():
+        dvw = info.get("dvw") or ""
+        vp = info.get("video") or ""
+        cal = info.get("calibrazione")
+        if not (cal and os.path.exists(cal)) and vp:
+            cal = percorsi.trova_calibrazione(cal, vp)
+        errore = None
+        if cal and os.path.exists(cal):
+            errore = (read_json(cal, {}) or {}).get("rms_error_px")
+        passi = []
+        for k, titolo in PASSI:
+            st, pct, testo = pannello.step_status(k, name, info)
+            passi.append({"chiave": k, "titolo": titolo, "stato": st, "pct": round(pct), "testo": testo})
+        sp = sync_path(dvw) if dvw else ""
+        posto = "stagione" if os.path.normcase(os.path.abspath(dvw)).startswith(stag) else "addestramento"
+        stagione = os.path.relpath(dvw, stagioni.ROOT).split(os.sep)[0] if posto == "stagione" else None
+        with _lock:
+            lavoro = dict(_jobs[name]) if name in _jobs else None
+        insegna = bool(info.get("alzate_vere")) and info.get("addestramento", True)
+        out.append({
+            "chiave": name, "titolo": info.get("titolo") or info.get("descrizione") or name,
+            "descrizione": info.get("descrizione", ""), "posto": posto, "stagione": stagione,
+            "dvw": dvw, "dvw_ok": bool(dvw and os.path.exists(dvw)), "verita": info.get("dvw_verita"),
+            "video": vp, "video_ok": bool(vp and os.path.exists(vp)),
+            "calibrazione": {"fatta": errore is not None, "errore": errore},
+            "passi": passi, "analizzata": errore is not None and all(p["stato"] == "fatto" for p in passi),
+            "sync": sp if sp and os.path.exists(sp) else None, "lavoro": lavoro,
+            "insegna": insegna, "set_veri": info.get("alzate_vere") or [],
+            "squadre_verita": info.get("squadre_verita"), "scambi_verita": len(info.get("scambi_verita") or []) or None,
+            "nel_modello": name in nel_modello, "cambio_campo": info.get("cambio_campo"),
+            "battute": info.get("battute"), "quota_battute": quota_battute(dvw),
+        })
+    out.sort(key=lambda x: (x["posto"] != "stagione", x["titolo"].lower()))
+    return {"partite": out, "modello": {**modello_stato(), "versioni": modello_versioni()}}
+
+
+def _partita_json(fn):
+    """Modifica di dati/partite.json sotto lock, con copia .bak prima."""
+    with _lock:
+        with open(PARTITE_JSON, encoding="utf-8") as f:
+            data = json.load(f)
+        shutil.copyfile(PARTITE_JSON, percorsi.bak(PARTITE_JSON))
+        r = fn(data)
+        tmp = PARTITE_JSON + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=2)
+        os.replace(tmp, PARTITE_JSON)
+    return r
+
+
+def motore_azione(body):
+    """Azioni della pagina /motore su una partita: analizza, sincronizza, includi, escludi, rimuovi, cambio campo."""
+    import pannello
+    chiave, az = body["chiave"], body["azione"]
+    P = load_partite()
+    if chiave not in P:
+        raise ValueError("Partita non presente nell'elenco del motore")
+    info = P[chiave]
+    dvw = info.get("dvw") or ""
+    in_stagione = os.path.normcase(os.path.abspath(dvw)).startswith(os.path.normcase(stagioni.ROOT))
+    if az == "analizza":
+        if "cambio_campo" in body:
+            _imposta_partita(chiave, cambio_campo=body["cambio_campo"])
+            info = load_partite()[chiave]
+        for k, _ in PASSI:
+            if pannello.step_status(k, chiave, info)[0] in ("dafare", "errore"):
+                pannello.launch(k, chiave)
+    elif az == "sincronizza":
+        start_sync(chiave)
+    elif az == "cambio_campo":
+        _imposta_partita(chiave, cambio_campo=body.get("valore"))
+    elif az == "battute":
+        _imposta_partita(chiave, battute=body.get("valore"))
+    elif az in ("includi", "escludi"):
+        if in_stagione and os.path.exists(dvw):
+            motore_insegna(dvw, az == "includi")       # verità dal "- corretto" se c'è (Post-scout)
+        else:
+            campi = {"addestramento": az == "includi"}
+            if az == "includi" and not info.get("alzate_vere"):
+                campi["alzate_vere"] = _sets_di(info.get("dvw_verita") or dvw)
+            _imposta_partita(chiave, **campi)
+    elif az == "set_veri":
+        _imposta_partita(chiave, alzate_vere=sorted(int(s) for s in body.get("set", [])))
+    elif az == "rimuovi":
+        _partita_json(lambda d: d.pop(chiave, None))
+    else:
+        raise ValueError("Azione sconosciuta")
+    return motore_elenco()
+
+
+def motore_aggiungi(body):
+    """Partita di addestramento (come "Aggiungi partita" di DV4 Sync): scout con i timecode verificati e video.
+    Lo scout si copia in dati/addestramento/<chiave>/ (decisione del 2026-10-19: tutti i file di addestramento
+    in un posto); il video resta dov'è."""
+    dvw, vp = body["dvw"], body["video"]
+    if not os.path.exists(dvw):
+        raise ValueError("File .dvw non trovato")
+    if not os.path.exists(vp):
+        raise ValueError("Video non trovato")
+    m = Match(dvw)
+    titolo = " – ".join(t.title() for t in m.teams)
+    slug = re.sub(r"[^a-z0-9]+", "_", os.path.splitext(os.path.basename(dvw))[0].lower()).strip("_")[:40] or "partita"
+    P = load_partite()
+    name, k = slug, 2
+    while name in P:
+        name, k = f"{slug}_{k}", k + 1
+    cart = os.path.join(DATI, "addestramento", name)
+    os.makedirs(cart, exist_ok=True)
+    dest = os.path.join(cart, os.path.basename(dvw))
+    shutil.copyfile(dvw, dest)
+    sets = sorted({ra.set for ra in m.rallies if ra.set})
+    insegna = body.get("ruolo", "insegna") == "insegna"
+    voce = {"titolo": titolo, "descrizione": "Partita di addestramento: " + titolo,
+            "dvw": percorsi.relativo(dest), "video": vp,
+            "calibrazione": percorsi.relativo(percorsi.trova_calibrazione(None, vp)),
+            "battute_vere": sets, "alzate_vere": sets if insegna else [],
+            "cambio_campo": body.get("cambio_campo"), "addestramento": insegna}
+    _partita_json(lambda d: d.__setitem__(name, voce))
+    return {"chiave": name, **motore_elenco()}
+
+
+def motore_info_dvw(path):
+    """Anteprima per la finestra "Aggiungi partita": squadre, set, scambi, timecode e video collegato."""
+    m = Match(path)
+    tocchi = [t for r in m.rallies for t in r.touches]
+    vp = dvw_video(path)
+    return {"squadre": list(m.teams), "set": sorted({r.set for r in m.rallies if r.set}), "scambi": len(m.rallies),
+            "timecode": sum(1 for t in tocchi if t.video_time is not None), "codici": len(tocchi),
+            "attacchi": sum(1 for t in tocchi if t.skill == "A"),
+            "video": vp if vp and os.path.exists(vp) else None}
+
+
+MODELLO_TXT = os.path.join(TRACKER, "modelli", "azioni_lgbm.txt")
+
+
+def modello_versioni():
+    """Copie dei modelli precedenti (azioni_lgbm.<data>.txt + azioni_info.<data>.json)."""
+    out = []
+    cart = os.path.dirname(MODELLO_TXT)
+    for f in sorted(os.listdir(cart), reverse=True):
+        m = re.fullmatch(r"azioni_lgbm\.(\d{4}-\d{2}-\d{2}(?:_\d{4})?)\.txt", f)
+        if not m:
+            continue
+        info = read_json(os.path.join(cart, f"azioni_info.{m.group(1)}.json"), {})
+        out.append({"versione": m.group(1), "creato": info.get("creato"), "partite": len(info.get("partite", [])),
+                    "attacchi": info.get("attacchi")})
+    return out
+
+
+def modello_copia_attuale():
+    """Prima di riaddestrare: copia del modello in uso con la sua data (se non c'è già)."""
+    info = read_json(MODELLO_INFO, {})
+    if not (info and os.path.exists(MODELLO_TXT)):
+        return
+    v = (info.get("creato") or "")[:16].replace("T", "_").replace(":", "")
+    if not v:
+        return
+    v = v[:10] if not os.path.exists(MODELLO_TXT.replace(".txt", f".{v[:10]}.txt")) else v
+    cart = os.path.dirname(MODELLO_TXT)
+    dst = os.path.join(cart, f"azioni_lgbm.{v}.txt")
+    if not os.path.exists(dst):
+        shutil.copyfile(MODELLO_TXT, dst)
+        shutil.copyfile(MODELLO_INFO, os.path.join(cart, f"azioni_info.{v}.json"))
+
+
+def modello_ripristina(versione):
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}(?:_\d{4})?", versione or ""):
+        raise ValueError("Versione non valida")
+    cart = os.path.dirname(MODELLO_TXT)
+    src_t, src_i = os.path.join(cart, f"azioni_lgbm.{versione}.txt"), os.path.join(cart, f"azioni_info.{versione}.json")
+    if not (os.path.exists(src_t) and os.path.exists(src_i)):
+        raise ValueError("Versione non trovata")
+    with _lock:
+        if (_jobs.get("_modello") or {}).get("stato") == "in corso":
+            raise ValueError("Addestramento in corso")
+    modello_copia_attuale()
+    shutil.copyfile(src_t, MODELLO_TXT)
+    shutil.copyfile(src_i, MODELLO_INFO)
+    return motore_elenco()
+
+
+def motore_sincronizza(path, cambio_campo="non cambiare", battute="non cambiare"):
+    """Stima i tempi di attacchi e free ball. Per le partite aggiunte da SpikeLabs il motore scrive
+    direttamente "<nome> - sync.dvw" accanto al file della stagione e tiene i tempi già verificati o
+    corretti a mano (sincronizza.correzioni_utente); per quelle analizzate in DV4 Sync vale sincronizza_file."""
+    st = motore_stato(path)
+    if not st["analizzata"]:
+        raise ValueError("Calibrazione e analisi del video richieste")
+    if cambio_campo != "non cambiare":
+        _imposta_partita(st["chiave"], cambio_campo=cambio_campo)
+    if battute != "non cambiare" and st["chiave"]:
+        _imposta_partita(st["chiave"], battute=battute)
+    if not st["nel_motore"]:
+        return sincronizza_file(_base_dvw(path))
+    start_sync(st["chiave"])
+    return {"ok": True, "chiave": st["chiave"], "file": sync_path(_base_dvw(path))}
+
+
+def collega_video(path, vp):
+    """Scrive Camera0=<video> nella sezione [3VIDEO] del .dvw, cambiando solo quella riga
+    (o aggiungendo la sezione prima di [3SCOUT]). Copia .bak prima, se non c'è già."""
+    with open(path, encoding="cp1252", errors="replace", newline="") as f:
+        txt = f.read()
+    nl = "\r\n" if "\r\n" in txt else "\n"
+    riga = "Camera0=" + vp
+    if "[3VIDEO]" in txt:
+        testa, coda = txt.split("[3VIDEO]", 1)
+        corpo, sep, resto = coda.partition("[3")
+        righe = [l for l in corpo.split(nl) if l.strip() and not l.startswith("Camera0=")]
+        txt = testa + "[3VIDEO]" + nl + nl.join([riga] + righe) + nl + sep + resto
+    else:
+        txt = txt.replace("[3SCOUT]", "[3VIDEO]" + nl + riga + nl + "[3SCOUT]", 1)
+    if not os.path.exists(percorsi.bak(path)):
+        shutil.copyfile(path, percorsi.bak(path))
+    with open(path, "w", encoding="cp1252", errors="replace", newline="") as f:
+        f.write(txt)
+
+
+# ------------------------------------------------------------------ questo PC (due PC, percorsi.py)
+def pc_stato():
+    """Cartelle dei video di questo PC e quali video delle stagioni non si trovano (Camera0= dei .dvw)."""
+    trovati, mancanti, per_nome = 0, [], 0
+    for st in stagioni.elenco():
+        nome = st["nome"] if isinstance(st, dict) else st
+        for p in file_stagione(nome):
+            try:
+                with open(p, encoding="cp1252", errors="replace") as f:
+                    testa = f.read(200000).split("[3SCOUT]")[0]
+            except OSError:
+                continue
+            sec = testa.split("[3VIDEO]")[1] if "[3VIDEO]" in testa else ""
+            cam = next((l.split("=", 1)[1].strip() for l in sec.splitlines() if l.startswith("Camera0=")), "")
+            if not cam:
+                continue
+            v, per = percorsi.video_trovato(cam)
+            if v and os.path.exists(v):
+                trovati += 1
+                per_nome += per
+            else:
+                mancanti.append({"stagione": nome, "partita": os.path.basename(p), "video": os.path.basename(cam.replace("\\", "/"))})
+    return {"cartelle_video": percorsi.cartelle_video(), "locale": percorsi.LOCALE, "pc": os.environ.get("COMPUTERNAME", ""),
+            "trovati": trovati, "per_nome": per_nome, "mancanti": mancanti}
+
+
+# ------------------------------------------------------------------ finestre di scelta file
+# Ultima cartella usata per ogni tipo di file (di questo PC): la finestra riparte da lì invece che da Documenti.
+CARTELLE_RECENTI = os.path.join(percorsi.LOCALE, "cartelle_recenti.json")
+FAMIGLIA = {"video": "video", "video-multi": "video", "salva-file-video": "video", "salva-video": "montaggio",
+            "dvw": "dvw", "dvw-multi": "dvw", "salva-dvw": "dvw", "immagine": "immagine", "sq-multi": "sq", "xlsx": "xlsx"}
+DEF_CARTELLA = {"video": "~/Videos", "montaggio": "~/Videos"}
+
+
+def _recenti():
+    try:
+        with open(CARTELLE_RECENTI, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def _ricorda(fam, scelto):
+    cart = scelto if os.path.isdir(scelto) else os.path.dirname(scelto)
+    if not cart:
+        return
+    d = _recenti()
+    d[fam] = cart
+    try:
+        os.makedirs(percorsi.LOCALE, exist_ok=True)
+        with open(CARTELLE_RECENTI, "w", encoding="utf-8") as f:
+            json.dump(d, f, ensure_ascii=False, indent=1)
+    except OSError:
+        pass
+
+
+def scegli(tipo, iniziale=""):
+    """Apre la finestra di Windows per scegliere un file (il server gira sul PC dell'utente).
+    Cartella di partenza: quella di `iniziale` se esiste (es. accanto alla partita), se no l'ultima usata per
+    quel tipo di file, se no la predefinita."""
+    import tkinter as tk
+    from tkinter import filedialog
+    fam = FAMIGLIA.get(tipo, "cartella")
+    cart = iniziale if iniziale and os.path.isdir(iniziale) else os.path.dirname(iniziale or "")
+    if not (cart and os.path.isdir(cart)):
+        cart = _recenti().get(fam, "")
+    if not (cart and os.path.isdir(cart)):
+        cart = os.path.expanduser(DEF_CARTELLA.get(fam, "~"))
+    nome = os.path.basename(iniziale) if iniziale and not os.path.isdir(iniziale) else ""
+    root = tk.Tk()
+    root.withdraw()
+    root.attributes("-topmost", True)
+    kw = {"initialdir": cart}
+    if tipo == "video":
+        p = filedialog.askopenfilename(title="Video della partita", filetypes=(("Video", "*.mp4 *.MP4 *.mov *.mkv *.avi *.AVI *.m4v"), ("Tutti", "*.*")), **kw)
+    elif tipo == "dvw":
+        p = filedialog.askopenfilename(title="Scout DataVolley (.dvw)", filetypes=(("DataVolley", "*.dvw"), ("Tutti", "*.*")), **kw)
+    elif tipo == "salva-video":
+        p = filedialog.asksaveasfilename(title="Salva il montaggio", defaultextension=".mp4", initialfile=nome or "montaggio.mp4",
+                                         filetypes=(("Video MP4", "*.mp4"),), **kw)
+    elif tipo == "immagine":
+        p = filedialog.askopenfilename(title="Logo", filetypes=(("Immagini", "*.png *.jpg *.jpeg *.webp *.gif *.bmp"), ("Tutti", "*.*")), **kw)
+    elif tipo == "video-multi":
+        p = filedialog.askopenfilenames(title="Parti del video da unire",
+                                        filetypes=(("Video", "*.mp4 *.MP4 *.mov *.MOV *.mkv *.avi *.AVI *.m4v *.mts *.MTS *.m2ts"), ("Tutti", "*.*")), **kw)
+    elif tipo == "salva-dvw":
+        p = filedialog.asksaveasfilename(title="Dove salvare la partita convertita", defaultextension=".dvw", initialfile=nome or "partita.dvw",
+                                         filetypes=(("DataVolley", "*.dvw"),), **kw)
+    elif tipo == "salva-file-video":
+        p = filedialog.asksaveasfilename(title="Dove salvare il video", defaultextension=".mp4", initialfile=nome or "partita.mp4",
+                                         filetypes=(("Video MP4", "*.mp4"),), **kw)
+    elif tipo == "sq-multi":
+        p = filedialog.askopenfilenames(title="Squadre di DataVolley (.sq)", filetypes=(("Squadra DataVolley", "*.sq"), ("Tutti", "*.*")), **kw)
+    elif tipo == "dvw-multi":
+        p = filedialog.askopenfilenames(title="Partite da importare (.dvw)", filetypes=(("DataVolley", "*.dvw"),), **kw)
+    elif tipo == "xlsx":
+        p = filedialog.askopenfilename(title="Foglio Gara (Excel)", filetypes=(("Excel", "*.xlsx *.xlsm"), ("Tutti", "*.*")), **kw)
+    else:
+        p = filedialog.askdirectory(title="Cartella", **kw)
+    root.destroy()
+    if isinstance(p, (tuple, list)):
+        ps = [os.path.normpath(x) for x in p]
+        if ps:
+            _ricorda(fam, ps[0])
+        return ps
+    if not p:
+        return [] if tipo.endswith("-multi") else ""
+    p = os.path.normpath(p)
+    _ricorda(fam, p)
+    return p
+
+
+# ------------------------------------------------------------------ schermata iniziale (elenco partite)
+def info_dvw(path):
+    """Riepilogo di un .dvw per l'elenco: data, squadre, set, punteggi, competizione, video, sincronizzazione."""
+    with open(path, encoding="cp1252", errors="replace") as f:
+        txt = f.read()
+    head, _, scout = txt.partition("[3SCOUT]")
+    sec, cur = {}, None
+    for l in head.splitlines():
+        if l.startswith("[3") and l.endswith("]"):
+            cur = l[1:-1]
+            sec[cur] = []
+        elif cur:
+            sec[cur].append(l)
+    m = (sec.get("3MATCH") or [""])[0].split(";")
+    teams = [l.split(";") for l in sec.get("3TEAMS", [])[:2]]
+    sets = []
+    for l in sec.get("3SET", []):
+        f = l.split(";")
+        if len(f) > 4 and f[4].strip():
+            sets.append(f[4].strip().replace(" ", ""))
+    righe = [l for l in scout.splitlines() if l.strip()]
+    codici = sum(1 for l in righe if len(l) > 3 and l[0] in "*a" and l[1:3].isdigit())
+    vp = percorsi.trova_video(next((l.split("=", 1)[1].strip() for l in sec.get("3VIDEO", []) if "=" in l), ""))
+    sp = sync_path(path)
+    rev = read_json(side_files(sp)[1], {}) if os.path.exists(sp) else {}
+    stime = read_json(side_files(sp)[0], {}).get("righe", {}) if os.path.exists(sp) else {}
+    tempi = sum(1 for l in righe if len(l.split(";")) > 12 and l.split(";")[12].strip() and l[0] in "*a" and l[1:3].isdigit())
+    return {"path": path, "file": os.path.basename(path), "data": m[0] if m else "", "ora": m[1] if len(m) > 1 else "",
+            "annata": m[2] if len(m) > 2 else "", "competizione": m[3] if len(m) > 3 else "", "fase": m[4] if len(m) > 4 else "",
+            "giornata": m[6] if len(m) > 6 else "",
+            "casa": teams[0][1] if teams else "", "ospite": teams[1][1] if len(teams) > 1 else "",
+            "set_casa": teams[0][2] if teams and len(teams[0]) > 2 else "", "set_ospite": teams[1][2] if len(teams) > 1 and len(teams[1]) > 2 else "",
+            "parziali": sets, "codici": codici, "con_tempo": tempi,
+            "video": vp, "video_ok": bool(vp) and os.path.exists(vp),
+            "sync": sp if os.path.exists(sp) and os.path.normcase(sp) != os.path.normcase(path) else "",
+            "controllate": sum(1 for v in rev.values() if v == "ok"), "stimate": len(stime),
+            "corretto": corretto_path(path) if os.path.exists(corretto_path(path)) else "",
+            "tracker": tracker_name(path), "modificato": os.path.getmtime(path)}
+
+
+def file_stagione(nome):
+    """Le partite di una stagione: i .dvw nella cartella scout/ della stagione e nelle sue sottocartelle
+    (decisione dell'utente 2026-10-13: ogni menu lavora solo sulla stagione scelta, mai su altre cartelle del PC).
+    Il "<nome> - sync.dvw" non è una partita: è la versione sincronizzata del file accanto."""
+    d = os.path.join(stagioni.path_of(nome), "scout")
+    out = []
+    for cart, sotto, files in os.walk(d):
+        sotto[:] = sorted(s for s in sotto if not s.startswith("."))     # .spikelabs-montaggio e simili
+        for f in sorted(files):
+            if f.lower().endswith(".dvw") and not f.lower().endswith((" - sync.dvw", " - corretto.dvw")):
+                out.append(os.path.join(cart, f))
+    return out
+
+
+def posizione(path):
+    """Dove sta un file: stagione, sottocartella dentro scout/ e nome (None se non è in una stagione)."""
+    p = os.path.normcase(os.path.abspath(path))
+    root = os.path.normcase(os.path.abspath(stagioni.ROOT))
+    if not p.startswith(root + os.sep):
+        return None
+    parti = os.path.relpath(os.path.abspath(path), stagioni.ROOT).split(os.sep)
+    nome = read_json(os.path.join(stagioni.ROOT, parti[0], "stagione.json"), {}).get("nome", parti[0])
+    if len(parti) > 2 and parti[1].lower() == "scout":
+        cartella = percorsi.cartella_utente(path, os.path.join(stagioni.ROOT, parti[0], "scout"))
+    else:
+        cartella = os.sep.join(parti[1:-1])
+    return {"stagione": nome, "cartella": cartella, "file": parti[-1]}
+
+
+def stato_partita_path(p, crea=False):
+    """Stato della partita scelto a mano (richiesta dell'utente 2026-11-23): .spikelabs/<nome>.partita.json,
+    {"completata": true, "quando": "..."}; vale per tutta la partita (scout, file corretto e file sync)."""
+    return percorsi.accessorio(os.path.splitext(p)[0] + ".partita.json", crea=crea)
+
+
+def segna_completata(p, completata):
+    if not os.path.isfile(p):
+        raise ValueError("File non trovato")
+    dst = stato_partita_path(p, crea=True)
+    d = read_json(dst, {})
+    d["completata"] = bool(completata)
+    d["quando"] = time.strftime("%Y-%m-%dT%H:%M:%S")
+    tmp = dst + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(d, f, ensure_ascii=False, indent=1)
+    os.replace(tmp, dst)
+    return d
+
+
+def home_list(stagione):
+    out = []
+    d = os.path.join(stagioni.path_of(stagione), "scout")
+    for p in file_stagione(stagione):
+        try:
+            x = info_dvw(p)
+        except Exception as e:  # noqa: BLE001
+            x = {"path": p, "file": os.path.basename(p), "errore": str(e), "modificato": os.path.getmtime(p)}
+        x["cartella"] = percorsi.cartella_utente(p, d)
+        try:
+            x["analisi"] = analisi_breve(motore_stato(p))
+        except Exception:  # noqa: BLE001
+            x["analisi"] = None
+        # post-scout: quanti attacchi hanno la combinazione confermata nella Correzione
+        if x.get("corretto"):
+            reg = read_json(registro_path(x["corretto"]), {})
+            x["post_confermati"] = sum(1 for r in (reg.get("A") or {}).values() if "c" in r.values())
+            x["post_fine"] = bool(reg.get("fine"))
+        sp = read_json(stato_partita_path(p), {})
+        x["completata"] = bool(sp.get("completata"))
+        x["completata_il"] = sp.get("quando", "") if x["completata"] else ""
+        out.append(x)
+
+    def key(x):
+        dt = x.get("data", "")
+        try:
+            g, mth, a = dt.split("/")
+            return f"{a}{mth}{g}"
+        except ValueError:
+            return ""
+    return sorted(out, key=key, reverse=True)
+
+
+def posto_partita(d, nome):
+    """Dove va un .dvw nuovo nella stagione: scout/<sottocartella>/<partita>/<file> (richiesta dell'utente
+    2026-10-28: una cartella per partita, con dentro scout, file corretto, file sync e video)."""
+    while True:
+        dst = os.path.join(d, percorsi.nome_partita(nome), nome)
+        if not os.path.exists(os.path.dirname(dst)):
+            os.makedirs(os.path.dirname(dst))
+            return dst
+        base, k = nome[:-4], 2
+        m = re.match(r"^(.*) \((\d+)\)$", base)
+        if m:
+            base, k = m.group(1), int(m.group(2)) + 1
+        nome = f"{base} ({k}).dvw"
+
+
+def home_importa(stagione, paths, cartella=""):
+    d = os.path.join(stagioni.path_of(stagione), "scout")
+    if cartella.strip().strip("\\/"):
+        d = os.path.join(d, cartella.strip().strip("\\/"))
+    os.makedirs(d, exist_ok=True)
+    fatti = []
+    for p in paths:
+        dst = posto_partita(d, os.path.basename(p))
+        shutil.copyfile(p, dst)
+        fatti.append(dst)
+    return fatti
+
+
+def dv4sync_elenco(stagione):
+    """Le partite di DV4 Sync, per portarle nella stagione (si importa lo scout dell'utente, con il video collegato)."""
+    gia = {os.path.basename(p).lower() for p in file_stagione(stagione)} if stagione else set()
+    out = []
+    for name, info in load_partite().items():
+        p = info.get("dvw")
+        if not p or not os.path.exists(p):
+            continue
+        try:
+            x = info_dvw(p)
+        except Exception:  # noqa: BLE001
+            continue
+        out.append({"nome": name, "titolo": info.get("titolo") or name, "file": os.path.basename(p), "cartella": os.path.dirname(p),
+                    "data": x["data"], "casa": x["casa"], "ospite": x["ospite"], "codici": x["codici"], "con_tempo": x["con_tempo"],
+                    "video": info.get("video") or "", "video_ok": bool(info.get("video")) and os.path.exists(info["video"]),
+                    "gia": os.path.basename(p).lower() in gia})
+    return out
+
+
+def importa_dv4sync(stagione, nomi, cartella=""):
+    """Copia nella stagione (scout/<cartella>) lo scout delle partite di DV4 Sync scelte e ci scrive
+    il percorso vero del video ([3VIDEO]), che nei vecchi file punta spesso a cartelle che non ci sono più.
+    Le stime del programma (il "- sync" di DV4 Sync) non si copiano: si generano dalla Revisione."""
+    d = os.path.join(stagioni.path_of(stagione), "scout", cartella.strip().strip("\\/")) if cartella.strip() else os.path.join(stagioni.path_of(stagione), "scout")
+    os.makedirs(d, exist_ok=True)
+    partite = load_partite()
+    fatti = []
+    for name in nomi:
+        info = partite.get(name)
+        if not info or not os.path.exists(info.get("dvw", "")):
+            continue
+        if any(os.path.basename(x).lower() == os.path.basename(info["dvw"]).lower() for x in file_stagione(stagione)):
+            continue
+        dst = posto_partita(d, os.path.basename(info["dvw"]))
+        shutil.copyfile(info["dvw"], dst)
+        if info.get("video") and os.path.exists(info["video"]):
+            collega_video(dst, info["video"])
+            if os.path.exists(percorsi.bak(dst)):
+                os.remove(percorsi.bak(dst))
+        fatti.append(dst)
+    return fatti
+
+
+# ------------------------------------------------------------------ analisi e montaggi salvati
+# Stanno nella cartella della stagione (stagioni/<nome>/analisi.json, montaggi.json): come le partite,
+# appartengono alla stagione. Le partite scelte si salvano relative a scout/ (None = tutte quelle della squadra).
+SALVATI = {"analisi": "analisi.json", "montaggi": "montaggi.json", "fogli": "fogli-gara.json"}   # fogli: Foglio Gara (foglio_gara.py)
+
+
+def _bak_copia(p):
+    """copia di sicurezza di un file dell'utente (es. il Foglio Gara) in .spikelabs accanto al file"""
+    shutil.copyfile(p, percorsi.bak(p))
+
+
+def salvati_path(tipo, stagione):
+    return os.path.join(stagioni.path_of(stagione), SALVATI[tipo])
+
+
+def salvati_leggi(tipo, stagione):
+    return read_json(salvati_path(tipo, stagione), {}).get(tipo, [])
+
+
+def salvati_scrivi(tipo, stagione, voci):
+    p = salvati_path(tipo, stagione)
+    if os.path.exists(p):
+        shutil.copyfile(p, percorsi.bak(p))
+    with open(p, "w", encoding="utf-8") as f:
+        json.dump({tipo: voci}, f, ensure_ascii=False, indent=1)
+
+
+def salvati_azione(body):
+    tipo, stagione, azione = body["tipo"], body["stagione"], body.get("azione", "salva")
+    if tipo not in SALVATI:
+        raise ValueError("tipo sconosciuto")
+    voci = salvati_leggi(tipo, stagione)
+    if azione == "elimina":
+        voci = [v for v in voci if v.get("id") != body["id"]]
+        salvati_scrivi(tipo, stagione, voci)
+        return {"ok": True}
+    if azione == "rinomina":
+        nome = (body.get("nome") or "").strip()
+        if not nome:
+            raise ValueError("Nome obbligatorio")
+        for v in voci:
+            if v.get("id") == body["id"]:
+                v["nome"] = nome
+        salvati_scrivi(tipo, stagione, voci)
+        return {"ok": True}
+    v = dict(body["voce"])
+    v["nome"] = (v.get("nome") or "").strip()
+    if not v["nome"]:
+        raise ValueError("Nome obbligatorio")
+    v["quando"] = time.strftime("%Y-%m-%d %H:%M")
+    if not v.get("id"):
+        v["id"] = time.strftime("%Y%m%d%H%M%S") + f"{int(time.time() * 1000) % 1000:03d}"
+        v["creata"] = v["quando"]
+        voci.append(v)
+    else:
+        voci = [v if x.get("id") == v["id"] else x for x in voci]
+        if not any(x.get("id") == v["id"] for x in voci):
+            voci.append(v)
+    salvati_scrivi(tipo, stagione, voci)
+    return {"ok": True, "voce": v}
+
+
+def tabelle_dvw(body):
+    """Che differenza c'e' fra le combinazioni e le chiamate di uno o piu' .dvw e quelle
+    della stagione. Le partite si aprono lo stesso: serve a decidere se portarle dentro."""
+    st = stagioni.carica(body["stagione"])
+    combos, calls, files = {}, {}, []
+    for path in body.get("paths") or [body["path"]]:
+        _, cb, ch = stagioni.squadre_da_dvw(path)
+        files.append({"path": path, "nome": os.path.basename(path), "combinazioni": len(cb), "chiamate": len(ch)})
+        for c in cb:
+            combos.setdefault(c["codice"].upper(), c)
+        for c in ch:
+            calls.setdefault(c["codice"].upper(), c)
+    d = stagioni.confronta_tabelle(st, list(combos.values()), list(calls.values()))
+    d["files"] = files
+    d["stagione"] = st["nome"]
+    return d
+
+
+def importa_tabelle(body):
+    st = stagioni.carica(body["stagione"])
+    combos, calls = {}, {}
+    for path in body.get("paths") or [body["path"]]:
+        _, cb, ch = stagioni.squadre_da_dvw(path)
+        for c in cb:
+            combos.setdefault(c["codice"].upper(), c)
+        for c in ch:
+            calls.setdefault(c["codice"].upper(), c)
+    n = stagioni.unisci_tabelle(st, list(combos.values()), list(calls.values()), body.get("modo", "aggiungi"))
+    stagioni.salva(st)
+    return {"ok": True, **n}
+
+
+def converti_piano(body):
+    """Che cosa diventerebbe la partita se la si traducesse nelle combinazioni della stagione."""
+    st = stagioni.carica(body["stagione"])
+    path = body["path"]
+    _, cb, ch = stagioni.squadre_da_dvw(path)
+    d = converti.analizza(st, path, cb, ch)
+    # partita già nella stagione: si converte il file stesso, niente doppioni (richiesta dell'utente 2026-11-16:
+    # "quando converti devi sostituire la partita, non fare un doppione che non capisco poi quale è")
+    pos = posizione(path)
+    if pos and pos.get("stagione") == st["nome"]:
+        d["out"] = path
+        d["altre"] = [v["file"] for v in versioni(path)["versioni"] if os.path.normcase(v["path"]) != os.path.normcase(path)]
+    else:
+        base = os.path.splitext(os.path.basename(path))[0]
+        nome_out = base + " - " + st["nome"] + ".dvw"
+        d["out"] = os.path.join(stagioni.path_of(st["nome"]), "scout", percorsi.nome_partita(nome_out), nome_out)
+        d["altre"] = []
+    d["stagione"] = st["nome"]
+    d["file"] = os.path.basename(path)
+    # le mappe salvate: quante delle combinazioni che questa partita usa sono gia' decise
+    usati = {r["codice"].upper() for r in d["combinazioni"] if r["usi"]} | {r["codice"].upper() for r in d["chiamate"] if r["usi"]}
+    d["mappe"] = []
+    for m in mappe_leggi():
+        coperti = {k.upper() for k in list(m.get("combinazioni", {})) + list(m.get("chiamate", {}))} & usati
+        d["mappe"].append({**m, "copre": len(coperti), "su": len(usati)})
+    d["mappe"].sort(key=lambda m: (-m["copre"], m["nome"].lower()))
+    return d
+
+
+def converti_fai(body):
+    st = stagioni.carica(body["stagione"])
+    out = body["out"]
+    os.makedirs(os.path.dirname(out) or ".", exist_ok=True)
+    if os.path.exists(out):
+        shutil.copyfile(out, percorsi.bak(out))
+    mappa, adatta = body.get("mappa", {}), bool(body.get("adatta", True))
+    r = converti.converti(st, body["path"], out, mappa, adatta)
+    # conversione sul posto: anche le altre versioni della stessa partita (file corretto, file sync),
+    # così scout e versioni usano gli stessi codici
+    r["altre"] = []
+    if os.path.normcase(os.path.abspath(out)) == os.path.normcase(os.path.abspath(body["path"])):
+        for v in versioni(out)["versioni"]:
+            if os.path.normcase(v["path"]) == os.path.normcase(out):
+                continue
+            shutil.copyfile(v["path"], percorsi.bak(v["path"]))
+            rv = converti.converti(st, v["path"], v["path"], mappa, adatta)
+            r["altre"].append({"file": v["file"], "etichetta": v["etichetta"], "tocchi": rv["tocchi"]})
+    return r
+
+
+def home_togli(path):
+    """Sposta la partita (con i file collegati) nel cestino della stagione: non si cancella niente."""
+    d = os.path.dirname(path)
+    pos = posizione(path)                 # anche dalle sottocartelle di scout/: il cestino è uno per stagione
+    cest = os.path.join(stagioni.path_of(pos["stagione"]), "cestino") if pos else os.path.join(os.path.dirname(d), "cestino")
+    os.makedirs(cest, exist_ok=True)
+    root = path[:-4]
+    if percorsi.in_cartella_partita(path) and not [f for f in os.listdir(d) if f.lower().endswith(".dvw")
+                                                     and percorsi.nome_partita(f) != percorsi.nome_partita(path)]:
+        # cartella della partita: si sposta tutta (video registrato e .spikelabs compresi)
+        dst, k = os.path.join(cest, os.path.basename(d)), 2
+        while os.path.exists(dst):
+            dst, k = os.path.join(cest, f"{os.path.basename(d)} ({k})"), k + 1
+        shutil.move(d, dst)
+        return cest
+    for cart in (d, os.path.join(d, percorsi.NASCOSTA)):
+        if not os.path.isdir(cart):
+            continue
+        for f in os.listdir(cart):
+            full = os.path.join(cart, f)
+            if os.path.isfile(full) and (full == path or f.startswith((os.path.basename(root) + " - sync", os.path.basename(root) + " - corretto"))
+                                         or f.startswith(os.path.basename(path) + ".")):
+                shutil.move(full, os.path.join(cest, f))
+    return cest
+
+
+# ------------------------------------------------------------------ rilevazione
+def scout_elenco(nome):
+    d = os.path.join(stagioni.path_of(nome), "scout")
+    out = []
+    for p in file_stagione(nome):
+        f = os.path.basename(p)
+        try:
+            x = dvw_scrivi.leggi(p)
+            titolo = f"{x['squadre']['*'].get('nome', '?')} – {x['squadre']['a'].get('nome', '?')}"
+            data = x["meta"].get("data", "")
+        except Exception:  # noqa: BLE001
+            titolo, data = f, ""
+        cart = percorsi.cartella_utente(p, d)
+        out.append({"path": p, "file": f, "cartella": cart, "titolo": titolo, "data": data, "modificato": os.path.getmtime(p)})
+    return sorted(out, key=lambda x: -x["modificato"])
+
+
+def scout_nuova(body):
+    st = stagioni.carica(body["stagione"])
+    casa, osp = st["squadre"][body["casa"]], st["squadre"][body["ospite"]]
+    meta = body.get("meta", {})
+    data = (meta.get("data") or "").replace("/", "-")
+    nome = f"&{data} {casa['codice']} vs {osp['codice']}.dvw"
+    path = posto_partita(os.path.join(stagioni.path_of(st["nome"]), "scout"), nome)
+    partita = {"meta": meta, "squadre": {"*": casa, "a": osp}, "combinazioni": st["combinazioni"], "chiamate": st["chiamate"],
+               "video": body.get("video", ""), "righe": [], "autore": casa.get("nome", "")}
+    dvw_scrivi.scrivi(path, partita)
+    return path
+
+
+def scout_salva(body):
+    path = body["path"]
+    if os.path.exists(path) and not os.path.exists(percorsi.bak(path)):
+        shutil.copyfile(path, percorsi.bak(path))
+    prima = propaga.righe(path)
+    tmp = path + ".tmp"
+    # il file che c'è già fa da base: si cambia solo quello che SpikeLabs gestisce, il resto resta com'era
+    dvw_scrivi.scrivi(tmp, body["partita"], base=path if os.path.exists(path) else None)
+    os.replace(tmp, path)
+    # le modifiche allo scout valgono anche per il file corretto e il file sync (propaga.py)
+    return {"salvato": path, "righe": len(body["partita"].get("righe", [])), "propagato": propaga.dopo_salvataggio(path, prima)}
+
+
+def scout_squadra(body):
+    """Modifica squadra della Rilevazione: rosa e dati della squadra, rinumerazione dei riferimenti nello scout e
+    negli altri file della partita (squadra_partita.py); facoltativo, la stessa squadra nella stagione."""
+    path, team = body["path"], body["team"]
+    vecchio_cod = (dvw_scrivi.leggi(path)["squadre"][team].get("codice") or "").strip()
+    st = None
+    if body.get("stagione") and not body.get("prova"):
+        st = squadra_partita.aggiorna_stagione(stagioni.carica(body["stagione"]), vecchio_cod, body["squadra"])
+    esito = squadra_partita.applica(path, team, body["squadra"], body.get("riassegna"), bool(body.get("prova")))
+    if st is not None:
+        stagioni.salva(st)
+        esito["stagione"] = st["nome"]
+    return esito
+
+
+# ------------------------------------------------------------------ correzione
+"""Correzione dei file di altri programmi (richiesta dell'utente 2026-10-13): alzate, basi, combinazioni,
+arrivi, direzioni e colpo H/P/T da completare. Il lavoro va in "<nome> - corretto.dvw" accanto allo scout
+(decisione dell'utente), lo scout non si tocca. Cosa è stato confermato sta in "<nome> - corretto.correzione.json":
+i campi pieni non bastano, perché quei programmi scrivono M e H fissi su tutti gli attacchi."""
+
+
+def versioni(path):
+    """I file della stessa partita nella stessa cartella: scout, file corretto (Post-scout), file sync (motore e
+    revisione). Ogni pagina mostra quale è aperto e lascia scegliere (richiesta dell'utente 2026-10-15)."""
+    root, ext = os.path.splitext(path)
+    for suf in (" - corretto", " - sync"):
+        if root.endswith(suf):
+            root = root[:-len(suf)]
+    out = []
+    for tipo, etichetta, p in (("scout", "Scout", root + ext), ("corretto", "File corretto", root + " - corretto" + ext),
+                               ("sync", "File sync", root + " - sync" + ext)):
+        if os.path.exists(p):
+            out.append({"tipo": tipo, "etichetta": etichetta, "path": p, "file": os.path.basename(p),
+                        "modificato": time.strftime("%d/%m/%Y %H:%M", time.localtime(os.path.getmtime(p)))})
+    return {"aperto": path, "versioni": out}
+
+
+def corretto_path(path):
+    root, ext = os.path.splitext(path)
+    for suf in (" - corretto", " - sync"):
+        if root.endswith(suf):
+            root = root[:-len(suf)]
+    return f"{root} - corretto{ext}"
+
+
+def registro_path(cp):
+    return percorsi.accessorio(os.path.splitext(cp)[0] + ".correzione.json", crea=True)
+
+
+_storico_cache = {}
+
+
+def _righe_scout(p):
+    """Solo le righe di scout che servono alle proposte (codici dei giocatori e punti), con la cache."""
+    try:
+        mt = os.path.getmtime(p)
+    except OSError:
+        return []
+    c = _storico_cache.get(p)
+    if c and c[0] == mt:
+        return c[1]
+    with open(p, encoding="cp1252", errors="replace") as f:
+        scout = f.read().partition("[3SCOUT]")[2]
+    out = [l for l in scout.splitlines() if re.match(r"^[*a](\d\d[SREABDF]|p\d)", l)]
+    _storico_cache[p] = (mt, out)
+    return out
+
+
+def correzione_storico(path):
+    """Le partite da cui imparare le proposte: quelle della stagione del file (tranne la partita stessa)
+    e quelle di DV4 Sync (le partite dell'utente rilevate in DataVolley, con combinazioni e basi)."""
+    pos = posizione(path)
+    io = os.path.normcase(corretto_path(path))
+    files, visti = [], set()
+    cand = file_stagione(pos["stagione"]) if pos else []
+    try:
+        cand += [info["dvw"] for info in load_partite().values() if info.get("dvw")]
+    except (OSError, ValueError):
+        pass
+    for p in cand:
+        cp = os.path.normcase(corretto_path(p))
+        if cp == io or not os.path.exists(p):
+            continue
+        k = os.path.basename(cp)                       # la stessa partita in due posti conta una volta
+        if k in visti:
+            continue
+        visti.add(k)
+        # il lavoro di Post-scout insegna alle altre partite: se c'è il "- corretto" (combinazioni, basi e arrivi
+        # completati dall'utente) si impara da quello invece che dallo scout del collega
+        src = corretto_path(p) if os.path.exists(corretto_path(p)) else p
+        files.append({"file": os.path.basename(src), "righe": _righe_scout(src)})
+    return files
+
+
+def tempi_motore(base):
+    """Tempi degli attacchi nel "<nome> - sync.dvw" (stima del motore, più i tempi già verificati),
+    nell'ordine del file, con la sicurezza della stima: la Correzione li propone accanto ai suoi."""
+    sp = sync_path(base)
+    if not os.path.exists(sp):
+        return None
+    stime = read_json(percorsi.accessorio(os.path.splitext(sp)[0] + ".stime.json"), {}).get("righe", {})
+    tempi = [[t.video_time, stime.get(str(t.row.index), {}).get("livello")]
+             for ra in Match(sp).rallies for t in ra.touches if t.skill == "A"]
+    # nel file sync un tempo senza livello di stima e uguale allo scout è una copia dello scout (set non stimato dal
+    # motore, es. il set 4 di Aquila – Santa Teresa): non è una proposta del motore (2026-10-15)
+    if os.path.exists(base):
+        sc = [t.video_time for ra in Match(base).rallies for t in ra.touches if t.skill == "A"]
+        if len(sc) == len(tempi):
+            tempi = [[None, None] if lv is None and tv == sc[k] else [tv, lv] for k, (tv, lv) in enumerate(tempi)]
+    # battute riallineate dal motore (scout dei colleghi con la S lontana dalla ricezione, 2026-11-16): solo quelle
+    # che hanno una stima nel registro; le altre sono la battuta dello scout copiata
+    battute = [[t.video_time, stime[str(t.row.index)].get("livello")] if str(t.row.index) in stime else [None, None]
+               for ra in Match(sp).rallies for t in ra.touches if t.skill == "S"]
+    return {"file": sp, "tempi": tempi, "battute": battute}
+
+
+def correzione_apri(path):
+    cp = corretto_path(path)
+    base = path if not path.lower().endswith(" - corretto.dvw") else cp[:-len(" - corretto.dvw")] + ".dvw"
+    src = cp if os.path.exists(cp) else base
+    x = dvw_scrivi.leggi(src)
+    pos = posizione(base)
+    st = None
+    if pos:
+        try:
+            st = stagioni.carica(pos["stagione"])
+        except Exception:                               # noqa: BLE001
+            st = None
+    vid = video_for(src)
+    x.update(path=base, aperto=src, salva_in=cp, esiste=os.path.exists(cp), dove=pos,
+             stagione=pos["stagione"] if pos else "",
+             tab_combinazioni=st["combinazioni"] if st else x["combinazioni"],
+             tab_chiamate=st["chiamate"] if st else x["chiamate"],
+             video_url=vid["url"], conversione=vid["conversione"], conv=vid["conv"],
+             registro=read_json(registro_path(cp), {}), storico=correzione_storico(base),
+             motore=tempi_motore(base))
+    return x
+
+
+def correzione_salva(body):
+    path = body["path"]
+    cp = corretto_path(path)
+    if not os.path.exists(cp):
+        shutil.copyfile(path, cp)                       # si parte dallo scout: il resto del file resta com'era
+    elif not os.path.exists(percorsi.bak(cp)):
+        shutil.copyfile(cp, percorsi.bak(cp))
+    tmp = cp + ".tmp"
+    dvw_scrivi.scrivi(tmp, body["partita"], base=cp)
+    os.replace(tmp, cp)
+    with open(registro_path(cp), "w", encoding="utf-8") as f:
+        json.dump(body.get("registro", {}), f, ensure_ascii=False)
+    return {"salvato": cp}
+
+
+# ------------------------------------------------------------------ posizioni in ricezione e difesa
+"""Pagina /posizioni (richiesta dell'utente 2026-11-03): l'utente sceglie nel video l'istante del colpo d'attacco
+(o poco prima della battuta) e riceve il campo con i giocatori della squadra che difende o riceve. Il lavoro si
+salva in "<nome>.posizioni.json" nella cartella nascosta della partita: {"colori": {sq: tinta del libero}, "azioni": {id: …}}."""
+
+
+def _posizioni_partita(path):
+    base = _base_dvw(path)
+    name = motore_nome(base)
+    if not name or not os.path.exists(os.path.join(DATI, f"persone_{name}.npz")):
+        raise ValueError("Analisi video della partita non eseguita: Partite → Analisi video")
+    info = load_partite()[name]
+    cp = corretto_path(base)
+    src = cp if os.path.exists(cp) else base
+    stime = percorsi.accessorio(os.path.splitext(sync_path(base))[0] + ".stime.json")
+    reg = percorsi.accessorio(os.path.splitext(base)[0] + ".posizioni.json", crea=True)
+    return base, src, name, info["calibrazione"], dvw_video(base), stime, reg
+
+
+def posizioni_apri(path):
+    base, src, name, cal, vp, stime, reg = _posizioni_partita(path)
+    x = dvw_scrivi.leggi(src)
+    vid = video_for(base)
+    out = posizioni.azioni(src, name, cal, stime)
+    out.update(path=base, aperto=src, squadre={k: {"nome": v.get("nome", ""), "codice": v.get("codice", "")} for k, v in x["squadre"].items()},
+               giocatori={k: {str(g.get("numero")): g.get("cognome", "") for g in v.get("giocatori", [])} for k, v in x["squadre"].items()},
+               rosa={k: {str(g.get("numero")): {"ruolo": int(g.get("ruolo") or 0), "L": bool(g.get("libero"))} for g in v.get("giocatori", [])}
+                     for k, v in x["squadre"].items()},
+               video_url=vid["url"], conversione=vid["conversione"], registro=read_json(reg, {}))
+    return out
+
+
+def posizioni_elenco(stagione):
+    """Partite della stagione per la pagina Posizioni: analisi video fatta o no, posizioni già scelte."""
+    out = []
+    for x in scout_elenco(stagione):
+        p = x["path"]
+        name = motore_nome(p)
+        analisi = bool(name and os.path.exists(os.path.join(DATI, f"persone_{name}.npz")))
+        reg = percorsi.accessorio(os.path.splitext(p)[0] + ".posizioni.json")
+        r = read_json(reg, {}) if reg and os.path.exists(reg) else {}
+        az = list(r.get("azioni", {}).values())
+        x.update(analisi=analisi, ricezioni=sum(1 for v in az if v.get("tipo") == "ricezione"),
+                 difese=sum(1 for v in az if v.get("tipo") == "difesa"), liberi=len(r.get("colori", {})),
+                 video=bool(dvw_video(p)))
+        out.append(x)
+    return sorted(out, key=lambda x: x["data"][6:10] + x["data"][3:5] + x["data"][0:2] if len(x["data"]) >= 10 else "", reverse=True)
+
+
+def posizioni_stime(body):
+    """Stime delle posizioni all'istante proposto, per le azioni chieste dalla pagina ({id, t})."""
+    base, src, name, cal, vp, stime, reg = _posizioni_partita(body["path"])
+    tinta = read_json(reg, {}).get("colori", {}).get(body["sq"])
+    vv = percorsi.trova_video(vp) if vp else None
+    return posizioni.stime(name, cal, vv, [(a["id"], float(a["t"])) for a in body["azioni"]], tinta)
+
+
+def posizioni_campo(path, t, sq):
+    base, src, name, cal, vp, stime, reg = _posizioni_partita(path)
+    tinta = read_json(reg, {}).get("colori", {}).get(sq)
+    return posizioni.campo(name, cal, vp, float(t), tinta)
+
+
+def posizioni_salva(body):
+    base, src, name, cal, vp, stime, reg = _posizioni_partita(body["path"])
+    with _lock:
+        r = read_json(reg, {})
+        r.setdefault("azioni", {})
+        if body.get("voce") is None:
+            r["azioni"].pop(body["id"], None)
+        else:
+            r["azioni"][body["id"]] = body["voce"]
+        lib = body.get("libero")                        # clic sul libero: se ne impara la tinta per la squadra
+        if lib:
+            tinta = posizioni.tinta_di(vp, float(lib["t"]), lib["box"])
+            if tinta:
+                r.setdefault("colori", {})[lib["sq"]] = tinta
+        tmp = reg + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(r, f, ensure_ascii=False)
+        os.replace(tmp, reg)
+    return {"registro": r}
+
+
+# ------------------------------------------------------------------ panchina
+"""La pagina pubblica della panchina (panchina.py): qui si calcola cosa mostra, dalla partita che la Rilevazione
+manda a ogni codice. Niente percorsi di file nella vista: va su internet."""
+SKILL_IT = {"S": "Battuta", "R": "Ricezione", "E": "Alzata", "A": "Attacco", "B": "Muro", "D": "Difesa", "F": "Free ball"}
+
+
+def _descrivi(code, nomi, combos, calls):
+    m = re.match(r"^([*a])(\d\d)([SREABDF])(.)?(.)?(..)?", code or "")
+    if not m:
+        return None
+    team, num, sk = m.group(1), m.group(2), m.group(3)
+    val = (m.group(5) or "").replace("~", "")
+    cb = (m.group(6) or "").replace("~", "")
+    extra = ""
+    if sk == "A" and cb:
+        extra = f"{cb} {combos.get(cb.upper(), '')}".strip()
+    elif sk == "E" and cb.startswith("K"):
+        extra = f"{cb} {calls.get(cb.upper(), '')}".strip()
+    return {"sq": team, "num": int(num), "nome": nomi.get(f"{team}{num}", ""), "fond": SKILL_IT[sk], "f": sk, "val": val, "extra": extra}
+
+
+def _categoria(a):
+    """Distribuzione del palleggiatore, come le basi di DV4: F (posto 4 e dietro da 5), C (centro),
+    B (posto 2 e dietro da 1), P (pipe), S (attacca il palleggiatore)."""
+    if a.get("palleggiatore") not in (None, "") and str(a.get("giocatore")) == str(a.get("palleggiatore")):
+        return "S"
+    return {"4": "F", "7": "F", "5": "F", "3": "C", "2": "B", "9": "B", "1": "B", "8": "P", "6": "P"}.get(str(a.get("partenza") or ""), "")
+
+
+def panchina_vista(p):
+    d = os.path.join(CACHE, "panchina")
+    os.makedirs(d, exist_ok=True)
+    tmp = os.path.join(d, "live.dvw")
+    dvw_scrivi.scrivi(tmp, p["partita"])
+    m = Match(tmp)
+    nomi = players(m)
+    tab = tabellino_dati(tmp)
+    tab["path"] = ""
+    tab["partita"]["file"] = ""
+    az = montaggio.azioni(m, nomi)
+    par = p["partita"]
+    combos = {c["codice"].upper(): c.get("descrizione", "") for c in par.get("combinazioni", [])}
+    calls = {c["codice"].upper(): c.get("descrizione", "") for c in par.get("chiamate", [])}
+    st = p.get("stato", {})
+    rec = bool(p.get("rec"))
+    squadre = {t: {"nome": par["squadre"][t].get("nome", ""), "codice": par["squadre"][t].get("codice", "")} for t in ("*", "a")}
+    form = {}
+    for t in ("*", "a"):
+        L = (st.get("lineup") or {}).get(t) or []
+        form[t] = [{"pos": i + 1, "num": n, "nome": nomi.get(f"{t}{int(n):02d}", "") if n else "",
+                    "pal": bool(n) and n == (st.get("setter") or {}).get(t)} for i, n in enumerate(L)]
+    # ultimi scambi, dal più recente
+    scambi = collections.OrderedDict()
+    for a in az:
+        scambi.setdefault((a["set"], a["scambio"]), []).append(a)
+    ultimi = []
+    chiavi = list(scambi)
+    parz = p.get("parziali", [])
+    sc = st.get("score") or {}
+
+    def dopo_di(i):
+        """punteggio dopo lo scambio: quello prima dello scambio dopo, se è nello stesso set; se no il finale
+        del set, o il punteggio attuale per l'ultimo scambio"""
+        s = chiavi[i][0]
+        if i + 1 < len(chiavi) and chiavi[i + 1][0] == s:
+            return tuple(int(x) for x in str(scambi[chiavi[i + 1]][0]["punteggio"] or "0-0").split("-"))
+        if i + 1 == len(chiavi) and st.get("set") == s and not st.get("finished") and int(sc.get("*", 0)) + int(sc.get("a", 0)) > 0:
+            return int(sc.get("*", 0)), int(sc.get("a", 0))
+        if 0 < s <= len(parz):
+            return int(parz[s - 1].get("*", 0)), int(parz[s - 1].get("a", 0))
+        return None
+    for i in range(len(chiavi) - 1, max(-1, len(chiavi) - 21), -1):
+        s, n = chiavi[i]
+        L = scambi[chiavi[i]]
+        h0, v0 = (int(x) for x in str(L[0]["punteggio"] or "0-0").split("-"))
+        d = dopo_di(i) or (h0, v0)
+        h, v = d
+        vince = "*" if h > h0 else "a" if v > v0 else None
+        cod = []
+        for a in L:
+            x = _descrivi(a["codice"], nomi, combos, calls)
+            if x:
+                x["t"] = a["t"] if rec else None
+                cod.append(x)
+        # replay: dalla battuta fino al fine azione (riga del punto, che prende il tempo quando si preme il tasto)
+        ultimi.append({"set": s, "prima": L[0]["punteggio"], "dopo": f"{h}-{v}", "vince": vince, "codici": cod,
+                       "t": next((c["t"] for c in cod if c["t"] is not None), None),
+                       "fine": L[0].get("t_fine") if rec else None})
+    in_corso = [x for x in (_descrivi(c, nomi, combos, calls) for c in p.get("in_corso", [])) if x]
+    dist = {"*": [], "a": []}
+    for a in az:
+        if a["fondamentale"] != "A":
+            continue
+        z = str(a.get("partenza") or "")
+        dist[a["squadra"]].append({"rot": a.get("rotazione") or "", "cat": _categoria(a), "z": {"1": "9", "6": "8", "5": "7"}.get(z, z),
+                                   "fase": a.get("fase_att") or "",
+                                   "ric": a.get("ricezione") or "", "val": a.get("valutazione") or "", "set": a["set"]})
+    vista = {"squadre": squadre, "stato": {k: st.get(k) for k in ("set", "score", "setsWon", "serving", "finished", "subs", "timeouts")},
+             "parziali": p.get("parziali", []), "formazioni": form, "in_corso": in_corso, "scambi": ultimi,
+             "numeri": {t: {"squadra": tab["squadra"].get(t, {}), "fasi": tab["fasi"].get(t, {}), "rotazioni": tab["rotazioni"].get(t, {}),
+                            "giocatori": [{"num": g["numero"], "nome": g["nome"], "tot": g.get("tot", {}), **{k: g.get(k) for k in [str(x) for x in tab["set"]]}}
+                                          for g in tab["giocatori"].get(t, [])]} for t in ("*", "a")},
+             "set_giocati": tab["set"], "distribuzione": dist, "data": par.get("meta", {}).get("data", ""), "aggiornato": time.strftime("%H:%M:%S")}
+    return vista, tab
+
+
+def panchina_comando(body):
+    a = body.get("azione")
+    if a == "avvia":
+        st = PANCHINA.avvia(body.get("pin"), body.get("qualita", 720), panchina.cloudflared_exe(HERE),
+                            lan=bool(body.get("lan", False)))
+    elif a == "ferma":
+        st = PANCHINA.ferma()
+    elif a == "riavvia-tunnel":
+        st = PANCHINA.riavvia_tunnel(panchina.cloudflared_exe(HERE))
+    elif a == "overlay-chiave":
+        PANCHINA.nuova_chiave()
+        st = PANCHINA.stato()
+    elif a == "aggiorna":
+        if PANCHINA.server is not None:
+            PANCHINA.aggiorna(body["payload"])
+        st = {"ok": True}
+    else:
+        raise ValueError("azione sconosciuta")
+    return st
+
+
+
+# Overlay per OBS (richiesta dell'utente 2026-10-24: "un overlay OBS durante la rilevazione con il punteggio delle due
+# squadre, per la diretta"). La Rilevazione manda punteggio e impostazioni a ogni cambio; la pagina /overlay (sorgente
+# Browser di OBS, sfondo trasparente) li legge. Solo in memoria: il server ascolta su 127.0.0.1, OBS sta su questo PC.
+OVERLAY = {"v": 0, "stato": None}
+_overlay_lock = threading.Lock()
+
+
+def overlay_aggiorna(body):
+    with _overlay_lock:
+        OVERLAY["stato"] = body.get("stato")
+        OVERLAY["v"] += 1
+        return {"v": OVERLAY["v"]}
+
+
+
+def overlay_leggi():
+    with _overlay_lock:
+        return dict(OVERLAY)
+
+
+PANCHINA = panchina.Panchina(WEB, CACHE, video.CATTURA, panchina_vista, overlay_leggi,
+                             os.path.join(percorsi.LOCALE, "overlay.json"))
+
+
+# ------------------------------------------------------------------ tabellino
+def tabellino_dati(path):
+    """Tabellino della partita (tutta e per set) più i dati di testa dell'incontro,
+    nello stesso ordine del tabellino stampato da DV4."""
+    m = Match(path)
+    t = tabellino.calcola(m, players(m))
+    info = info_dvw(path)
+    t["partita"] = {k: info[k] for k in ("data", "ora", "casa", "ospite", "set_casa", "set_ospite",
+                                         "parziali", "competizione", "fase", "giornata", "file")}
+    # [3MATCH]: data;ora;annata;competizione;fase;impianto;giornata;…
+    mm = (m.section_lines("3MATCH") or [""])[0].split(";")
+    t["partita"]["annata"] = mm[2] if len(mm) > 2 else ""
+    t["partita"]["impianto"] = mm[5] if len(mm) > 5 else ""
+    # [3TEAMS]: codice;nome;set vinti;allenatore;assistente;colore;…
+    t["panchina"] = {}
+    for team, l in zip(("*", "a"), m.section_lines("3TEAMS")[:2]):
+        f = l.split(";")
+        t["panchina"][team] = {"allenatore": f[3] if len(f) > 3 else "", "assistente": f[4] if len(f) > 4 else ""}
+    # [3SET]: giocato;parziale a 8;a 16;a 21;finale;durata in minuti
+    t["set_dati"] = []
+    for i, l in enumerate(m.section_lines("3SET")):
+        f = l.split(";")
+        if len(f) < 6 or not f[4].strip():
+            continue
+        t["set_dati"].append({"n": i + 1, "p8": f[1].strip(), "p16": f[2].strip(), "p21": f[3].strip(),
+                              "finale": f[4].strip(), "durata": f[5].strip()})
+    # L (libero) / C (capitano): campo 12 delle righe dei giocatori
+    flag = {}
+    for sec, team in (("3PLAYERS-H", "*"), ("3PLAYERS-V", "a")):
+        for l in m.section_lines(sec):
+            f = l.split(";")
+            if len(f) > 12 and f[1].strip().isdigit():
+                flag[f"{team}{int(f[1]):02d}"] = f[12].strip()[:1]
+    # rosa intera (anche chi non ha giocato) e, per ogni set, la colonna dei giocatori del file:
+    # numero = posizione di partenza, "*" = entrato dalla panchina (liberi compresi), vuoto = non in campo
+    nomi = players(m)
+    for team, sec in (("*", "3PLAYERS-H"), ("a", "3PLAYERS-V")):
+        per = {g["numero"]: g for g in t["giocatori"][team]}
+        for l in m.section_lines(sec):
+            f = l.split(";")
+            if len(f) < 8 or not f[1].strip().isdigit():
+                continue
+            n = int(f[1])
+            g = per.get(n)
+            if g is None:
+                g = {"numero": n, "nome": nomi.get(f"{team}{n:02d}", ""), "parte": {}}
+                for s in t["set"] + ["tot"]:
+                    g[str(s)] = dict(tabellino._vuoto(), vp=0)
+                t["giocatori"][team].append(g)
+                per[n] = g
+            for s in t["set"]:
+                v = f[2 + s].strip() if 2 + s < len(f) else ""
+                if v == "*" or v.isdigit():
+                    g["parte"][s] = int(v) if v.isdigit() else "*"
+        t["giocatori"][team].sort(key=lambda g: g["numero"])
+    for team in ("*", "a"):
+        for g in t["giocatori"][team]:
+            g["ruolo"] = flag.get(f"{team}{g['numero']:02d}", "")
+    t["path"] = path
+    return t
+
+
+# ------------------------------------------------------------------ montaggi video
+def montaggio_dati(path):
+    """Le azioni di una partita e il suo video, per la pagina dei montaggi."""
+    m = Match(path)
+    vid = video_for(path)
+    # sigle delle squadre (LET26…) e nomi di combinazioni e chiamate (X5 → "Spinta in posto 4"),
+    # per la sovraimpressione: vengono dalle sezioni del .dvw stesso
+    try:
+        sq, combos, calls = stagioni.squadre_da_dvw(path)
+    except Exception:                               # noqa: BLE001
+        sq, combos, calls = [], [], []
+    return {"path": path, "titolo": " - ".join(m.teams), "squadre": m.teams, "giocatori": players(m),
+            "sigle": [t.get("codice", "") for t in sq],
+            "combinazioni": {c["codice"].upper(): c["descrizione"] for c in combos if c.get("descrizione")},
+            "chiamate": {c["codice"].upper(): c["descrizione"] for c in calls if c.get("descrizione")},
+            "tab_combinazioni": combos, "tab_chiamate": calls,          # complete, per i disegni delle analisi
+            "video_url": vid["url"], "video_file": vid["file"], "conversione": vid["conversione"], "conv": vid["conv"],
+            "azioni": montaggio.azioni(m, players(m))}
+
+
+def montaggio_sorgente(path):
+    """Il file video da tagliare: quello convertito se c'e, altrimenti l'originale."""
+    name = tracker_name(path)
+    if name:
+        v, conv = web_video(name, load_partite()[name])
+        return v, conv
+    return media_video(dvw_video(path))
+
+
+def montaggio_esporta(body):
+    """clip: [{path, inizio, fine, testo}] — anche di partite diverse (montaggio su più video)."""
+    clip = body.get("clip", [])
+    if not clip:
+        raise ValueError("Nessuno spezzone da montare")
+    sorgenti = {}
+    fuori = []
+    for c in clip:
+        if c.get("cartello"):                       # cartello di un blocco: immagine ferma, nessun video
+            continue
+        p = c.get("path") or body.get("path")
+        if p not in sorgenti:
+            src, conv = montaggio_sorgente(p)
+            sorgenti[p] = src
+            if not src:
+                fuori.append((os.path.basename(p), "video da convertire" if conv else "video mancante"))
+        c["sorgente"] = sorgenti[p]
+    if fuori:
+        raise ValueError("; ".join(f"{n}: {m}" for n, m in fuori))
+    out = body["out"]
+    chiave = "montaggio:" + os.path.basename(out)
+    montaggio.avvia(_jobs, _lock, chiave, ffmpeg(), clip, out, body.get("cartello"))
+    return {"chiave": chiave, "out": out, "spezzoni": sum(1 for c in clip if not c.get("cartello")),
+            "video": len(set(sorgenti.values()))}
+
+
+def telefono_scarica(body):
+    """Scarica una registrazione del telefono (.ts) e la trasforma in MP4 senza ricodificare; accanto, nella
+    cartella .spikelabs, i dati per i timecode (ora d'inizio, PTS del primo fotogramma). Lavoro in background."""
+    nome, out = body["nome"], body["out"]
+    if not out.lower().endswith(".mp4"):
+        out += ".mp4"
+    reg = next((x for x in telefono.TELEFONO.registrazioni().get("registrazioni", []) if x.get("nome") == nome), None)
+    if reg is None:
+        raise ValueError("Registrazione non trovata sul telefono")
+    chiave = "telefono:" + nome
+    with _lock:
+        _jobs[chiave] = {"tipo": "telefono", "stato": "in corso", "avanzamento": 0, "messaggio": "avvio…"}
+
+    def agg(**kw):
+        with _lock:
+            _jobs[chiave].update(**kw)
+
+    def run():
+        tmp = out + ".ts.part"
+        try:
+            telefono.TELEFONO.scarica(nome, tmp, lambda f, t: agg(
+                avanzamento=int(90 * f / t) if t else 0, messaggio=f"{f / 1e6:.0f} di {t / 1e6:.0f} MB"))
+            agg(avanzamento=92, messaggio="conversione in MP4 (senza ricodifica)")
+            r = subprocess.run([ffmpeg(), "-hide_banner", "-nostdin", "-y", "-i", tmp, "-map", "0:v:0", "-c", "copy",
+                                "-avoid_negative_ts", "make_zero", "-movflags", "+faststart", out],
+                               stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="ignore",
+                               creationflags=NO_WINDOW)
+            if r.returncode != 0 or not os.path.exists(out):
+                raise RuntimeError("conversione in MP4: " + r.stderr.strip()[-200:])
+            os.remove(tmp)
+            video.scrivi_meta_telefono(out, {"inizio_ms": reg.get("inizio_ms"), "pts0_us": reg.get("pts0_us"),
+                                             "base": reg.get("base"), "fps": reg.get("fps"),
+                                             "origine": reg.get("motivo") or "telefono", "file_telefono": nome})
+            agg(stato="fatto", avanzamento=100, messaggio=out)
+        except Exception as e:                      # noqa: BLE001
+            agg(stato="errore", avanzamento=0, messaggio=f"{e} (lo scaricamento riprende da dove si è fermato)")
+
+    threading.Thread(target=run, daemon=True).start()
+    return {"chiave": chiave, "out": out}
+
+
+def _secondi_orario(o):
+    """'07.40.34' → secondi dalla mezzanotte, o None."""
+    p = str(o).strip().split(".")
+    if len(p) != 3 or not all(x.isdigit() for x in p):
+        return None
+    return int(p[0]) * 3600 + int(p[1]) * 60 + int(p[2])
+
+
+def timecode_telefono(body):
+    """Timecode dei codici per un video registrato sul telefono, appena collegato alla partita:
+    - copia di riserva di una registrazione fatta sul PC (stesso orologio del telefono): timecode spostati della
+      differenza fra l'inizio dei due file (modo "allinea");
+    - registrazione fatta dal telefono da solo: timecode = orario del codice (campo 7) − ora d'inizio del video
+      (modo "orario"; orologi di PC e telefono sincronizzati via rete: precisione circa 1 s).
+    Senza `conferma` dice solo cosa farebbe."""
+    path, vid, prima = body["path"], body.get("video") or dvw_video(body["path"]), body.get("prima") or ""
+    meta = video.leggi_meta_telefono(vid) if vid else None
+    if not meta:
+        return {"modo": ""}
+    m = Match(path)
+    righe = [r for r in m.rows if _secondi_orario(r.fields[7]) is not None]
+    con_tc = [r for r in m.rows if r.video_time is not None]
+    mp = video.leggi_meta_telefono(prima) if prima else None
+    if (mp and mp.get("origine") == "pc" and mp.get("pts0_us") and meta.get("pts0_us", -1) > 0
+            and mp.get("base") is not None and str(mp.get("base")) == str(meta.get("base")) and con_tc):
+        dt = (mp["pts0_us"] - meta["pts0_us"]) / 1e6
+        if not body.get("conferma"):
+            return {"modo": "allinea", "secondi": round(dt, 2), "righe": len(con_tc)}
+        n = _sposta_file(path, dt)
+        return {"modo": "allinea", "secondi": round(dt, 2), "righe": n, "fatto": True}
+    if not meta.get("inizio_ms") or not righe:
+        return {"modo": ""}
+    inizio = datetime.datetime.fromtimestamp(meta["inizio_ms"] / 1000)
+    s0 = inizio.hour * 3600 + inizio.minute * 60 + inizio.second + inizio.microsecond / 1e6
+    durata = (video.info(ffmpeg(), vid) or {}).get("durata") or 0
+    calc = []
+    for r in righe:
+        t = _secondi_orario(r.fields[7]) - s0
+        if t < -43200:
+            t += 86400                                   # partita a cavallo della mezzanotte
+        calc.append((r, t))
+    dentro = [(r, t) for r, t in calc if 0 <= t <= (durata or 1e9) + 5]
+    if not body.get("conferma"):
+        return {"modo": "orario", "inizio": inizio.strftime("%H:%M:%S"), "righe": len(dentro),
+                "fuori": len(calc) - len(dentro), "gia": len(con_tc)}
+    shutil.copyfile(path, percorsi.bak(path))
+    for r, t in dentro:
+        m.set_video_time(r, max(0, int(round(t))))
+    m.save(path)
+    return {"modo": "orario", "righe": len(dentro), "fatto": True}
+
+
+def montaggio_tempo(body):
+    """changes: {riga: secondi}. Nei Montaggi si lavora a file (decisione dell'utente): il tempo
+    si scrive nel .dvw aperto, dopo averne fatto la copia .bak; cambia solo il campo del tempo."""
+    path = body["path"]
+    shutil.copyfile(path, percorsi.bak(path))
+    prima = propaga.righe(path)
+    m = Match(path)
+    by_index = {r.index: r for r in m.rows}
+    n = 0
+    for k, v in body.get("changes", {}).items():
+        r = by_index.get(int(k))
+        if r is not None and r.video_time != (None if v is None else int(v)):
+            m.set_video_time(r, v)
+            n += 1
+    m.save(path)
+    return {"salvato": path, "righe_cambiate": n, "propagato": propaga.dopo_salvataggio(path, prima)}
+
+
+def _sposta_file(path, dt):
+    """Sposta di dt secondi tutti i tempi video di un .dvw (con copia .bak prima). Ritorna le righe spostate."""
+    shutil.copyfile(path, percorsi.bak(path))
+    m = Match(path)
+    n = 0
+    for r in m.rows:
+        t = r.video_time
+        if t is None:
+            continue
+        m.set_video_time(r, max(0, int(round(t + dt))))
+        n += 1
+    m.save(path)
+    return n
+
+
+def _sposta_stime(sync_path, dt):
+    """Il motore considera "corretti a mano" i tempi del file sync diversi da quelli che aveva scritto
+    (`scritto` in .stime.json): spostando in blocco il file si sposta anche quello, se no alla rigenerazione
+    tutti i tempi spostati verrebbero tenuti al posto delle stime (trovato 2026-10-25 su AQ26 – PAL27)."""
+    p = percorsi.accessorio(sync_path[:-4] + ".stime.json")
+    if not os.path.exists(p):
+        return
+    d = read_json(p, {})
+    for v in (d.get("righe") or {}).values():
+        if isinstance(v.get("scritto"), (int, float)):
+            v["scritto"] = max(0, int(round(v["scritto"] + dt)))
+    with open(p, "w", encoding="utf-8") as f:
+        json.dump(d, f)
+
+
+def montaggio_sposta(body):
+    """Sposta di N secondi TUTTI i tempi video del file aperto (con copia .bak prima). Se è lo scout, lo stesso
+    spostamento va nel file corretto e nel file sync (regola dell'utente: le sue modifiche valgono in tutti i file),
+    righe aggiunte dal Post-scout comprese, e nei timecode dello scout conservati nel registro (t0)."""
+    path, dt = body["path"], float(body["secondi"])
+    n = _sposta_file(path, dt)
+    propagato = []
+    low = path.lower()
+    if not low.endswith((" - corretto.dvw", " - sync.dvw")):
+        root = path[:-4]
+        for dest in (root + " - corretto.dvw", root + " - sync.dvw"):
+            if not os.path.exists(dest):
+                continue
+            try:
+                k = _sposta_file(dest, dt)
+                if dest.endswith(" - sync.dvw"):
+                    _sposta_stime(dest, dt)
+                rp = registro_path(dest) if dest.endswith(" - corretto.dvw") else None
+                if rp and os.path.exists(rp):
+                    reg = read_json(rp, {})
+                    sp = lambda v: v if v in (None, "") else str(max(0, int(round(int(v) + dt)))) if isinstance(v, str) else max(0, int(round(v + dt)))
+                    for r in reg.get("A", {}).values():
+                        t0 = r.get("t0")
+                        if t0:
+                            t0["a"] = sp(t0.get("a"))
+                            if "e" in t0:
+                                t0["e"] = sp(t0["e"])
+                            t0["d"] = [sp(x) for x in t0.get("d", [])]
+                    with open(rp, "w", encoding="utf-8") as f:
+                        json.dump(reg, f, ensure_ascii=False)
+                propagato.append({"file": os.path.basename(dest), "modificate": k, "tolte": 0, "aggiunte": 0, "non_trovate": 0})
+            except Exception as e:                       # noqa: BLE001
+                propagato.append({"file": os.path.basename(dest), "errore": str(e)})
+    return {"salvato": path, "righe": n, "secondi": dt, "propagato": propagato}
+
+
+# ------------------------------------------------------------- layout dei tasti
+TASTI_JSON = os.path.join(HERE, "tasti.json")
+# nome della funzione in DV4 (Data/TTasti.DB) → id della funzione in SpikeLabs
+TASTI_DV4 = {
+    "=": "val-uguale", "-": "val-meno", "/": "val-slash", "+": "val-piu", "#": "val-punto", "!": "val-ex",
+    "a": "pre-osp", "*": "pre-casa",
+    "fine azione sx": "fine-sx", "fine azione dx": "fine-dx",
+    "rotaz sx +": "rot-sx+", "rotaz sx -": "rot-sx-", "rotaz dx +": "rot-dx+", "rotaz dx -": "rot-dx-",
+    "difesalibero sx": "lib-dif-sx", "difesalibero dx": "lib-dif-dx",
+    "dig libero 2 lft": "lib2-dif-sx", "dig libero 2 rgt": "lib2-dif-dx",
+}
+
+
+def tasti_dv4():
+    r"""Legge il layout dei tasti di DataVolley 4 (tabella Paradox Data\TTasti.DB)."""
+    path = os.path.join(os.path.dirname(stagioni.DV4_SEASONS), "Data", "TTasti.DB")
+    if not os.path.exists(path):
+        return {"trovati": False, "layout": {}, "non_importate": []}
+    import paradox
+    layout, fuori = {}, []
+    for r in paradox.read_table(path):
+        f = re.sub(r"\s+", " ", str(r.get("Funzione") or "")).strip()
+        k = (r.get("Tasto") or "").strip()
+        if not k:
+            continue
+        fid = TASTI_DV4.get(f) if f in ("=", "-", "/", "+", "#", "!", "a", "*") else TASTI_DV4.get(f.lower())
+        if fid:
+            layout[k] = fid
+        else:
+            fuori.append(f)                       # funzioni di DV4 che SpikeLabs non ha (es. Punti sx +)
+    return {"trovati": True, "layout": layout, "non_importate": sorted(set(fuori))}
+
+
+def tasti_leggi():
+    return read_json(TASTI_JSON, {}).get("layout", {})
+
+
+def tasti_salva(layout):
+    with open(TASTI_JSON, "w", encoding="utf-8") as f:
+        json.dump({"layout": layout}, f, ensure_ascii=False, indent=1)
+    return {"tasti": len(layout)}
+
+
+# ------------------------------------------------- impostazioni della rilevazione
+# Come la rilevazione aiuta lo scoutman (battuta proposta, alzata/difese/muro automatici, tempi e
+# direzioni collegate...): un file solo per questo PC, come tasti.json. Se manca valgono i predefiniti,
+# che stanno in web/scout.js (IMPOSTAZIONI_DEF).
+IMPOSTAZIONI_JSON = os.path.join(HERE, "impostazioni.json")
+
+
+def impostazioni_leggi():
+    return read_json(IMPOSTAZIONI_JSON, {})
+
+
+def impostazioni_salva(valori):
+    if os.path.exists(IMPOSTAZIONI_JSON):
+        shutil.copyfile(IMPOSTAZIONI_JSON, IMPOSTAZIONI_JSON + ".bak")
+    with open(IMPOSTAZIONI_JSON, "w", encoding="utf-8") as f:
+        json.dump(valori, f, ensure_ascii=False, indent=1)
+    return {"impostazioni": len(valori)}
+
+
+# Preferenze generali dell'utente (pagina Preferenze, richiesta del 2026-11-12): le scelte che prima
+# stavano nel browser (localStorage) o fisse nel codice. Elenco e valori predefiniti in web/comune.js
+# (PREF_SCHEMA); qui solo i valori cambiati. Accanto a studio.py, quindi viaggia con la cartella.
+PREFERENZE_JSON = os.environ.get("SPIKELABS_PREFERENZE") or os.path.join(HERE, "preferenze.json")   # variabile solo per le prove
+_PREF_LOCK = threading.Lock()
+
+
+def preferenze_leggi():
+    return read_json(PREFERENZE_JSON, {})
+
+
+def preferenze_salva(valori, tutte=False):
+    """valori = {chiave: valore}; None = torna al predefinito. tutte = sostituisce il file."""
+    with _PREF_LOCK:
+        cur = {} if tutte else preferenze_leggi()
+        for k, v in (valori or {}).items():
+            if v is None:
+                cur.pop(k, None)
+            else:
+                cur[k] = v
+        if os.path.exists(PREFERENZE_JSON):
+            shutil.copyfile(PREFERENZE_JSON, PREFERENZE_JSON + ".bak")
+        tmp = PREFERENZE_JSON + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(cur, f, ensure_ascii=False, indent=1)
+        os.replace(tmp, PREFERENZE_JSON)
+        return {"valori": cur}
+
+
+# ------------------------------------------------- stessa squadra con nomi diversi
+# Nelle stagioni la stessa squadra può avere nomi diversi ("Aquila Bronte Volley" / "Aquila Volley Bronte"):
+# l'utente sceglie quali unire e con che nome; le analisi le contano come una squadra sola.
+ALIAS_JSON = os.path.join(HERE, "squadre-alias.json")
+
+
+def alias_leggi():
+    return read_json(ALIAS_JSON, {})
+
+
+def rose_stagione(nome):
+    """{nome della squadra nei file: ["4 PAGANO", …]}: i giocatori (numero e cognome) di ogni nome di squadra
+    nelle partite della stagione, per proporre di unire i nomi della stessa squadra (2026-10-21: "PALERMO" e
+    "BUILDUP VOLO PALERMO", nomi diversi e stessa rosa)."""
+    out = {}
+    for p in file_stagione(nome):
+        try:
+            sq = dvw_scrivi.leggi(p)["squadre"]
+        except Exception:  # noqa: BLE001
+            continue
+        for t in sq.values():
+            r = out.setdefault(t.get("nome", ""), set())
+            r.update(f"{g.get('numero')} {str(g.get('cognome', '')).strip().upper()}" for g in t.get("giocatori", []))
+    return {k: sorted(v) for k, v in out.items() if k}
+
+
+def alias_salva(alias):
+    if os.path.exists(ALIAS_JSON):
+        shutil.copyfile(ALIAS_JSON, ALIAS_JSON + ".bak")
+    with open(ALIAS_JSON, "w", encoding="utf-8") as f:
+        json.dump(alias, f, ensure_ascii=False, indent=1)
+    return {"alias": len(alias)}
+
+
+# ------------------------------------------------- impostazioni dei montaggi di questo PC
+# montaggi.json accanto a studio.py: solo la sovraimpressione. I montaggi salvati stanno nella
+# cartella della stagione (vedi "analisi e montaggi salvati").
+RICERCHE_JSON = os.path.join(HERE, "montaggi.json")
+
+
+def montaggi_salva(chiave, valore):
+    """Riscrive una voce di montaggi.json (ricerche o grafica) lasciando le altre come sono."""
+    tutto = read_json(RICERCHE_JSON, {})
+    tutto[chiave] = valore
+    if os.path.exists(RICERCHE_JSON):
+        shutil.copyfile(RICERCHE_JSON, RICERCHE_JSON + ".bak")
+    with open(RICERCHE_JSON, "w", encoding="utf-8") as f:
+        json.dump(tutto, f, ensure_ascii=False, indent=1)
+
+
+# impostazioni della sovraimpressione (logo o nome, cartello iniziale, cosa mostrare sugli spezzoni)
+def grafica_leggi():
+    return read_json(RICERCHE_JSON, {}).get("grafica", {})
+
+
+def grafica_salva(g):
+    montaggi_salva("grafica", g)
+    return {"ok": True}
+
+
+# mappe di conversione salvate (come la "struttura di conversione" di DV4, manuale 12.2):
+# si tengono per riusarle col prossimo file dello stesso scoutman.
+CONVERSIONI_JSON = os.path.join(HERE, "conversioni.json")
+
+
+def mappe_leggi():
+    return read_json(CONVERSIONI_JSON, {}).get("mappe", [])
+
+
+def mappe_scrivi(mappe):
+    if os.path.exists(CONVERSIONI_JSON):
+        shutil.copyfile(CONVERSIONI_JSON, CONVERSIONI_JSON + ".bak")
+    with open(CONVERSIONI_JSON, "w", encoding="utf-8") as f:
+        json.dump({"mappe": mappe}, f, ensure_ascii=False, indent=1)
+
+
+def mappe_salva(body):
+    nome = (body.get("nome") or "").strip()
+    if not nome:
+        raise ValueError("Nome della mappa obbligatorio")
+    mappe = [m for m in mappe_leggi() if m.get("nome") != nome]
+    mappe.append({"nome": nome, "stagione": body.get("stagione", ""), "da_file": body.get("da_file", ""),
+                  "quando": time.strftime("%Y-%m-%d %H:%M"),
+                  "combinazioni": body.get("combinazioni", {}), "chiamate": body.get("chiamate", {})})
+    mappe.sort(key=lambda m: m["nome"].lower())
+    mappe_scrivi(mappe)
+    return {"ok": True, "mappe": mappe}
+
+
+def mappe_elimina(nome):
+    mappe = [m for m in mappe_leggi() if m.get("nome") != nome]
+    mappe_scrivi(mappe)
+    return {"ok": True, "mappe": mappe}
+
+
+# ------------------------------------------------------------------ video (unione e cattura)
+def video_info(paths):
+    """Riepilogo delle parti da unire, più il piano: si copiano o vanno riconvertite?"""
+    ff = ffmpeg()
+    parti = [video.info(ff, p) for p in paths]
+    return {"parti": parti, "risoluzioni": video.RISOLUZIONI, "fps": video.FPS}
+
+
+def video_piano(body):
+    ff = ffmpeg()
+    parti = [video.info(ff, p) for p in body.get("paths", [])]
+    return {"piano": video.piano(parti, int(body.get("altezza") or 0), body.get("fps", "originale")),
+            "durata": sum(p.get("durata") or 0 for p in parti)}
+
+
+def video_unisci(body):
+    """Unisce le parti in background, come le conversioni e i montaggi."""
+    ff = ffmpeg()
+    parti = [video.info(ff, p) for p in body.get("paths", [])]
+    if len([p for p in parti if p["esiste"]]) < 2:
+        raise ValueError("Almeno due file esistenti richiesti")
+    out = body["out"]
+    if any(os.path.normcase(os.path.abspath(p["path"])) == os.path.normcase(os.path.abspath(out)) for p in parti):
+        raise ValueError("Il file di destinazione coincide con una delle parti")
+    chiave = "unione:" + os.path.basename(out)
+    with _lock:
+        _jobs[chiave] = {"tipo": "unione video", "stato": "in corso", "avanzamento": 0, "messaggio": "avvio…"}
+
+    def agg(pct, msg):
+        with _lock:
+            _jobs[chiave].update(avanzamento=pct, messaggio=msg)
+
+    def run():
+        try:
+            r = video.unisci(ff, parti, out, int(body.get("altezza") or 0), body.get("fps", "originale"),
+                             int(body.get("qualita", 20)), agg)
+            with _lock:
+                if r.get("ok"):
+                    _jobs[chiave].update(stato="fatto", avanzamento=100, messaggio=out, risultato=r)
+                else:
+                    _jobs[chiave].update(stato="errore", avanzamento=0, messaggio=r.get("errore", "non riuscito"))
+        except Exception as e:  # noqa: BLE001
+            with _lock:
+                _jobs[chiave].update(stato="errore", avanzamento=0, messaggio=f"{type(e).__name__}: {e}")
+
+    threading.Thread(target=run, daemon=True).start()
+    return {"chiave": chiave, "out": out, "parti": len(parti)}
+
+
+def _cattura_job(messaggio):
+    """Finché c'è una registrazione (anche solo programmata) resta fra i lavori: "Esci da SpikeLabs"
+    la rifiuta finché non è fermata."""
+    with _lock:
+        _jobs["cattura"] = {"tipo": "cattura", "stato": "in corso", "avanzamento": 0, "messaggio": messaggio}
+
+
+def cattura_avvia(body):
+    r = video.CATTURA.avvia(ffmpeg(), body)
+    if r.get("ok"):
+        _cattura_job(os.path.basename(r["file"]))
+    return r
+
+
+def cattura_programma(body):
+    if body.get("periferica") == telefono.ID:
+        telefono.TELEFONO.attiva(ffmpeg())          # il telefono si collega prima dell'ora di inizio
+    r = video.CATTURA.programma(ffmpeg(), body)
+    if r.get("ok"):
+        _cattura_job("programmata: " + time.strftime("%H:%M", time.localtime(r["inizio"])))
+    return r
+
+
+def cattura_ferma():
+    r = video.CATTURA.ferma(ffmpeg())
+    video.CATTURA.annulla()
+    with _lock:
+        _jobs.pop("cattura", None)
+    return r
+
+
+def cattura_annulla():
+    r = video.CATTURA.annulla()
+    if not video.CATTURA.stato()["in_corso"]:
+        with _lock:
+            _jobs.pop("cattura", None)
+    return r
+
+
+# ----------------------------------------------------------------------- server
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def _json(self, obj, code=200):
+        body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _mjpeg(self, fonte):
+        """Flusso MJPEG (multipart/x-mixed-replace) per l'anteprima: ogni fotogramma nuovo appena c'è, finché la
+        pagina resta aperta. `fonte()` dà l'ultimo JPEG; senza immagini per 10 s il flusso finisce."""
+        self.send_response(200)
+        self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=fotogramma")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        ultimo, t_ultimo = None, time.time()
+        try:
+            while True:
+                img = fonte()
+                if img and img is not ultimo:
+                    self.wfile.write(b"--fotogramma\r\nContent-Type: image/jpeg\r\nContent-Length: "
+                                     + str(len(img)).encode() + b"\r\n\r\n" + img + b"\r\n")
+                    self.wfile.flush()
+                    ultimo, t_ultimo = img, time.time()
+                elif time.time() - t_ultimo > 10:
+                    return
+                time.sleep(0.02)
+        except (ConnectionResetError, ConnectionAbortedError, BrokenPipeError, OSError):
+            return
+
+    def _file(self, path, ctype=None):
+        size = os.path.getsize(path)
+        ctype = ctype or mimetypes.guess_type(path)[0] or "application/octet-stream"
+        rng = self.headers.get("Range")
+        start, end = 0, size - 1
+        if rng:
+            m = re.match(r"bytes=(\d*)-(\d*)", rng)
+            if m:
+                if m.group(1):
+                    start = int(m.group(1))
+                    end = int(m.group(2)) if m.group(2) else size - 1
+                else:
+                    start = size - int(m.group(2))
+            end = min(end, size - 1)
+            self.send_response(206)
+            self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+        else:
+            self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Content-Length", str(end - start + 1))
+        # pagine, script e stili dell'app: sempre la versione su disco (con F5 il browser teneva a volte il JS vecchio)
+        if ctype.split(";")[0] in ("text/html", "text/javascript", "application/javascript", "text/css"):
+            self.send_header("Cache-Control", "no-cache")
+        self.send_header("Cache-Control", "no-store" if ctype.startswith(("text/", "application/javascript")) else "max-age=3600")
+        self.end_headers()
+        with open(path, "rb") as f:
+            f.seek(start)
+            left = end - start + 1
+            try:
+                while left > 0:
+                    chunk = f.read(min(1 << 20, left))
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+                    left -= len(chunk)
+            except (ConnectionResetError, ConnectionAbortedError, BrokenPipeError):
+                pass
+
+    # richieste che durano per natura (video, flussi): non contano come lente
+    _LUNGHE = ("/media", "/video/", "/live/", ".mjpg", "/api/scegli", "/api/foglio/crea", "/api/esci",
+               "/api/aggiornamenti/stato", "/api/aggiornamenti/verifica")
+
+    def _misura(self, metodo, fn):
+        t0 = time.perf_counter()
+        self._codice = 200
+        try:
+            return fn()
+        finally:
+            d = time.perf_counter() - t0
+            percorso = self.path.split("?")[0]
+            if d >= diario.LENTA_S and not any(x in percorso for x in self._LUNGHE):
+                diario.scrivi({"tipo": "richiesta-lenta", "metodo": metodo, "percorso": percorso,
+                               "durata_ms": round(d * 1000), "codice": self._codice})
+
+    def send_response(self, code, message=None):
+        self._codice = code
+        super().send_response(code, message)
+
+    def do_GET(self):
+        return self._misura("GET", self._get)
+
+    def do_POST(self):
+        return self._misura("POST", self._post)
+
+    def _get(self):
+        global _last_ping
+        u = urllib.parse.urlparse(self.path)
+        q = dict(urllib.parse.parse_qsl(u.query))
+        try:
+            if u.path in ("/", "/index.html", "/home"):
+                return self._file(os.path.join(WEB, "home.html"), "text/html; charset=utf-8")
+            if u.path == "/revisione":
+                # unita alla Correzione (richiesta dell'utente 2026-10-15: "voglio una sola schermata")
+                p = q.get("path", "")
+                dest = "/correzione" + ("?path=" + urllib.parse.quote(_base_dvw(p)) if p else "")
+                self.send_response(302)
+                self.send_header("Location", dest)
+                self.end_headers()
+                return None
+            if u.path == "/api/diario":
+                return self._json(diario.stato())
+            if u.path == "/api/home":
+                return self._json(home_list(q.get("stagione", "")))
+            if u.path == "/api/motore/stato":
+                return self._json(motore_stato(q["path"]))
+            if u.path == "/api/modello":
+                return self._json(modello_stato())
+            if u.path == "/api/dv4sync/elenco":
+                return self._json(dv4sync_elenco(q.get("stagione", "")))
+            if u.path == "/api/salvati":
+                return self._json({"voci": salvati_leggi(q["tipo"], q["stagione"])})
+            if u.path == "/api/foglio/schede":
+                return self._json({"schede": foglio_gara.schede(q["path"])})
+            if u.path == "/api/foglio/spec":
+                sp = foglio_gara.SPEC.get(q.get("t", ""))
+                if not sp:
+                    return self._json({"error": "richiesta scaduta"}, 404)
+                return self._json(sp)
+            if u.path == "/api/foglio/stato":
+                return self._json(foglio_gara.STATO)
+            if u.path.startswith("/web/"):
+                p = os.path.normpath(os.path.join(WEB, u.path[5:]))
+                if p.startswith(WEB) and os.path.isfile(p):
+                    return self._file(p)
+                return self._json({"errore": "non trovato"}, 404)
+            if u.path == "/api/ping":
+                _last_ping = time.time()
+                return self._json({"ok": True})
+            if u.path == "/api/partite":
+                out = []
+                for name, info in load_partite().items():
+                    if not info.get("dvw") or not os.path.exists(info["dvw"]):
+                        continue
+                    vid, conv = web_video(name, info)
+                    out.append({"name": name, "titolo": info.get("titolo") or name, "descrizione": info.get("descrizione", ""),
+                                "files": [f for f in files_of(info) if os.path.exists(f["path"])],
+                                "video": bool(vid), "conversione": conv, "insegna": bool(info.get("alzate_vere"))})
+                return self._json(out)
+            if u.path == "/api/partita":
+                return self._json(match_payload(q.get("name"), q["path"]))
+            if u.path in ("/scout", "/squadre", "/combinazioni", "/analisi"):
+                return self._file(os.path.join(WEB, u.path[1:] + ".html"), "text/html; charset=utf-8")
+            if u.path == "/api/stagioni":
+                return self._json({"stagioni": stagioni.elenco(), "dv4": stagioni.dv4_seasons(),
+                                   "ruoli": stagioni.RUOLI, "tipi": stagioni.TIPI, "attaccanti": stagioni.ATTACCANTI})
+            if u.path == "/api/stagione":
+                return self._json(stagioni.carica(q["nome"]))
+            if u.path == "/api/pc":
+                return self._json(pc_stato())
+            if u.path == "/api/scout/elenco":
+                return self._json(scout_elenco(q["stagione"]))
+            if u.path == "/api/scout/apri":
+                x = dvw_scrivi.leggi(q["path"])
+                if x.get("video"):
+                    x["video"] = percorsi.trova_video(x["video"])
+                v, conv = media_video(x.get("video"))
+                x.update(path=q["path"], video_ok=bool(v), video_conversione=conv)
+                return self._json(x)
+            if u.path == "/media":
+                v, _ = media_video(q.get("path", ""))
+                if not v:
+                    return self._json({"errore": "video da convertire o mancante"}, 409)
+                return self._file(v, "video/mp4")
+            if u.path == "/montaggi":
+                return self._file(os.path.join(WEB, "montaggi.html"), "text/html; charset=utf-8")
+            if u.path == "/correzione":
+                return self._file(os.path.join(WEB, "correzione.html"), "text/html; charset=utf-8")
+            if u.path == "/preferenze":
+                return self._file(os.path.join(WEB, "preferenze.html"), "text/html; charset=utf-8")
+            if u.path == "/api/preferenze":
+                return self._json({"valori": preferenze_leggi()})
+            if u.path == "/api/aggiornamenti/stato":
+                return self._json(aggiornamenti_stato(q.get("controlla") == "1"))
+            if u.path == "/api/aggiornamenti/lavoro":
+                return self._json(aggiornamenti_lavoro())
+            if u.path == "/overlay":
+                return self._file(os.path.join(WEB, "overlay.html"), "text/html; charset=utf-8")
+            if u.path == "/api/overlay":
+                with _overlay_lock:
+                    return self._json(dict(OVERLAY))
+            if u.path == "/api/panchina":
+                return self._json({**PANCHINA.stato(), "cloudflared": bool(panchina.cloudflared_exe(HERE))})
+            if u.path == "/api/correzione/apri":
+                return self._json(correzione_apri(q["path"]))
+            if u.path == "/posizioni":
+                return self._file(os.path.join(WEB, "posizioni.html"), "text/html; charset=utf-8")
+            if u.path == "/calibrazione":
+                return self._file(os.path.join(WEB, "calibrazione.html"), "text/html; charset=utf-8")
+            if u.path == "/motore":
+                return self._file(os.path.join(WEB, "motore.html"), "text/html; charset=utf-8")
+            if u.path == "/api/motore/elenco":
+                return self._json(motore_elenco())
+            if u.path == "/api/motore/info-dvw":
+                return self._json(motore_info_dvw(q["path"]))
+            if u.path in ("/api/calibra/fotogramma", "/api/calibra/anteprima"):
+                import calibra_web
+                info, vp, uscita = _calibra_ctx(q["chiave"])
+                if u.path.endswith("anteprima"):
+                    if not os.path.exists(uscita):
+                        return self._json({"errore": "calibrazione assente"}, 404)
+                    img = calibra_web.anteprima(vp, uscita, os.path.join(CACHE, "calibrazioni"))
+                else:
+                    img = calibra_web.jpeg(calibra_web.fotogramma(vp, float(q.get("t", 1))), 92)
+                self.send_response(200)
+                self.send_header("Content-Type", "image/jpeg")
+                self.send_header("Content-Length", str(len(img)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(img)
+                return None
+            if u.path == "/api/posizioni/apri":
+                return self._json(posizioni_apri(q["path"]))
+            if u.path == "/api/posizioni/elenco":
+                return self._json(posizioni_elenco(q["stagione"]))
+            if u.path == "/api/posizioni/campo":
+                return self._json(posizioni_campo(q["path"], q["t"], q["sq"]))
+            if u.path == "/tabellino":
+                return self._file(os.path.join(WEB, "tabellino.html"), "text/html; charset=utf-8")
+            if u.path == "/api/versioni":
+                return self._json(versioni(q["path"]))
+            if u.path == "/api/tabellino":
+                return self._json(tabellino_dati(q["path"]))
+            if u.path == "/api/montaggio":
+                return self._json(montaggio_dati(q["path"]))
+            if u.path == "/api/tasti":
+                return self._json({"layout": tasti_leggi()})
+            if u.path == "/api/impostazioni":
+                return self._json({"valori": impostazioni_leggi()})
+            if u.path == "/api/alias-squadre":
+                return self._json({"alias": alias_leggi(),
+                                   "rose": rose_stagione(q["stagione"]) if q.get("stagione") else {}})
+            if u.path == "/api/conversioni":
+                return self._json({"mappe": mappe_leggi()})
+            if u.path == "/api/montaggio/grafica":
+                return self._json({"grafica": grafica_leggi()})
+            if u.path == "/api/montaggio/logo":         # solo il logo scelto nelle impostazioni
+                logo = grafica_leggi().get("logo", "")
+                if not logo or not os.path.isfile(logo):
+                    return self._json({"errore": "nessun logo"}, 404)
+                return self._file(logo)
+            if u.path == "/api/tasti/dv4":
+                return self._json(tasti_dv4())
+            if u.path == "/video":
+                return self._file(os.path.join(WEB, "video.html"), "text/html; charset=utf-8")
+            if u.path == "/api/video/periferiche":
+                return self._json(video.periferiche(ffmpeg()))
+            if u.path == "/api/video/opzioni":
+                return self._json({"opzioni": video.opzioni(ffmpeg(), q.get("periferica", ""))})
+            if u.path == "/api/video/cattura":
+                st = video.CATTURA.stato()
+                if not st["in_corso"] and not st["programmata"]:
+                    with _lock:
+                        _jobs.pop("cattura", None)       # finita da sola all'ora di fine
+                return self._json(st)
+            if u.path.startswith("/live/"):
+                # HLS della registrazione in corso, per la visione in diretta nella Rilevazione
+                nome = u.path[6:]
+                d = video.CATTURA.hls_dir_on
+                if not d or not re.fullmatch(r"live(\d{5})?\.(ts|m3u8)", nome) or not os.path.exists(os.path.join(d, nome)):
+                    return self._json({"errore": "non trovato"}, 404)
+                with open(os.path.join(d, nome), "rb") as f:
+                    body = f.read()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/vnd.apple.mpegurl" if nome.endswith(".m3u8") else "video/mp2t")
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                try:
+                    self.wfile.write(body)
+                except OSError:
+                    pass
+                return
+            if u.path == "/api/video/anteprima":
+                return self._json(video.CATTURA.anteprima_stato())
+            if u.path == "/api/video/anteprima.mjpg":
+                return self._mjpeg(video.CATTURA.anteprima_foto)
+            if u.path == "/api/telefono/anteprima.mjpg":
+                return self._mjpeg(lambda: telefono.TELEFONO.fotogramma)
+            if u.path == "/api/telefono/rete":
+                return self._json(telefono.rete_stato(ffmpeg()))
+            if u.path == "/api/telefono":
+                st = telefono.TELEFONO.stato()
+                if q.get("log"):
+                    st["log"] = list(telefono.TELEFONO.log)
+                return self._json(st)
+            if u.path in ("/api/video/anteprima.jpg", "/api/telefono/anteprima.jpg"):
+                # webcam: fotogramma della registrazione se c'è, se no dell'anteprima senza registrare
+                img = video.CATTURA.anteprima_foto() if u.path.startswith("/api/video") else telefono.TELEFONO.fotogramma
+                if not img:
+                    return self._json({"errore": "nessun fotogramma"}, 404)
+                self.send_response(200)
+                self.send_header("Content-Type", "image/jpeg")
+                self.send_header("Content-Length", str(len(img)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                try:
+                    self.wfile.write(img)
+                except (ConnectionResetError, ConnectionAbortedError, BrokenPipeError):
+                    pass
+                return None
+            if u.path == "/api/lavori":
+                with _lock:
+                    return self._json(dict(_jobs))
+            if u.path.startswith("/video/"):
+                name = urllib.parse.unquote(u.path[7:])
+                vid, _ = web_video(name, load_partite()[name])
+                if not vid:
+                    return self._json({"errore": "video da convertire"}, 409)
+                return self._file(vid, "video/mp4")
+            return self._json({"errore": "non trovato"}, 404)
+        except Exception as e:  # noqa: BLE001
+            diario.errore(self.command + " " + self.path.split("?")[0], e)
+            return self._json({"errore": f"{type(e).__name__}: {e}"}, 500)
+
+    def _post(self):
+        u = urllib.parse.urlparse(self.path)
+        n = int(self.headers.get("Content-Length") or 0)
+        try:
+            body = json.loads(self.rfile.read(n) or b"{}")
+        except ValueError as e:
+            return self._json({"errore": f"richiesta non valida: {e}"}, 400)
+        try:
+            if u.path == "/api/diario":
+                for ev in (body.get("eventi") or [])[:500]:
+                    if isinstance(ev, dict):
+                        diario.scrivi(ev, "pagina")
+                return self._json({"ok": True})
+            if u.path == "/api/diario/pacchetto":
+                return self._json(diario.pacchetto(int(body.get("giorni") or 3)))
+            if u.path == "/api/diario/apri":
+                os.makedirs(diario.DIR, exist_ok=True)
+                os.startfile(diario.DIR)  # noqa: S606
+                return self._json({"ok": True})
+            if u.path == "/api/overlay":
+                return self._json(overlay_aggiorna(body))
+            if u.path == "/api/panchina":
+                return self._json(panchina_comando(body))
+            if u.path == "/api/correzione/salva":
+                return self._json(correzione_salva(body))
+            if u.path == "/api/posizioni/stime":
+                return self._json(posizioni_stime(body))
+            if u.path == "/api/posizioni/salva":
+                return self._json(posizioni_salva(body))
+            if u.path == "/api/salva":
+                return self._json(save(body["name"], body["path"], body.get("changes", {}), body.get("revisione", {})))
+            if u.path == "/api/converti":
+                start_conversion(body["name"], load_partite()[body["name"]])
+                return self._json({"ok": True})
+            if u.path == "/api/sincronizza":
+                return self._json(sincronizza_file(body["path"]))
+            if u.path == "/api/motore/avvia":
+                return self._json(motore_avvia(body["path"], body.get("cambio_campo", "non cambiare")))
+            if u.path == "/api/calibra/apri":
+                return self._json(calibra_apri(body))
+            if u.path == "/api/calibra/calcola":
+                import calibra_web
+                _, vp, _ = _calibra_ctx(_chiave_di(body))
+                return self._json(calibra_web.calcola(vp, body.get("punti"), body.get("obiettivo", True),
+                                                      body.get("t"), body.get("alto", False)))
+            if u.path == "/api/calibra/salva":
+                return self._json(calibra_salva(body))
+            if u.path == "/api/motore/azione":
+                return self._json(motore_azione(body))
+            if u.path == "/api/motore/aggiungi":
+                return self._json(motore_aggiungi(body))
+            if u.path == "/api/modello/ripristina":
+                return self._json(modello_ripristina(body.get("versione")))
+            if u.path == "/api/motore/calibra":
+                return self._json(motore_calibra(body["path"]))
+            if u.path == "/api/motore/prepara":
+                return self._json(motore_prepara(body["path"]))
+            if u.path == "/api/motore/insegna":
+                return self._json(motore_insegna(body["path"], body.get("usa", True)))
+            if u.path == "/api/modello/addestra":
+                return self._json(modello_addestra())
+            if u.path == "/api/motore/sincronizza":
+                return self._json(motore_sincronizza(body["path"], body.get("cambio_campo", "non cambiare"),
+                                                          body.get("battute", "non cambiare")))
+            if u.path == "/api/home/importa":
+                return self._json({"importati": home_importa(body["stagione"], body["paths"], body.get("cartella", ""))})
+            if u.path == "/api/home/importa-dv4sync":
+                return self._json({"importati": importa_dv4sync(body["stagione"], body.get("nomi", []), body.get("cartella", ""))})
+            if u.path == "/api/salvati":
+                return self._json(salvati_azione(body))
+            if u.path == "/api/foglio/crea":
+                return self._json(foglio_gara.avvia(body, _bak_copia))
+            if u.path == "/api/stagione/tabelle-dvw":
+                return self._json(tabelle_dvw(body))
+            if u.path == "/api/stagione/importa-tabelle":
+                return self._json(importa_tabelle(body))
+            if u.path == "/api/stagione/converti-piano":
+                return self._json(converti_piano(body))
+            if u.path == "/api/conversioni":
+                if body.get("azione") == "elimina":
+                    return self._json(mappe_elimina(body["nome"]))
+                return self._json(mappe_salva(body))
+            if u.path == "/api/stagione/converti":
+                return self._json(converti_fai(body))
+            if u.path == "/api/home/completata":
+                return self._json(segna_completata(body["path"], body.get("completata", True)))
+            if u.path == "/api/home/togli":
+                return self._json({"cestino": home_togli(body["path"])})
+            if u.path == "/api/apri-cartella":
+                subprocess.Popen(["explorer", "/select,", os.path.normpath(body["path"])])
+                return self._json({"ok": True})
+            if u.path == "/api/pc":
+                percorsi.imposta_cartelle_video(body.get("cartelle_video", []))
+                return self._json(pc_stato())
+            if u.path == "/api/esci":
+                if body.get("azione") == "stato":
+                    return self._json(esci_stato())
+                try:
+                    return self._json(esci())
+                except ValueError as e:
+                    return self._json({"errore": str(e)}, 400)
+            if u.path == "/api/scegli":
+                return self._json({"path": scegli(body.get("tipo", "dvw"), body.get("iniziale", ""))})
+            if u.path == "/api/stagioni/importa":
+                src = os.path.join(stagioni.DV4_SEASONS, body["dv4"])
+                st = stagioni.importa_dv4(src, body.get("nome") or body["dv4"])
+                stagioni.salva(st)
+                n = 0
+                if body.get("partite", True) and os.path.isdir(os.path.join(src, "Scout")):
+                    gia = {os.path.basename(x) for x in file_stagione(st["nome"])}
+                    nuove = [os.path.join(src, "Scout", f) for f in os.listdir(os.path.join(src, "Scout"))
+                             if f.lower().endswith(".dvw") and f not in gia]
+                    n = len(home_importa(st["nome"], nuove))
+                return self._json({"nome": st["nome"], "squadre": len(st["squadre"]), "partite": n})
+            if u.path == "/api/stagioni/nuova":
+                if body["nome"] in stagioni.elenco():
+                    return self._json({"errore": "esiste già una stagione con questo nome"}, 400)
+                st = stagioni.nuova(body["nome"])
+                stagioni.salva(st)
+                return self._json({"nome": st["nome"]})
+            if u.path == "/api/stagioni/elimina":
+                # anteprima (conta i file) oppure eliminazione: tutta la cartella nel Cestino di Windows
+                if body.get("conferma") != body.get("nome"):
+                    return self._json(stagioni.contenuto(body["nome"]))
+                try:
+                    stagioni.elimina(body["nome"])
+                except ValueError as e:
+                    return self._json({"errore": str(e)}, 400)
+                return self._json({"ok": True})
+            if u.path == "/api/stagioni/clona":
+                nome = (body.get("nome") or "").strip()
+                if not nome:
+                    return self._json({"errore": "Nome obbligatorio"}, 400)
+                try:
+                    st = stagioni.clona(body["da"], nome, body.get("squadre", True), body.get("partite", False), body.get("salvati", True))
+                except ValueError as e:
+                    return self._json({"errore": str(e)}, 400)
+                d = os.path.join(stagioni.path_of(st["nome"]), "scout")
+                n = sum(1 for _, _, fs in os.walk(d) for f in fs if f.lower().endswith(".dvw")) if os.path.isdir(d) else 0
+                return self._json({"nome": st["nome"], "squadre": len(st["squadre"]), "file": n})
+            if u.path == "/api/stagione":
+                st = body["stagione"]
+                if body.get("vecchio_nome") and body["vecchio_nome"] != st["nome"]:
+                    stagioni.rinomina(body["vecchio_nome"], st["nome"])
+                stagioni.salva(st)
+                return self._json({"ok": True})
+            if u.path == "/api/stagione/squadre-dvw":
+                # anteprima: le squadre del file e cosa c'e' gia' nella stagione
+                st = stagioni.carica(body["nome"])
+                return self._json({"squadre": stagioni.confronta_squadre_dvw(st, body["path"])})
+            if u.path == "/api/stagione/esporta-sq":
+                # una o piu' squadre della stagione in file .sq (uno per squadra) nella cartella scelta
+                st = stagioni.carica(body["nome"])
+                fatti = []
+                for c in body.get("codici", []):
+                    t = st["squadre"].get(c)
+                    if t:
+                        nome = re.sub(r'[\\/:*?"<>|]', "_", c) + ".sq"
+                        fatti.append(stagioni.scrivi_sq(t, os.path.join(body["cartella"], nome)))
+                return self._json({"file": fatti})
+            if u.path == "/api/stagione/importa-dvw":
+                st = stagioni.carica(body["nome"])
+                fatto = stagioni.importa_squadre_dvw(st, body["path"], body.get("scelte"))
+                stagioni.salva(st)
+                return self._json({"squadre": [f["codice"] for f in fatto], "fatto": fatto})
+            if u.path == "/api/scout/nuova":
+                return self._json({"path": scout_nuova(body)})
+            if u.path == "/api/scout/salva":
+                return self._json(scout_salva(body))
+            if u.path == "/api/scout/timecode-telefono":
+                return self._json(timecode_telefono(body))
+            if u.path == "/api/scout/squadra":
+                try:
+                    return self._json(scout_squadra(body))
+                except ValueError as e:
+                    return self._json({"errore": str(e)}, 400)
+            if u.path == "/api/montaggio/esporta":
+                return self._json(montaggio_esporta(body))
+            if u.path == "/api/montaggio/sposta":
+                return self._json(montaggio_sposta(body))
+            if u.path == "/api/montaggio/tempo":
+                return self._json(montaggio_tempo(body))
+            if u.path == "/api/tasti":
+                return self._json(tasti_salva(body.get("layout", {})))
+            if u.path == "/api/impostazioni":
+                return self._json(impostazioni_salva(body.get("valori", {})))
+            if u.path == "/api/preferenze":
+                return self._json(preferenze_salva(body.get("valori", {}), bool(body.get("tutte"))))
+            if u.path == "/api/aggiornamenti/config":
+                return self._json(aggiornamenti_config(body))
+            if u.path == "/api/aggiornamenti/verifica":
+                return self._json(aggiornamenti_verifica())
+            if u.path == "/api/aggiornamenti/pubblica":
+                return self._json(aggiornamenti_pubblica(body))
+            if u.path == "/api/aggiornamenti/installa":
+                return self._json(aggiornamenti_installa(ripristina=False))
+            if u.path == "/api/aggiornamenti/ripristina":
+                return self._json(aggiornamenti_installa(ripristina=True))
+            if u.path == "/api/alias-squadre":
+                return self._json(alias_salva(body.get("alias", {})))
+            if u.path == "/api/montaggio/grafica":
+                return self._json(grafica_salva(body.get("grafica", {})))
+            if u.path == "/api/video/info":
+                return self._json(video_info(body.get("paths", [])))
+            if u.path == "/api/video/piano":
+                return self._json(video_piano(body))
+            if u.path == "/api/video/unisci":
+                return self._json(video_unisci(body))
+            if u.path == "/api/video/cattura":
+                azione = body.get("azione", "avvia")
+                if azione == "ferma":
+                    return self._json(cattura_ferma())
+                if azione == "programma":
+                    return self._json(cattura_programma(body))
+                if azione == "annulla":
+                    return self._json(cattura_annulla())
+                if azione == "adesso":
+                    return self._json(video.CATTURA.adesso())
+                return self._json(cattura_avvia(body))
+            if u.path == "/api/video/anteprima":
+                if body.get("azione") == "ferma":
+                    video.CATTURA.anteprima_ferma()
+                    return self._json({"ok": True})
+                return self._json(video.CATTURA.anteprima_avvia(ffmpeg(), body.get("cfg") or {}))
+            if u.path == "/api/telefono":
+                T, azione = telefono.TELEFONO, body.get("azione", "")
+                if azione == "configura-rete":
+                    return self._json({"ok": telefono.rete_configura(bool(body.get("rimuovi")))})
+                if azione == "configura-firewall":
+                    return self._json({"ok": telefono.firewall_configura(ffmpeg())})
+                if azione == "attiva":
+                    return self._json(T.attiva(ffmpeg()))
+                if azione == "disattiva":
+                    st, prog = video.CATTURA.stato(), video.CATTURA.prog
+                    if (st["in_corso"] and st["sorgente"] == telefono.ID) or (
+                            prog and prog["cfg"].get("periferica") == telefono.ID):
+                        return self._json({"ok": False, "errore": "registrazione dal telefono in corso o programmata"})
+                    return self._json(T.disattiva())
+                if azione == "imposta":
+                    return self._json(T.imposta(**{k: body[k] for k in ("nuova_chiave",) if k in body}))
+                if azione == "rec":
+                    return self._json(T.comanda(rec="1" if body.get("on") else "0"))
+                if azione == "riserva":
+                    return self._json(T.imposta(riserva=bool(body.get("on"))))
+                if azione == "registrazioni":
+                    try:
+                        return self._json(T.registrazioni())
+                    except Exception as e:                       # noqa: BLE001
+                        return self._json({"errore": f"Elenco non disponibile: {e}"})
+                if azione == "elimina":
+                    try:
+                        return self._json(T.elimina_registrazione(body["nome"]))
+                    except Exception as e:                       # noqa: BLE001
+                        return self._json({"ok": False, "errore": f"Eliminazione non riuscita: {e}"})
+                if azione == "scarica":
+                    return self._json(telefono_scarica(body))
+                if azione == "comanda":
+                    fps = body.get("fps")
+                    if fps is not None:
+                        if int(fps) not in (30, 60):
+                            return self._json({"ok": False, "errore": "fps non validi: 30 o 60"})
+                        st = video.CATTURA.stato()
+                        if st["in_corso"] and st["sorgente"] == telefono.ID:
+                            return self._json({"ok": False, "errore": "Cambio fps non consentito durante la registrazione dal telefono"})
+                    cam, zoom = body.get("cam"), body.get("zoom")
+                    if cam is not None:
+                        if cam not in ("P", "G"):
+                            return self._json({"ok": False, "errore": "Obiettivo non valido: P o G"})
+                        st = video.CATTURA.stato()
+                        if st["in_corso"] and st["sorgente"] == telefono.ID:
+                            return self._json({"ok": False, "errore": "Cambio obiettivo non consentito durante la registrazione dal telefono"})
+                    if zoom is not None and not 1 <= float(zoom) <= 10:
+                        return self._json({"ok": False, "errore": "Zoom non valido"})
+                    return self._json(T.comanda(fps=fps, scuro=body.get("scuro"), cam=cam, zoom=zoom))
+                return self._json({"errore": "azione sconosciuta"}, 400)
+            if u.path == "/api/converti-file":
+                path = body["path"]
+                start_conversion(media_key(path), {"video": path})
+                return self._json({"ok": True, "chiave": media_key(path)})
+            return self._json({"errore": "non trovato"}, 404)
+        except Exception as e:  # noqa: BLE001
+            diario.errore(self.command + " " + self.path.split("?")[0], e)
+            return self._json({"errore": f"{type(e).__name__}: {e}"}, 500)
+
+
+def edge_exe():
+    r"""Dove sta Edge su questo PC. Le installazioni nuove lo mettono in
+    Program Files (x86)\Microsoft\EdgeCore\<versione>\msedge.exe, non più solo in
+    Microsoft\Edge\Application: se non lo si trova la finestra non si apre."""
+    fissi = [r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+             r"C:\Program Files\Microsoft\Edge\Application\msedge.exe"]
+    for exe in fissi:
+        if os.path.exists(exe):
+            return exe
+    import glob
+    cand = []
+    for base in (r"C:\Program Files (x86)\Microsoft\EdgeCore", r"C:\Program Files\Microsoft\EdgeCore"):
+        cand += glob.glob(os.path.join(base, "*", "msedge.exe"))
+    if cand:                                  # la versione più nuova
+        return sorted(cand)[-1]
+    try:                                      # ultimo tentativo: il registro di Windows
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE,
+                            r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\msedge.exe") as k:
+            exe = winreg.QueryValue(k, None)
+            if exe and os.path.exists(exe):
+                return exe
+    except OSError:
+        pass
+    return shutil.which("msedge")
+
+
+def chrome_exe():
+    r"""Dove sta Chrome (scelta dell'utente: la finestra si apre in Chrome, Edge solo
+    se Chrome manca). Prima la versione normale, poi Beta, Dev e Canary: su questo PC
+    c'è solo Chrome Beta, in Program Files\Google\Chrome Beta\Application."""
+    local = os.environ.get("LOCALAPPDATA", "")
+    for canale in ("Chrome", "Chrome Beta", "Chrome Dev", "Chrome SxS"):
+        for base in (r"C:\Program Files\Google", r"C:\Program Files (x86)\Google",
+                     os.path.join(local, "Google")):
+            exe = os.path.join(base, canale, "Application", "chrome.exe")
+            if os.path.exists(exe):
+                return exe
+    try:                                      # ultimo tentativo: il registro di Windows
+        import winreg
+        for radice in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+            try:
+                with winreg.OpenKey(radice, r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\chrome.exe") as k:
+                    exe = winreg.QueryValue(k, None)
+                    if exe and os.path.exists(exe):
+                        return exe
+            except OSError:
+                pass
+    except ImportError:
+        pass
+    return shutil.which("chrome")
+
+
+def open_window(url):
+    exe = chrome_exe() or edge_exe()
+    if exe:
+        subprocess.Popen([exe, f"--app={url}", "--window-size=1600,950", "--autoplay-policy=no-user-gesture-required"])
+        return
+    webbrowser.open(url)
+
+
+# Il server non si spegne mai da solo (decisione dell'utente 2026-10-28: col portatile in standby la pagina
+# smetteva di dare segnali e il vecchio controllo lo spegneva dopo 2 minuti). Si chiude con "Esci da SpikeLabs".
+SERVER = None
+
+
+def esci_stato():
+    """Cosa si interrompe uscendo: lavori in corso, registrazione, Panchina."""
+    cat = video.CATTURA.stato()
+    lavori = [j.get("messaggio") or j.get("tipo") for k, j in _jobs.items()
+              if j.get("stato") == "in corso" and k != "cattura"]
+    return {"registrazione": bool(cat.get("in_corso") or cat.get("in_attesa") or cat.get("programmata")),
+            "lavori": lavori, "panchina": bool(PANCHINA.stato().get("attiva"))}
+
+
+def esci():
+    """Spegne il server dopo aver risposto alla pagina (la chiusura pulita è nel finally di main)."""
+    st = esci_stato()
+    if st["registrazione"]:
+        raise ValueError("Registrazione in corso o programmata: fermarla prima di uscire")
+    threading.Thread(target=lambda: (time.sleep(0.5), SERVER.shutdown()), daemon=True).start()
+    return {"ok": True}
+
+
+# ------------------------------------------------------------------ aggiornamenti (distro.py)
+_AGG_LOCK = threading.Lock()
+_AGG_LAV = {"stato": "pronto", "righe": [], "esito": None, "errore": ""}
+
+
+def _distro():
+    sp = os.path.join(os.path.dirname(HERE), "strumenti")
+    if sp not in sys.path:
+        sys.path.insert(0, sp)
+    import distro
+    return distro
+
+
+def aggiornamenti_stato(controlla=False):
+    return _distro().stato_api(controlla=controlla)
+
+
+def aggiornamenti_config(body):
+    d = _distro()
+    kw = {}
+    if "tipo" in body and body["tipo"] in ("github", "cartella"):
+        kw["tipo"] = body["tipo"]
+    if "repo" in body:
+        kw["repo"] = str(body["repo"] or "").strip() or d.REPO_DEF
+    if "cartella" in body:
+        kw["cartella"] = str(body["cartella"] or "").strip()
+    if body.get("rimuovi_token"):
+        kw["token"] = ""
+    elif body.get("token"):
+        kw["token"] = str(body["token"]).strip()
+    d.salva_config(**kw)
+    return d.stato_api(controlla=False)
+
+
+def aggiornamenti_verifica():
+    return _distro().esegui_verifica()
+
+
+def aggiornamenti_lavoro():
+    with _AGG_LOCK:
+        return {"stato": _AGG_LAV["stato"], "righe": list(_AGG_LAV["righe"]),
+                "esito": _AGG_LAV["esito"], "errore": _AGG_LAV["errore"]}
+
+
+def aggiornamenti_pubblica(body):
+    d = _distro()
+    nota = str(body.get("nota") or "").strip()
+    with _AGG_LOCK:
+        if _AGG_LAV["stato"] == "in corso":
+            return {"ok": False, "errore": "Pubblicazione già in corso"}
+        _AGG_LAV.update({"stato": "in corso", "righe": ["Avvio pubblicazione…"], "esito": None, "errore": ""})
+
+    def log(msg):
+        with _AGG_LOCK:
+            _AGG_LAV["righe"].append(str(msg))
+
+    def gira():
+        try:
+            tipo, val = d.sorgente()
+            res = d.crea_github(val, nota, verifica_prima=True, log=log) if tipo == "github" \
+                else d.crea_cartella(val, nota, verifica_prima=True, log=log)
+            with _AGG_LOCK:
+                _AGG_LAV["stato"] = "fatto"
+                _AGG_LAV["esito"] = res
+        except Exception as e:
+            with _AGG_LOCK:
+                _AGG_LAV["stato"] = "errore"
+                _AGG_LAV["errore"] = str(e)
+                _AGG_LAV["righe"].append("Errore: " + str(e))
+
+    threading.Thread(target=gira, daemon=True).start()
+    return {"ok": True}
+
+
+def aggiornamenti_installa(ripristina=False):
+    st = esci_stato()
+    if st["registrazione"]:
+        raise ValueError("Registrazione in corso o programmata: fermarla prima di aggiornare")
+    root = os.path.dirname(HERE)
+    distro_py = os.path.join(root, "strumenti", "distro.py")
+    pyw = os.path.join(os.path.dirname(sys.executable), "pythonw.exe")
+    if not os.path.isfile(pyw):
+        pyw = sys.executable
+    cmd = "ripristina-e-riavvia" if ripristina else "aggiorna-e-riavvia"
+    flags = (subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW) if os.name == "nt" else 0
+    subprocess.Popen([pyw, distro_py, cmd, "--installazione", root],
+                     cwd=root, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                     creationflags=flags)
+    threading.Thread(target=lambda: (time.sleep(0.5), SERVER.shutdown()), daemon=True).start()
+    return {"ok": True}
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--no-window", action="store_true")
+    ap.add_argument("--port", type=int, default=PORT)
+    ap.add_argument("--partita", help="apre direttamente questa partita (nome in partite.json)")
+    a = ap.parse_args()
+    foglio_gara.PORTA = a.port
+    foglio_gara.CHROME = chrome_exe
+    url = f"http://127.0.0.1:{a.port}/" + (f"?partita={urllib.parse.quote(a.partita)}" if a.partita else "")
+    try:
+        srv = ThreadingHTTPServer(("127.0.0.1", a.port), Handler)
+    except OSError:
+        # già in esecuzione: basta aprire la finestra
+        if not a.no_window:
+            open_window(url)
+        return
+    def lavori():
+        with _lock:
+            return {"lavori": sorted(_jobs)}
+    diario.avvia(a.port, lavori)
+    try:                                   # una cartella per partita, backup e registri in .spikelabs (riordina.py)
+        import riordina
+        r = riordina.riordina()
+        if r["spostati"]:
+            print(f"riordino della cartella scout: {r['spostati']} file, {r['motore']} percorsi del motore", flush=True)
+    except Exception as e:  # noqa: BLE001
+        print("riordino della cartella scout non riuscito:", e, flush=True)
+    global SERVER
+    SERVER = srv
+
+    if not a.no_window:
+        open_window(url)
+    try:
+        srv.serve_forever()
+    finally:
+        diario.scrivi({"tipo": "uscita"})
+        telefono.TELEFONO.disattiva()        # il ricevitore del telefono non resta in ascolto a server spento
+        PANCHINA.ferma()                     # e il tunnel della Panchina (cloudflared) non resta aperto da solo
+        video.CATTURA.anteprima_ferma()       # e la webcam dell'anteprima si libera
+
+
+if __name__ == "__main__":
+    main()

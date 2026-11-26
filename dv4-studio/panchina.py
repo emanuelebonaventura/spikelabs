@@ -1,0 +1,556 @@
+"""Panchina: server web pubblico, in sola lettura, con la partita in corso di rilevazione
+(richiesta dell'utente 2026-10-13: punteggio, formazioni, numeri, tabellino, ultime azioni con il replay,
+distribuzione del palleggiatore, video dal vivo se c'è una registrazione).
+
+Regole di sicurezza:
+  - è un SECONDO server, su un'altra porta, separato dall'app: l'app legge e scrive file del PC e non va
+    mai esposta. Qui ci sono solo la pagina della panchina, i dati della partita in corso (in memoria, li
+    manda la Rilevazione) e i segmenti HLS della registrazione dal vivo; nessun percorso arriva dalla richiesta;
+  - di serie ascolta solo su 127.0.0.1 dietro il tunnel di Cloudflare (con --protocol http2 su TCP 443,
+    molto più stabile di QUIC/UDP su hotspot 4G/5G e Wi-Fi da palestra). Se l'utente attiva "Rete locale",
+    ascolta anche sulla LAN con lo stesso identico PIN;
+  - accesso con PIN: cookie di sessione casuale, HttpOnly; dopo 5 PIN sbagliati da uno stesso indirizzo,
+    blocco di 5 minuti; fermando la panchina le sessioni scadono;
+  - eccezione: l'overlay del punteggio per OBS su un altro PC (/overlay, /api/overlay) si apre con una chiave
+    casuale nell'indirizzo invece del PIN (la sorgente Browser di OBS non può scriverlo); dà solo il punteggio.
+"""
+from collections import deque
+import gzip
+import json
+import os
+import re
+import secrets
+import shutil
+import socket
+import subprocess
+import sys
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+PORTA = 8780
+NO_WINDOW = 0x08000000
+COOKIE = "sl_panchina"
+URL_TUNNEL = re.compile(r"https://[a-z0-9-]+\.trycloudflare\.com")
+HLS_FILE = re.compile(r"^live(\d{0,6})\.(m3u8|ts)$")
+
+
+class _HTTPServer(ThreadingHTTPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+
+    def handle_error(self, request, client_address):
+        # chiusure improvvise di connessioni HTTP/1.1 Keep-Alive da browser/cloudflared: normali, niente traceback nei log
+        exc = sys.exc_info()[1]
+        if isinstance(exc, (ConnectionResetError, ConnectionAbortedError, BrokenPipeError, TimeoutError, socket.timeout)):
+            return
+        super().handle_error(request, client_address)
+
+
+def _diario(tipo, **dati):
+    try:
+        import diario
+        diario.evento(tipo, **dati)
+    except Exception:
+        pass
+
+
+def _qualita_valida(q):
+    v = int(q or 720)
+    if v <= 540:
+        return 480
+    if v >= 1080:
+        return 1080
+    return 720
+
+
+def _indirizzi_lan():
+    try:
+        import telefono
+        ips = [ip for ip in telefono.indirizzi() if ip and not ip.startswith("127.")]
+        if ips:
+            return ips
+    except Exception:
+        pass
+    out = []
+    try:
+        for fam, _, _, _, sa in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            ip = sa[0]
+            if ip and not ip.startswith("127.") and ip not in out:
+                out.append(ip)
+    except OSError:
+        pass
+    return out
+
+
+class Panchina:
+    def __init__(self, web_dir, cache_dir, cattura, calcola, overlay=None, chiave_file=None):
+        self.web = web_dir
+        self.dir = os.path.join(cache_dir, "panchina")
+        self.hls_dir = os.path.join(self.dir, "hls")
+        self.cattura = cattura            # video.Cattura: per il flusso HLS della registrazione dal vivo
+        self.calcola = calcola            # payload della Rilevazione → vista (dizionario) e tabellino
+        self.lock = threading.Lock()
+        self.server = None
+        self.pin = ""
+        self.qualita = 720
+        self.lan = False                  # True = ascolta anche sulla rete locale (0.0.0.0) con lo stesso PIN
+        self.sessioni = {}                # token → ultimo accesso
+        self.errori = {}                  # indirizzo → [tentativi sbagliati, bloccato fino a]
+        self.tunnel = None
+        self.tunnel_exe = ""
+        self.url = ""
+        self.tunnel_stato = ""            # in avvio / attivo / lento / riconnessione / non raggiungibile / errore / fermo
+        self.tunnel_conn = 0              # connessioni registrate al bordo Cloudflare (di solito 4)
+        self.tunnel_errore = ""           # ultimo errore o disconnessione vista nei log o nel ping
+        self.tunnel_log = deque(maxlen=40)
+        self.ping_ok = None               # esito dell'ultimo controllo reale da esterno (<url>/api/ping)
+        self.ping_ms = None               # latenza (ms) dell'ultimo controllo reale
+        self.ping_falliti = 0
+        self.ping_quando = 0.0
+        self._salute_stop = threading.Event()
+        self.payload = None
+        self.vista = None
+        self.tabellino = None
+        self.versione = 0
+        self.ricalcola = threading.Event()
+        self.avviata = 0.0
+        self.overlay = overlay            # () → {"v", "stato"}: il punteggio che la Rilevazione manda all'overlay
+        self.chiave_file = chiave_file    # chiave dell'overlay, di questo PC: resta uguale fra un avvio e l'altro
+        self.chiave = self._leggi_chiave()
+
+    # ------------------------------------------------------------ comandi dall'app
+    def avvia(self, pin, qualita, cloudflared, lan=False):
+        pin = str(pin or "").strip()
+        if not re.fullmatch(r"\d{4,8}", pin):
+            raise ValueError("il PIN deve avere da 4 a 8 cifre")
+        q = _qualita_valida(qualita)
+        lan = bool(lan)
+        vecchio_srv = None
+        with self.lock:
+            cambiato = pin != self.pin
+            cambia_bind = (self.server is not None) and (lan != self.lan)
+            self.pin, self.qualita, self.lan = pin, q, lan
+            self.tunnel_exe = cloudflared or self.tunnel_exe
+            if cambiato:
+                self.sessioni.clear()
+            self.errori.clear()
+            if cambia_bind:
+                vecchio_srv, self.server = self.server, None
+        if vecchio_srv is not None:
+            try:
+                vecchio_srv.shutdown()
+                vecchio_srv.server_close()
+            except OSError:
+                pass
+        os.makedirs(self.dir, exist_ok=True)
+        if self.server is None:
+            host = "0.0.0.0" if lan else "127.0.0.1"
+            srv = _HTTPServer((host, PORTA), self._handler())
+            self.server = srv
+            threading.Thread(target=srv.serve_forever, daemon=True).start()
+            if not cambia_bind:
+                threading.Thread(target=self._calcolatore, daemon=True).start()
+                self.avviata = time.time()
+        # il video dal vivo: la prossima registrazione (o quella che parte adesso) scrive anche l'HLS
+        self.cattura.hls = {"dir": self.hls_dir, "altezza": self.qualita}
+        if self.tunnel is None or self.tunnel.poll() is not None:
+            self._tunnel(cloudflared)
+        return self.stato()
+
+    def riavvia_tunnel(self, cloudflared=""):
+        """Riavvia solo cloudflared mantenendo acceso il server locale e i dati della partita."""
+        with self.lock:
+            if self.server is None:
+                return self.stato()
+            tun = self.tunnel
+            exe = cloudflared or self.tunnel_exe
+            self.tunnel = None
+            self.url = ""
+            self.tunnel_conn = 0
+            self.tunnel_errore = ""
+            self.ping_ok = None
+            self.ping_ms = None
+            self.ping_falliti = 0
+            self.ping_quando = 0.0
+        self._salute_stop.set()
+        if tun is not None and tun.poll() is None:
+            try:
+                tun.terminate()
+                tun.wait(timeout=3)
+            except Exception:
+                try:
+                    tun.kill()
+                except Exception:
+                    pass
+        _diario("panchina-tunnel-riavvio")
+        self._tunnel(exe)
+        return self.stato()
+
+    def ferma(self):
+        with self.lock:
+            srv, tun = self.server, self.tunnel
+            self.server, self.tunnel, self.url, self.tunnel_stato = None, None, "", ""
+            self.tunnel_conn, self.tunnel_errore = 0, ""
+            self.ping_ok, self.ping_ms, self.ping_falliti, self.ping_quando = None, None, 0, 0.0
+            self.sessioni.clear()
+        self._salute_stop.set()
+        self.cattura.hls = None
+        if tun is not None and tun.poll() is None:
+            tun.terminate()
+        if srv is not None:
+            threading.Thread(target=lambda: (srv.shutdown(), srv.server_close()), daemon=True).start()
+        return self.stato()
+
+    def _leggi_chiave(self):
+        try:
+            with open(self.chiave_file, encoding="utf-8") as f:
+                k = json.load(f).get("chiave", "")
+            if re.fullmatch(r"[A-Za-z0-9_-]{16,64}", k):
+                return k
+        except (OSError, ValueError, TypeError, AttributeError):
+            pass
+        return self.nuova_chiave()
+
+    def nuova_chiave(self):
+        """Chiave nuova: l'indirizzo dell'overlay di prima smette di funzionare."""
+        k = secrets.token_urlsafe(16)
+        if self.chiave_file:
+            os.makedirs(os.path.dirname(self.chiave_file), exist_ok=True)
+            with open(self.chiave_file, "w", encoding="utf-8") as f:
+                json.dump({"chiave": k}, f)
+        self.chiave = k
+        return k
+
+    def stato(self):
+        cat = self.cattura.stato()
+        ora = time.time()
+        with self.lock:
+            attiva = self.server is not None
+            lan = self.lan
+            res = {
+                "attiva": attiva, "pin": self.pin, "qualita": self.qualita, "lan": lan,
+                "url": self.url, "locale": f"http://127.0.0.1:{PORTA}",
+                "lan_urls": [f"http://{ip}:{PORTA}" for ip in _indirizzi_lan()] if (attiva and lan) else [],
+                "tunnel": self.tunnel_stato, "tunnel_conn": self.tunnel_conn,
+                "tunnel_errore": self.tunnel_errore, "protocollo": "http2",
+                "ping_ok": self.ping_ok, "ping_ms": self.ping_ms,
+                "ping_quando": round(ora - self.ping_quando, 1) if self.ping_quando else None,
+                "spettatori": sum(1 for t in self.sessioni.values() if ora - t < 30),
+                "video": bool(cat["in_corso"] and self.cattura.hls_on and self.cattura.hls_dir_on == self.hls_dir
+                              and os.path.exists(os.path.join(self.hls_dir, "live.m3u8"))),
+                "hls": cat.get("hls"),
+                "registrazione": bool(cat["in_corso"]),
+                "partita": bool(self.payload), "versione": self.versione,
+                "overlay_url": f"{self.url}/overlay?k={self.chiave}" if self.url else "",
+            }
+        return res
+
+    def aggiorna(self, payload):
+        """La Rilevazione manda lo stato a ogni codice: si ricalcola in un filo a parte, al massimo una volta al secondo."""
+        with self.lock:
+            self.payload = payload
+        self.ricalcola.set()
+
+    # ------------------------------------------------------------ calcolo della vista
+    def _calcolatore(self):
+        while self.server is not None:
+            if not self.ricalcola.wait(timeout=2):
+                continue
+            self.ricalcola.clear()
+            with self.lock:
+                p = self.payload
+            if not p:
+                continue
+            try:
+                vista, tab = self.calcola(p)
+            except Exception as e:                       # noqa: BLE001 — la panchina non deve cadere
+                vista, tab = {"errore": str(e)}, None
+            with self.lock:
+                self.versione += 1
+                vista["versione"] = self.versione
+                self.vista, self.tabellino = vista, tab
+            time.sleep(1.0)
+
+    # ------------------------------------------------------------ tunnel e controllo reale
+    def _tunnel(self, exe):
+        if not exe:
+            self.tunnel_stato = "cloudflared non trovato"
+            return
+        self._salute_stop = threading.Event()
+        with self.lock:
+            self.tunnel_stato = "in avvio"
+            self.url = ""
+            self.tunnel_conn = 0
+            self.tunnel_errore = ""
+            self.ping_ok = None
+            self.ping_ms = None
+            self.ping_falliti = 0
+            self.ping_quando = 0.0
+        # --protocol http2: usa TCP 443 invece di QUIC/UDP 7844, molto più stabile su hotspot 4G/5G e Wi-Fi da palestra
+        p = subprocess.Popen(
+            [exe, "tunnel", "--no-autoupdate", "--protocol", "http2", "--url", f"http://127.0.0.1:{PORTA}"],
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            creationflags=NO_WINDOW,
+        )
+        self.tunnel = p
+
+        def leggi():
+            salute_avviata = False
+            for riga in iter(p.stdout.readline, b""):
+                t = riga.decode("utf-8", "replace").strip()
+                if not t:
+                    continue
+                self.tunnel_log.append(t[-240:])
+                m = URL_TUNNEL.search(t)
+                if m and not self.url:
+                    with self.lock:
+                        self.url = m.group(0)
+                        self.tunnel_stato = "attivo"
+                    if not salute_avviata:
+                        salute_avviata = True
+                        threading.Thread(target=self._salute_tunnel, args=(p, self.url, self._salute_stop), daemon=True).start()
+                elif "Registered tunnel connection" in t:
+                    with self.lock:
+                        self.tunnel_conn += 1
+                        self.tunnel_errore = ""
+                        if self.url and self.tunnel_stato in ("in avvio", "riconnessione", "non raggiungibile"):
+                            self.tunnel_stato = "attivo"
+                elif ("Unregistered tunnel connection" in t or "Connection terminated" in t
+                      or "Lost connection" in t or "Failed to dial" in t or "ERR " in t):
+                    sceso_a_zero = False
+                    with self.lock:
+                        if "Unregistered tunnel connection" in t or "Connection terminated" in t:
+                            self.tunnel_conn = max(0, self.tunnel_conn - 1)
+                        self.tunnel_errore = t[-180:]
+                        if not self.url:
+                            self.tunnel_stato = "errore: " + t[-140:]
+                        elif self.tunnel_conn == 0:
+                            self.tunnel_stato = "riconnessione"
+                            sceso_a_zero = True
+                    if sceso_a_zero:
+                        _diario("panchina-tunnel-caduto", errore=t[-180:])
+            if self.tunnel is p:
+                with self.lock:
+                    self.tunnel_stato = "fermo"
+                    self.tunnel_conn = 0
+                _diario("panchina-tunnel-fermo", codice=p.poll())
+        threading.Thread(target=leggi, daemon=True).start()
+
+    def _salute_tunnel(self, p, url, stop_ev):
+        """Verifica periodica dall'esterno (<url>/api/ping): misura la latenza reale del tunnel
+        e segnala subito quando Cloudflare risulta aperto sul PC ma i tablet non lo raggiungono."""
+        if stop_ev.wait(5.0):
+            return
+        while not stop_ev.is_set() and self.tunnel is p and p.poll() is None:
+            t0 = time.monotonic()
+            ok, ms, err = False, None, ""
+            try:
+                req = urllib.request.Request(url + "/api/ping", headers={"User-Agent": "SpikeLabs-Check"})
+                with urllib.request.urlopen(req, timeout=6) as r:
+                    ok = (r.status == 200)
+                    r.read(64)
+                ms = int(round((time.monotonic() - t0) * 1000))
+            except Exception as e:
+                err = str(e)[:160]
+            log_ev = None
+            with self.lock:
+                if self.tunnel is not p:
+                    return
+                self.ping_quando = time.time()
+                prec = self.tunnel_stato
+                if ok:
+                    self.ping_ok, self.ping_ms, self.ping_falliti = True, ms, 0
+                    self.tunnel_errore = ""
+                    self.tunnel_stato = "lento" if ms >= 1500 else "attivo"
+                    if prec in ("riconnessione", "non raggiungibile"):
+                        log_ev = ("panchina-tunnel-ripreso", {"ms": ms})
+                else:
+                    self.ping_ok = False
+                    self.ping_falliti += 1
+                    self.tunnel_errore = err
+                    self.tunnel_stato = "riconnessione" if self.ping_falliti == 1 else "non raggiungibile"
+                    if self.ping_falliti == 2:
+                        log_ev = ("panchina-tunnel-ko", {"errore": err})
+            if log_ev:
+                _diario(log_ev[0], **log_ev[1])
+            if stop_ev.wait(15.0):
+                return
+
+    # ------------------------------------------------------------ server HTTP
+    def _handler(self):
+        pan = self
+
+        class H(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def setup(self):
+                super().setup()
+                try:
+                    self.request.settimeout(15)
+                except OSError:
+                    pass
+
+            def log_message(self, *a):
+                pass
+
+            def _ip(self):
+                return self.headers.get("CF-Connecting-IP") or self.client_address[0]
+
+            def _token(self):
+                for parte in (self.headers.get("Cookie") or "").split(";"):
+                    k, _, v = parte.strip().partition("=")
+                    if k == COOKIE:
+                        return v
+                return ""
+
+            def _ok(self):
+                t = self._token()
+                with pan.lock:
+                    if t and t in pan.sessioni:
+                        pan.sessioni[t] = time.time()
+                        return True
+                return False
+
+            def _manda(self, code, body, ctype, extra=None, compress=False, cache="no-store"):
+                headers = dict(extra or {})
+                if compress and len(body) > 512 and "gzip" in (self.headers.get("Accept-Encoding") or ""):
+                    body = gzip.compress(body, compresslevel=5)
+                    headers["Content-Encoding"] = "gzip"
+                    headers["Vary"] = "Accept-Encoding"
+                self.send_response(code)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Cache-Control", cache)
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.send_header("Referrer-Policy", "no-referrer")
+                for k, v in headers.items():
+                    self.send_header(k, v)
+                self.end_headers()
+                if self.command != "HEAD":
+                    try:
+                        self.wfile.write(body)
+                    except (ConnectionResetError, ConnectionAbortedError, BrokenPipeError, TimeoutError, socket.timeout, OSError):
+                        pass
+
+            def _json(self, obj, code=200, extra=None, compress=False):
+                self._manda(code, json.dumps(obj, ensure_ascii=False).encode("utf-8"),
+                            "application/json; charset=utf-8", extra, compress=compress)
+
+            def _web(self, nome, ctype, cache="no-store"):
+                with open(os.path.join(pan.web, nome), "rb") as f:
+                    self._manda(200, f.read(), ctype, compress=True, cache=cache)
+
+            def do_GET(self):
+                u = self.path.split("?", 1)[0]
+                q = self.path.split("?", 1)[1] if "?" in self.path else ""
+                try:
+                    # senza PIN: solo la pagina (che chiede il PIN) e i suoi asset statici
+                    if u in ("/", "/index.html"):
+                        return self._web("panchina.html", "text/html; charset=utf-8")
+                    if u == "/web/panchina.js":
+                        return self._web("panchina.js", "text/javascript; charset=utf-8")
+                    if u == "/web/panchina.css":
+                        return self._web("panchina.css", "text/css; charset=utf-8")
+                    if u == "/web/style.css":
+                        return self._web("style.css", "text/css; charset=utf-8")
+                    if u == "/web/lib/hls.min.js":
+                        return self._web(os.path.join("lib", "hls.min.js"), "text/javascript; charset=utf-8",
+                                         cache="public, max-age=86400")
+                    if u == "/api/ping":
+                        return self._json({"ok": True})
+                    if u in ("/overlay", "/api/overlay"):
+                        qp = dict(urllib.parse.parse_qsl(q))
+                        k = qp.get("k", "")
+                        if not (pan.overlay and k and secrets.compare_digest(k, pan.chiave)):
+                            return self._json({"errore": "chiave dell'overlay non valida"}, 401)
+                        if u == "/overlay":
+                            return self._web("overlay.html", "text/html; charset=utf-8")
+                        ov = pan.overlay()
+                        if qp.get("v") and qp["v"].isdigit() and int(qp["v"]) == ov.get("v"):
+                            return self._json({"v": ov["v"], "uguale": True})
+                        return self._json(ov, compress=True)
+                    if not self._ok():
+                        return self._json({"errore": "PIN richiesto"}, 401)
+                    if u == "/api/stato":
+                        m = re.search(r"(?:^|&)v=(\d+)", q)
+                        with pan.lock:
+                            v = pan.vista
+                        vid = pan.stato()["video"]
+                        if v is None:
+                            return self._json({"vuota": True, "video": vid})
+                        if m and int(m.group(1)) == v.get("versione"):
+                            return self._json({"uguale": True, "video": vid})
+                        return self._json({**v, "video": vid}, compress=True)
+                    if u == "/api/tabellino":
+                        with pan.lock:
+                            t = pan.tabellino
+                        return self._json(t, compress=True) if t else self._json({"errore": "nessuna partita in corso"}, 404)
+                    if u == "/tabellino":
+                        return self._web("tabellino.html", "text/html; charset=utf-8")
+                    for nome, ctype in (("tabellino.js", "text/javascript"), ("tabellino.css", "text/css"), ("comune.js", "text/javascript")):
+                        if u == "/web/" + nome:
+                            return self._web(nome, ctype + "; charset=utf-8")
+                    if u.startswith("/hls/"):
+                        nome = u[5:]
+                        if not HLS_FILE.match(nome):
+                            return self._json({"errore": "non trovato"}, 404)
+                        p = os.path.join(pan.hls_dir, nome)
+                        if not os.path.exists(p):
+                            return self._json({"errore": "non trovato"}, 404)
+                        with open(p, "rb") as f:
+                            body = f.read()
+                        if nome.endswith(".m3u8"):
+                            return self._manda(200, body, "application/vnd.apple.mpegurl", compress=True, cache="no-store")
+                        return self._manda(200, body, "video/mp2t", compress=False, cache="public, max-age=3600, immutable")
+                    return self._json({"errore": "non trovato"}, 404)
+                except (OSError, ValueError) as e:
+                    return self._json({"errore": str(e)}, 500)
+
+            do_HEAD = do_GET
+
+            def do_POST(self):
+                if self.path != "/api/login":
+                    return self._json({"errore": "non trovato"}, 404)
+                ip, ora = self._ip(), time.time()
+                with pan.lock:
+                    e = pan.errori.get(ip, [0, 0.0])
+                    if e[1] > ora:
+                        return self._json({"errore": f"Troppi tentativi: accesso bloccato per {int(e[1] - ora) // 60 + 1} minuti"}, 429)
+                n = min(int(self.headers.get("Content-Length") or 0), 2000)
+                try:
+                    pin = str(json.loads(self.rfile.read(n) or b"{}").get("pin", ""))
+                except ValueError:
+                    pin = ""
+                with pan.lock:
+                    giusto = bool(pan.pin) and secrets.compare_digest(pin, pan.pin)
+                    if not giusto:
+                        e[0] += 1
+                        if e[0] >= 5:
+                            e = [0, ora + 300]
+                        pan.errori[ip] = e
+                    else:
+                        pan.errori.pop(ip, None)
+                        tok = secrets.token_urlsafe(24)
+                        pan.sessioni[tok] = ora
+                if not giusto:
+                    time.sleep(0.6)
+                    return self._json({"errore": "PIN sbagliato"}, 403)
+                https = (self.headers.get("X-Forwarded-Proto") == "https") or bool(self.headers.get("CF-Connecting-IP"))
+                cookie = f"{COOKIE}={tok}; Path=/; HttpOnly; SameSite=Lax; Max-Age=43200" + ("; Secure" if https else "")
+                return self._json({"ok": True}, 200, {"Set-Cookie": cookie})
+
+        return H
+
+
+def cloudflared_exe(here):
+    """cloudflared: nella cartella bin/ dell'app, oppure installato nel PC."""
+    for p in (os.path.join(here, "bin", "cloudflared.exe"),
+              os.path.join(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"), "cloudflared", "cloudflared.exe"),
+              os.path.join(os.environ.get("ProgramFiles", r"C:\Program Files"), "cloudflared", "cloudflared.exe")):
+        if os.path.exists(p):
+            return p
+    return shutil.which("cloudflared") or ""

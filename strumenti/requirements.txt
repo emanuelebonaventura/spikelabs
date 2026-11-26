@@ -1,0 +1,11 @@
+# Pacchetti Python di SpikeLabs (Python 3.14). Li installa "Installa SpikeLabs.bat" in %LOCALAPPDATA%\SpikeLabs\venv.
+# Versioni uguali a quelle del PC su cui è stato sviluppato. ultralytics/torch non servono per usare l'app
+# (i modelli ONNX sono già in dv4-vision-tracker/modelli): solo per riesportare YOLO.
+numpy==2.5.3
+opencv-python==5.0.0.93
+onnxruntime-directml==1.24.4
+lightgbm==4.7.0
+scipy==1.18.1
+scikit-learn==1.9.1
+pillow==12.3.0
+imageio-ffmpeg==0.6.0

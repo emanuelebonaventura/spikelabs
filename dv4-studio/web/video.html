@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Video · SpikeLabs</title>
+<link rel="stylesheet" href="/web/style.css">
+<link rel="stylesheet" href="/web/video.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">Spike<b>Labs</b></div>
+  <div id="nav"></div>
+  <div class="grow"></div>
+  <span id="stato-rec" class="rec-top hidden"><span class="dot"></span><span id="rec-t">0:00:00</span></span>
+  <button id="btn-help" class="ghost icon" title="Guida">?</button>
+</header>
+
+<main class="vid">
+  <!-- ---------------------------------------------------------------- unione -->
+  <section class="col">
+    <h2>Unisci le parti di una partita</h2>
+    <p class="lead">La telecamera spezza la partita in più file: qui diventano un video solo, con i tempi
+      che si susseguono senza buchi. Se le parti sono uguali fra loro si attaccano <b>senza riconvertire</b>:
+      nessun fotogramma perso e pochi secondi di lavoro.</p>
+
+    <div class="tools"><button id="u-add" class="primary">+ Aggiungi i file…</button>
+      <button id="u-vuota">Svuota</button>
+      <span class="grow"></span><span class="small" id="u-tot"></span></div>
+    <div id="u-lista" class="parti"><div class="empty">Nessun file. Parti da aggiungere in ordine di riproduzione (riordinabili).</div></div>
+
+    <div class="opz">
+      <label class="f">Risoluzione<select id="u-ris"></select></label>
+      <label class="f">Fotogrammi al secondo<select id="u-fps"></select></label>
+      <label class="f">Qualità<select id="u-q">
+        <option value="18">alta (file grande)</option>
+        <option value="20" selected>buona</option>
+        <option value="23">normale (file piccolo)</option>
+      </select></label>
+    </div>
+    <div id="u-piano" class="piano"></div>
+
+    <div class="tools"><button id="u-dove">Destinazione…</button><span class="small" id="u-out">nessun file selezionato</span></div>
+    <div class="tools"><button id="u-vai" class="primary" disabled>Unisci</button>
+      <span class="small">audio escluso</span></div>
+
+    <div id="u-prog" class="prog hidden"><div class="bar"><i id="u-bar"></i></div><div class="small" id="u-msg"></div></div>
+    <div id="u-fatto" class="fatto hidden"></div>
+  </section>
+
+  <!-- ---------------------------------------------------------------- cattura -->
+  <section class="col">
+    <h2>Cattura dal vivo</h2>
+    <p class="lead">Registrazione da telecamera durante la rilevazione. I codici prendono il timecode
+      dall'inizio della registrazione: a fine partita lo scout è già sincronizzato con il file.</p>
+
+    <div class="opz">
+      <label class="f">Telecamera<select id="c-dev"></select></label>
+      <label class="f">Formato<select id="c-mod"></select></label>
+      <label class="f">Qualità<select id="c-q">
+        <option value="19">alta</option>
+        <option value="21" selected>media</option>
+        <option value="24">bassa (file leggero)</option>
+      </select></label>
+    </div>
+    <div class="tools"><button id="c-ric">↻ Aggiorna periferiche</button><span class="small" id="c-msg"></span></div>
+    <div id="c-tel" class="hidden"></div>
+    <div id="c-ant" class="hidden"></div>
+
+    <div class="tools"><button id="c-dove">File di destinazione…</button><span class="small" id="c-out">nessun file selezionato</span></div>
+
+    <div class="opz">
+      <label class="f">Avvio<select id="c-quando">
+        <option value="adesso">immediato</option>
+        <option value="ora">programmato</option>
+      </select></label>
+      <label class="f" id="c-l-dur">Durata massima <span class="small">(hh:mm · vuoto = fino allo stop)</span><input type="text" id="c-dur" placeholder="2:30"></label>
+      <label class="f hidden" id="c-l-ini">Ora di inizio<input type="time" id="c-ini" step="60"></label>
+      <label class="f hidden" id="c-l-fin">Ora di fine <span class="small">(vuoto = fino allo stop)</span><input type="time" id="c-fin" step="60"></label>
+    </div>
+    <div id="c-quando-msg" class="piano"></div>
+
+    <div class="anteprima-box">
+      <img id="c-img" alt="">
+      <div class="ant-vuota" id="c-vuota">Anteprima disponibile durante la registrazione</div>
+      <div class="rec-badge hidden" id="c-badge"><span class="dot"></span><span id="c-t">0:00:00</span></div>
+      <div class="attesa-badge hidden" id="c-attesa">⏱ avvio tra <span id="c-manca">—</span></div>
+    </div>
+
+    <div class="tools">
+      <button id="c-vai" class="rec" disabled>● Avvia registrazione</button>
+      <button id="c-prog" class="primary hidden" disabled>⏱ Programma</button>
+      <button id="c-adesso" class="primary hidden">▶ Avvia ora</button>
+      <button id="c-annulla" class="hidden">✕ Annulla programmazione</button>
+      <button id="c-stop" class="hidden">■ Stop registrazione</button>
+      <span class="small" id="c-info"></span>
+    </div>
+    <div id="c-fatto" class="fatto hidden"></div>
+  </section>
+</main>
+
+<div id="dlg" class="modal hidden"><div class="card" id="dlg-card" style="max-width:760px"></div></div>
+<div id="help" class="modal hidden"><div class="card" style="max-width:800px;max-height:86vh;overflow:auto">
+  <h2>Video</h2>
+  <table class="grid">
+    <tr><td><b>Unire</b></td><td>unione nell'ordine dell'elenco. Con parti identiche (stesso codec, risoluzione e fps) i fotogrammi vengono <b>copiati</b> senza ricodifica: risultato identico alle parti in pochi secondi. Con un'altra risoluzione o altri fps, o con parti diverse, si ricodifica.</td></tr>
+    <tr><td><b>Fotogrammi</b></td><td>al termine la durata del file unito viene confrontata con la somma delle parti; eventuali perdite sono indicate in secondi e fotogrammi. 30 fps da una sorgente a 60: fotogrammi dimezzati, durata invariata; 60 fps da una sorgente a 30: fotogrammi duplicati.</td></tr>
+    <tr><td><b>Stacchi</b></td><td>al termine viene indicato l'inizio di ogni parte nel file unito (per ritrovare i set).</td></tr>
+    <tr><td><b>Audio</b></td><td>escluso, sia nell'unione sia nella cattura.</td></tr>
+    <tr><td><b>Cattura</b></td><td>periferiche DirectShow: telecamere USB e schede di acquisizione HDMI. "Formato" = risoluzione, fotogrammi al secondo e codifica disponibili sulla periferica. "Telefono Android" riceve il flusso dell'app SpikeLabs Camera via cavo USB (tethering USB) o Wi-Fi: abbinamento con il QR, 30 o 60 fps impostabili dal pannello del telefono, copia di riserva facoltativa sul telefono. Il video entra sulla porta UDP 9710: sulle reti pubbliche Windows la blocca senza una regola del firewall ("Consenti nel firewall…" nel pannello). "Schermo di questo PC": prove senza telecamera.</td></tr>
+    <tr><td><b>Avvio</b></td><td><b>immediato</b>, con durata massima facoltativa (<kbd>2:30</kbd> = stop automatico dopo 2 h 30 min), oppure <b>programmato</b> con ora di inizio e, facoltativa, ora di fine; un'ora già passata vale per il giorno dopo. <b>Avvia ora</b> anticipa l'avvio di una registrazione programmata. Con una registrazione programmata SpikeLabs resta attivo anche a finestra chiusa; la programmazione si perde spegnendo il PC o chiudendo il processo.</td></tr>
+    <tr><td><b>Rilevazione</b></td><td>durante la registrazione la Rilevazione mostra il video in diretta o in differita (ritardo regolabile, −10 s, pausa) e i codici ricevono il timecode dalla registrazione. Allo stop il file può essere collegato alla partita.</td></tr>
+    <tr><td><b>Interruzioni</b></td><td>il file è scritto in MP4 frammentato, valido anche dopo uno spegnimento improvviso; allo stop viene convertito in MP4 standard senza ricodifica.</td></tr>
+  </table>
+  <div class="row-actions"><div class="grow"></div><button class="primary" onclick="$('#help').classList.add('hidden')">Chiudi</button></div>
+</div></div>
+<div id="toast" class="toast hidden"></div>
+<script src="/web/comune.js"></script>
+<script src="/web/video.js"></script>
+</body>
+</html>

@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SpikeLabs</title>
+<link rel="stylesheet" href="/web/style.css">
+<link rel="stylesheet" href="/web/home.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">Spike<b>Labs</b></div>
+  <div id="nav"></div>
+  <div class="grow"></div>
+  <label class="small">Stagione <select id="sel-stagione"></select></label>
+</header>
+<main class="home">
+  <aside class="actions">
+    <button class="big primary" id="a-nuova"><span><svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor"><path d="M11 13H5v-2h6V5h2v6h6v2h-6v6h-2z"/></svg></span>Nuova partita<small>rilevazione live o con il video</small></button>
+    <button class="big" id="a-importa"><span><svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor"><path d="M12 16l-5-5 1.4-1.45 2.6 2.6V4h2v8.15l2.6-2.6L17 11l-5 5zm-6 4q-.82 0-1.41-.59Q4 18.83 4 18v-3h2v3h12v-3h2v3q0 .83-.59 1.41Q18.83 20 18 20H6z"/></svg></span>Importa partite<small>file .dvw nella stagione</small></button>
+    <button class="big" id="a-sync"><span><svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor"><path d="M4 20q-.82 0-1.41-.59Q2 18.83 2 18V6q0-.82.59-1.41Q3.18 4 4 4h12q.82 0 1.41.59Q18 5.18 18 6v4.5l4-4v11l-4-4V18q0 .83-.59 1.41Q16.83 20 16 20H4z"/></svg></span>Analisi video<small>calibrazione, analisi e sincronizzazione della partita selezionata</small></button>
+    <button class="big" id="a-pc"><span><svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor"><path d="M4 20q-.82 0-1.41-.59Q2 18.83 2 18V6q0-.82.59-1.41Q3.18 4 4 4h6l2 2h8q.82 0 1.41.59Q22 7.18 22 8v10q0 .83-.59 1.41Q20.83 20 20 20H4z"/></svg></span>Cartelle dei video<small>percorsi dei video su questo PC</small></button>
+    <div class="season-info" id="season-info"></div>
+  </aside>
+  <section class="list">
+    <div class="filters-row">
+      <input type="text" id="cerca" placeholder="Cerca squadra, competizione, data…">
+      <div id="filtri"></div>
+      <button id="f-svuota" class="hidden" title="Rimuove tutti i filtri di questa stagione"></button>
+      <div class="grow"></div>
+      <span class="small" id="conta"></span>
+    </div>
+    <div class="table-wrap">
+      <table class="matches">
+        <thead><tr><th>Data</th><th>Partita</th><th>Risultato</th><th>Competizione</th><th title="1 Preparazione (automatica) → 2 Revisione (manuale) → 3 Chiusura · verde: completato · giallo: intervento richiesto · viola: in corso">Post-scout</th><th></th></tr></thead>
+        <tbody id="righe"></tbody>
+      </table>
+      <div id="vuoto" class="empty hidden"></div>
+    </div>
+  </section>
+</main>
+<div id="dlg" class="modal hidden"><div class="card" id="dlg-card" style="max-width:640px"></div></div>
+<div id="toast" class="toast hidden"></div>
+<script src="/web/comune.js"></script>
+<script src="/web/home.js"></script>
+</body>
+</html>

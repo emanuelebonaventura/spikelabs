@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Post-scout · SpikeLabs</title>
+<link rel="stylesheet" href="/web/style.css">
+<link rel="stylesheet" href="/web/correzione.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">Spike<b>Labs</b></div>
+  <div id="nav"></div>
+  <div class="grow"></div>
+  <label class="small">Stagione <select id="sel-stagione"></select></label>
+  <button id="btn-help" class="ghost icon" title="Tasti (?)">?</button>
+</header>
+
+<!-- elenco delle partite della stagione -->
+<main id="scelta" class="rv-scelta hidden">
+  <div class="rv-testa">
+    <div><h2>Correzione</h2>
+      <p class="small">Completamento dei file rilevati con altri programmi: alzate, basi, combinazioni d'attacco, arrivi e direzioni, colpo H/P/T. Il lavoro va in «<i>nome</i> - corretto.dvw» nella cartella dello scout; lo scout resta invariato.</p></div>
+    <div class="grow"></div>
+    <input type="text" id="cr-cerca" placeholder="Cerca squadra, data, file…">
+  </div>
+  <div class="table-wrap">
+    <table class="matches">
+      <thead><tr><th>Data</th><th>Partita</th><th>Video</th><th>File corretto</th><th></th></tr></thead>
+      <tbody id="cr-righe"></tbody>
+    </table>
+    <div id="cr-vuoto" class="empty hidden"></div>
+  </div>
+</main>
+
+<main id="lavoro" class="cr hidden">
+  <aside class="cr-side">
+    <div class="cr-file">
+      <div class="cr-r"><button id="b-elenco" title="Elenco delle partite">← Partite</button><b id="titolo"></b></div>
+      <div class="small cr-dove" id="dove"></div>
+      <div class="cr-r"><span id="stato" class="save-state"></span><div class="grow"></div>
+        <button id="b-salva" class="primary" title="Salva nel file corretto (Ctrl+S)">Salva</button></div>
+    </div>
+    <!-- percorso a passi (l'utente 2026-10-15: "il processo è troppo contorto, chi fa cosa"): 1 Prepara, 2 Rivedi, 3 Fine -->
+    <div id="passi" class="cr-passi"></div>
+    <h3>Squadra</h3>
+    <div class="seg cr-sq" id="squadra"><button data-s="*">Casa</button><button data-s="a">Ospite</button><button data-s="tutte" class="on">Entrambe</button></div>
+    <div class="seg cr-fond" id="passata"><button data-p="A" class="on">Attacchi</button><button data-p="S">Battute</button></div>
+    <div class="small" id="n-elenco"></div>
+    <div id="elenco" class="cr-elenco"></div>
+    <details class="cr-avanzate"><summary>Opzioni avanzate</summary>
+      <h3>Riepilogo</h3>
+      <div id="riepilogo" class="cr-riep"></div>
+      <button id="b-prepara" class="cr-prep" title="Alzate mancanti, zone di seconda linea e proposte sicure">Preparazione automatica…</button>
+      <div id="campi-box">
+        <h3>Campi in revisione</h3>
+        <div id="campi" class="cr-campi"></div>
+      </div>
+      <h3>Elenco</h3>
+      <div class="seg" id="filtro"><button data-f="mancanti">Da completare</button><button data-f="auto">Automatiche</button><button data-f="tutti" class="on">Tutti</button></div>
+      <button data-f="momenti" id="f-momenti" class="cr-fmom hidden" title="Attacchi o battute con timecode dello scout (A) e stima del motore (B) distanti almeno la soglia A/B (Preferenze, di serie 2 s)">Timecode da validare (A/B)</button>
+    </details>
+  </aside>
+
+  <section class="cr-main">
+   <!-- video pieno (l'utente 2026-11-11): il video prende l'altezza libera, comandi su una riga fissa sotto,
+        domande e campo nella colonna di destra; niente scorrimento della pagina -->
+   <div class="cr-sx">
+    <div id="pannello" class="cr-pannello hidden"></div>
+    <div class="cr-vbox">
+    <div class="video-wrap cr-video">
+      <video id="video" preload="auto" playsinline></video>
+      <div id="video-msg" class="video-msg hidden"></div>
+      <div class="cr-clock" id="clock"></div>
+      <div class="cr-marca hidden" id="marca"></div>
+      <div class="cr-vgr">
+        <button id="v-meno" class="ghost icon" title="Video più basso">−</button>
+        <button id="v-piu" class="ghost icon" title="Video più alto (massimo: altezza disponibile)">+</button>
+        <button id="v-largo" class="ghost icon" title="Video largo: nasconde la colonna di sinistra (anche doppio clic sul video)">⤢</button>
+      </div>
+    </div>
+    </div>
+    <div class="cr-striscia hidden" id="striscia"></div>
+    <div class="cr-vbar">
+      <button id="v-prev" title="Precedente (↑)">↑</button><button id="v-next" title="Successivo (↓)">↓</button>
+      <button id="v-replay" title="Riproduci lo spezzone (R)">⟲ Riproduci</button>
+      <button id="v-play" title="Play / pausa (Spazio)">▶︎</button>
+      <label class="small"><input type="checkbox" id="v-loop" checked> Loop</label>
+      <label class="small">Velocità <select id="v-rate"><option>0.5</option><option>0.75</option><option selected>1</option><option>1.5</option><option>2</option></select></label>
+      <details class="cr-piu"><summary class="small" title="Durata dello spezzone in loop">Spezzone <span id="v-spez-txt"></span></summary>
+        <div class="cr-piu-box">
+          <div class="small">Spezzone in loop attorno al timecode del codice</div>
+          <label class="small"><input type="number" id="v-pre" value="1" min="0" max="10" step="0.5" class="cr-num" title="Secondi prima del timecode del codice"> s prima</label>
+          <label class="small"><input type="number" id="v-post" value="5" min="0" max="20" step="0.5" class="cr-num" title="Secondi dopo il timecode del codice"> s dopo</label>
+          <label class="small" title="Lo spezzone continua fino al punto (tempo della riga del fine azione)"><input type="checkbox" id="v-fine"> fino al fine azione</label>
+        </div>
+      </details>
+      <div class="grow"></div>
+      <button id="v-f12" title="Timecode dal video sul codice e sui collegati (F12)">F12 Timecode</button>
+    </div>
+   </div>
+   <div class="cr-dx">
+    <div class="cr-az">
+      <div id="azione" class="cr-azione"></div>
+      <div class="cr-quadro"><input type="text" id="q" autocomplete="off" spellcheck="false" placeholder="X5 K1 P · Invio conferma">
+        <span class="small" id="q-msg"></span></div>
+      <div id="proposte" class="cr-prop"></div>
+    </div>
+   </div>
+   <div class="cr-campo"><button id="campo-gira" class="cr-gira" title="Scambia le squadre fra alto e basso, dal set dell'azione in poi">⇅ Inverti lati</button><div id="campo"></div><div class="small cr-cnota" id="campo-nota"></div></div>
+  </section>
+</main>
+
+<div id="help" class="modal hidden"><div class="card" style="max-width:760px;max-height:86vh;overflow:auto">
+  <h2>Post-scout · comandi</h2>
+  <table class="grid">
+    <tr><td><kbd>Invio</kbd></td><td>applica il contenuto del quadro, completa i campi attivi con la prima proposta, conferma e passa all'attacco successivo. Timecode non ancora deciso con stima del motore: lo spezzone è quello della stima e Invio conferma B</td></tr>
+    <tr><td><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd></td><td>combinazione proposta (attacchi; nelle battute i numeri si scrivono nel quadro, proposte con il clic o Invio). Con campi ancora vuoti resta sull'attacco; a record completo avanzamento automatico (Opzioni avanzate)</td></tr>
+    <tr><td>Colpo</td><td>il tipo di colpo presente nello scout è considerato valido («Da scout»); da modificare solo per P o T</td></tr>
+    <tr><td>Timecode B automatico</td><td>con affidabilità alta della stima, il timecode B è applicato all'avvio («Automatico», filtro Automatiche); <kbd>A</kbd> ripristina il timecode dello scout</td></tr>
+    <tr><td><kbd>4</kbd> <kbd>5</kbd> <kbd>6</kbd></td><td>base proposta (alzata dopo ricezione #, +, ! e −)</td></tr>
+    <tr><td>Quadro</td><td>combinazione (<code>X5</code>), base (<code>K1</code>), colpo (<code>H</code> <code>P</code> <code>T</code>), zona di arrivo (<code>7</code>, <code>7A</code>), giocatore (<code>N12</code>), separati da spazio · battute: partenza e arrivo (<code>5 1</code>, <code>5 1C</code>, oppure attaccati come nel codice <code>51</code>, <code>51C</code>), solo partenza (<code>5-</code>), una zona sola = arrivo</td></tr>
+    <tr><td>Valutazione</td><td>a quadro vuoto i tasti del layout (<code>#</code> <code>+</code> <code>!</code> <code>-</code> <code>/</code> <code>=</code>) cambiano subito la valutazione del codice, senza passare al successivo; anche nel quadro (<code>X5 +</code>, <code>X5+</code>) o con i pulsanti. La ricezione segue la battuta; muro e difese dopo l'attacco restano invariati e vengono segnalati, come un punto in contrasto con i codici</td></tr>
+    <tr><td><kbd>Ins</kbd></td><td>tocchi dopo l'attacco: muro, difesa o copertura scritti come nel quadro della Rilevazione (<code>a05B#</code>, <code>B#</code>, <code>D+</code>, <code>*07D!</code>); senza squadra avversari, senza numero giocatore proposto per specializzazione; timecode dell'attacco; ✕ rimuove un tocco</td></tr>
+    <tr><td><kbd>G</kbd></td><td>cambio del numero di maglia del codice: rosa della squadra, giocatori in campo per primi (a quadro vuoto)</td></tr>
+    <tr><td><kbd>Shift</kbd>+<kbd>G</kbd></td><td>cambio dell'alzatore dell'alzata collegata all'attacco: palleggiatore in campo per primo, poi i palleggiatori della rosa e gli altri in campo (a quadro vuoto)</td></tr>
+    <tr><td>Clic sul campo</td><td><kbd>Ctrl</kbd>+clic punto del muro (deviazione), poi clic punto di arrivo (zona e sottozona calcolate); anche in ordine inverso · clic destro rimuove la direzione</td></tr>
+    <tr><td><kbd>↑</kbd> <kbd>↓</kbd></td><td>precedente / successivo (a quadro vuoto)</td></tr>
+    <tr><td><kbd>Spazio</kbd> · <kbd>R</kbd></td><td>play / pausa · riproduci lo spezzone (a quadro vuoto)</td></tr>
+    <tr><td><kbd>←</kbd> <kbd>→</kbd></td><td>video −1 / +1 s (con <kbd>Shift</kbd> 5 s, a quadro vuoto)</td></tr>
+    <tr><td><kbd>F12</kbd></td><td>timecode manuale dalla posizione del video: attacco, alzata (−0,5 s), muro e difese collegati · battuta e ricezione. Lo spezzone riparte dal timecode impostato</td></tr>
+    <tr><td><kbd>F10</kbd> · <kbd>F11</kbd></td><td>timecode −1 s / +1 s (anche i pulsanti sulla riga Timecode), con alzata, muro e difese collegati; lo spezzone riparte dal nuovo timecode. Scout = stima motore non vale come confermato: Invio conferma</td></tr>
+    <tr><td><kbd>A</kbd> · <kbd>B</kbd></td><td>conferma del timecode: A = scout · B = stima del motore (a quadro vuoto); ▶ A riproduce dal timecode dello scout. Dopo la conferma lo spezzone riparte dal timecode selezionato</td></tr>
+    <tr><td><kbd>Shift</kbd>+<kbd>F12</kbd></td><td>applica la stima del motore (Analisi video → Sincronizza): attacco, alzata −1 s, muro e difese</td></tr>
+    <tr><td>Timecode da validare</td><td>filtro dell'elenco: attacchi con scout (A) e stima del motore (B) distanti almeno la soglia A/B (Preferenze, di serie 2 s); Invio conferma B e passa al successivo senza modificare gli altri campi</td></tr>
+    <tr><td><kbd>Esc</kbd></td><td>svuota il quadro</td></tr>
+    <tr><td><kbd>Ctrl</kbd>+<kbd>S</kbd></td><td>salvataggio (anche automatico dopo ogni conferma)</td></tr>
+  </table>
+  <p class="note">Proposte: frequenze delle partite della stagione e di addestramento per zona di partenza, ruolo (posizione rispetto al palleggiatore), fase e ricezione; basi e arrivi delle battute confermati in questa partita si aggiungono allo storico. Automatico = valore inserito dalla preparazione con affidabilità ≥ 90%, da verificare.</p>
+  <div class="row-actions"><div class="grow"></div><button class="primary" onclick="$('#help').classList.add('hidden')">Chiudi</button></div>
+</div></div>
+<div id="dlg" class="modal hidden"><div class="card" id="dlg-card" style="max-width:720px;max-height:86vh;overflow:auto"></div></div>
+<div id="toast" class="toast hidden"></div>
+<script src="/web/comune.js"></script>
+<script src="/web/scout-engine.js"></script>
+<script src="/web/tasti.js"></script>
+<script src="/web/correzione.js"></script>
+</body>
+</html>

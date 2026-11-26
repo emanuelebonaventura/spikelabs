@@ -1,0 +1,161 @@
+/* Analisi: filtro a sinistra (stile dei Montaggi), fogli al centro, azioni della cella in basso */
+:root { --zv0: var(--fg); --zv1: #8ad7ff; --zv2: #c9a0ff; --zv3: #7fd89a; }   /* i quattro valori delle zone */
+.an-center { overflow: hidden; }
+.an-bar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.an-opz { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+.an-opz select { margin-left: 6px; }
+.foglio { flex: 1; overflow: auto; min-height: 0; }
+.an-nota { display: block; margin: 0 0 8px; }
+.tr-leg { width: 30px; height: 8px; vertical-align: middle; color: var(--fg); }
+.due2 { display: grid; grid-template-columns: 1fr auto 1fr; gap: 6px; align-items: center; }
+.due2 input { width: 100%; min-width: 0; }
+
+/* tabella */
+table.an-tab { border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+table.an-tab th { position: sticky; top: 0; background: var(--panel); color: var(--muted); font-weight: 600; font-size: 12px;
+  text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); z-index: 1; white-space: nowrap; }
+table.an-tab td { padding: 4px 8px; border-bottom: 1px solid var(--line-soft); white-space: nowrap; }
+table.an-tab .n { text-align: right; }
+table.an-tab td.n i { font-style: normal; font-size: 11px; color: var(--muted); margin-left: 4px; }
+table.an-tab td[data-det] { cursor: pointer; }
+table.an-tab td[data-det]:hover { background: var(--sel); }
+table.an-tab tr.tot td { background: var(--card); font-weight: 600; }
+table.an-tab tr.primo td { border-top: 1px solid var(--line); }
+table.an-tab tr.sub td { color: var(--muted); }
+table.an-tab td.eff { color: var(--accent); font-weight: 600; }
+table.an-tab .z { color: var(--line); }
+table.an-tab.comb th.cb { text-align: center; border-left: 1px solid var(--line); }
+table.an-tab.comb th.cb span { display: block; font-weight: 400; font-size: 10px; max-width: 120px; overflow: hidden; text-overflow: ellipsis; margin: 0 auto; }
+.scroll-x { overflow-x: auto; }
+
+/* campetti */
+.campi { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-start; }
+.campo-c { background: var(--panel); border: 1px solid var(--line-soft); border-radius: var(--r-l); padding: 10px 12px; width: 260px; cursor: pointer; }
+.campo-c:hover { border-color: var(--line); }
+.cc-h { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; margin-bottom: 8px; font-size: 13px; }
+.cc-h > b { flex-basis: 100%; font-size: 14px; }
+.cc-h .m { font-size: 11px; color: var(--muted); }
+.cc-h .m b { color: var(--fg); font-size: 13px; }
+.cc-f { display: block; margin-top: 4px; }
+.zg { display: grid; gap: 3px; }
+.zc { position: relative; aspect-ratio: 1; border-radius: 10px; background: rgba(159, 134, 255, calc(.08 + var(--q) * .62));
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; padding: 2px; }
+.zc[data-det]:hover { outline: 2px solid var(--accent); }
+.zc .zk { position: absolute; top: 4px; left: 8px; font-size: 15px; font-weight: 700; color: var(--fg); opacity: .8; }
+.zc b { font-size: 18px; line-height: 1; }
+.zc .zp { font-size: 12px; font-weight: 600; }
+.zc .ze { font-size: 9.5px; color: var(--on-sec-cont); opacity: .85; text-align: center; }
+.rete-h { height: 3px; background: #f2f2f2; border-radius: 2px; margin: 4px -4px; }
+.senza { display: block; margin-top: 6px; cursor: pointer; }
+.campi.dir .campo-c { width: 230px; }
+.dir-svg { height: 400px; }
+.campi.basi .campo-c { width: 270px; }
+.basi-svg { height: 120px; margin-bottom: 6px; }
+table.an-tab.mini { width: 100%; font-size: 12px; }
+table.an-tab.mini th { position: static; background: none; }
+table.an-tab.mini tr[data-det] { cursor: pointer; }
+table.an-tab.mini tr[data-det]:hover td { background: var(--sel); }
+
+/* azioni della cella */
+.det { flex: 0 0 auto; height: 42vh; display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-l); overflow: hidden; }
+.det-head { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-bottom: 1px solid var(--line); }
+.det-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); }
+.det-video { background: #000; display: flex; flex-direction: column; min-height: 0; }
+.det-video video { width: 100%; flex: 1; min-height: 0; object-fit: contain; }
+.det-video .small { padding: 4px 8px; background: var(--card); }
+.det .elenco { border-top: 0; }
+.det .elenco .riga { grid-template-columns: 74px 92px 150px 1fr 48px; }
+
+/* zone: quattro valori per zona (in alto a sinistra il primo, più grande) */
+.zc .zv { display: grid; grid-template-columns: 1fr 1fr; gap: 0 6px; align-items: baseline; text-align: center; margin-top: 16px; }
+.zc .zv span { font-size: 11px; font-weight: 600; }
+.zc .zv span.b { font-size: 17px; }
+.an-opz select { padding: 3px 8px; font-size: 12px; width: auto; min-width: 0; }
+.an-opz select.o-zval { border-width: 2px; }
+/* rotazioni come le posizioni in campo: P4 P3 P2 sopra, P5 P6 P1 sotto */
+.campi.rot3 { display: grid; grid-template-columns: repeat(3, max-content); }
+/* coni */
+.campi.coni .campo-c { width: 270px; }
+.coni-svg { height: 300px; }
+.ccod { color: var(--accent, #9f86ff); }
+.cgioc { border-collapse: collapse; font-size: 11px; width: 100%; margin-top: 6px; }
+.cgioc td { padding: 1px 4px; font-variant-numeric: tabular-nums; border-top: 1px solid var(--line-soft); }
+.cgioc tr:hover td { background: var(--sel); }
+.cgioc td.n { text-align: right; }
+.cleg { display: inline-block; width: 10px; height: 10px; border-radius: 2px; vertical-align: -1px; margin: 0 3px 0 6px; }
+.o-num { width: 56px; margin: 0 4px; }
+.o-chk { display: inline-flex; gap: 4px; align-items: center; }
+svg.campo text.cn { fill: #fff; font-size: 6.6px; font-weight: 700; text-anchor: middle; paint-order: stroke; stroke: #1a0056; stroke-width: 1.2px; pointer-events: none; }
+svg.campo text.cp { fill: #e7deff; font-size: 5px; text-anchor: middle; paint-order: stroke; stroke: #1a0056; stroke-width: 1px; pointer-events: none; }
+svg.campo polygon[data-det] { cursor: pointer; }
+svg.campo polygon[data-det]:hover { stroke: #fff; stroke-width: .8; }
+/* squadre con più nomi */
+.al-g { display: grid; grid-template-columns: 90px 1fr auto; gap: 10px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--line-soft); }
+.al-h { margin: 16px 0 6px; font-size: 15px; }
+.al-mano { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 4px 14px; max-height: 32vh; overflow: auto; }
+.al-m { display: flex; gap: 8px; align-items: center; }
+.solo-stampa { display: none; }
+
+/* basi per rotazione */
+.campi.basi.rot3 .campo-c { width: 380px; }
+.bdist { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 2px; }
+.bdist .bd { font-size: 11px; color: var(--muted); }
+.bdist .bd b { color: var(--fg); font-weight: 600; }
+.bcol { display: inline-block; width: 9px; height: 9px; border-radius: 3px; margin-right: 5px; vertical-align: middle; }
+.zc.zmax { outline: 2px solid var(--accent); outline-offset: -2px; }
+.zg.dist .zc { aspect-ratio: 1.6; padding: 2px 4px 2px 24px; }   /* il numero della zona a sinistra, percentuale e colpi accanto: senza, nelle celle strette si sovrapponevano */
+.zg.dist .zc .zk { left: 6px; top: 50%; transform: translateY(-50%); }
+.zg.dist .zc b { font-size: 16px; }
+.an-sotto { margin: 6px 0 2px; }
+
+/* Foglio Gara: finestra e pagina disegnata per Chrome senza finestra (foglio_gara.py) */
+.modal .card.fg-dlg { width: min(1320px, calc(100vw - 24px)); max-width: calc(100vw - 24px); }   /* le finestre normali sono larghe al massimo 560 px */
+.fg-riga { display: flex; gap: 10px; align-items: flex-end; flex-wrap: wrap; margin: 8px 0; }
+.fg-riga .grow { flex: 1; } .fg-riga .grow input { width: 100%; }
+.fg-gioc { display: flex; gap: 8px; flex-wrap: wrap; }
+.fg-tab { width: 100%; table-layout: fixed; }
+.fg-tab th:nth-child(1) { width: 19%; } .fg-tab th:nth-child(2) { width: 10%; } .fg-tab th:nth-child(3) { width: 26%; }
+.fg-tab th:nth-child(4) { width: 19%; } .fg-tab th:nth-child(5) { width: 22%; } .fg-tab th:nth-child(6) { width: 4%; }
+.fg-tab td { white-space: normal; vertical-align: top; }
+.fg-tab select, .fg-tab input { width: 100%; min-width: 0; box-sizing: border-box; }
+.fg-tab td .small { display: block; margin-top: 2px; overflow-wrap: anywhere; }
+body.fg-modo > *:not(#fg-out) { display: none !important; }
+#fg-out { background: #fff; padding: 10px; width: 1240px; }
+.fg-box { background: #fff; padding: 6px; width: 1200px; margin-bottom: 30px; }
+.fg-vuoto { padding: 30px; color: #555; font-size: 18px; }
+
+/* in fondo al file: vale sopra a tutte le regole dello schermo (prima la larghezza dei campi Basi, scritta dopo, vinceva) */
+/* stampa / PDF: solo il foglio, su carta bianca */
+@media print {
+  @page { size: A4 landscape; margin: 8mm; }
+  :root { --bg: #fff; --panel: #fff; --panel-2: #fff; --card: #eee; --fg: #111; --muted: #555; --line: #bbb; --line-soft: #ddd; --sel: #fff; --accent: #4b21bd; --on-sec-cont: #222; }
+  html, body { background: #fff !important; color: #111; height: auto; }
+  header.top, .mont .left, .an-bar, .sv-bar, #det, .modal, .toast { display: none !important; }
+  .mont, .sv-lavoro { display: block; height: auto; }
+  .mont .center, .an-center, .foglio { overflow: visible !important; padding: 0; display: block; }
+  .solo-stampa { display: block; margin-bottom: 8px; font-size: 11px; }
+  .solo-stampa h2 { margin: 0 0 4px; font-size: 16px; }
+  .solo-stampa .pp { color: #555; }
+  .campo-c { break-inside: avoid; border-color: #bbb; }
+  /* zone staccate e arrotondate come a schermo, col bordo (2026-10-21: senza sfondi stampati non si distinguevano;
+   * le celle attaccate e squadrate "orrende"); valori scuri, se no su carta non si leggono */
+  :root { --zv0: #111; --zv1: #0f6a96; --zv2: #5b2bb8; --zv3: #1d7a3c; }
+  .zg { gap: 5px; }
+  .zc { background: rgba(75, 33, 189, calc(.03 + var(--q) * .2)); border: 1px solid #a8a8a8; border-radius: 10px;
+    -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .zc.zmax { border: 2px solid #4b21bd; outline: 0; }
+  .zc .zk { color: #111; opacity: 1; }
+  .rete-h { background: none; height: 0; border-top: 3px solid #111; }
+  /* tre campi per riga dentro la pagina (Basi per rotazione: 3 × 380 px uscivano dall'A4, 2026-10-21) */
+  .campi.rot3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .campi.rot3 .campo-c, .campi.basi.rot3 .campo-c { width: auto; min-width: 0; }
+  /* la tabella delle chiamate si stringe con il campo (con margini o scala diversi non usciva dal campo) */
+  .campo-c { overflow: hidden; }
+  .campo-c table.an-tab.mini { table-layout: fixed; width: 100%; font-size: 10.5px; }
+  .campo-c table.an-tab.mini th.n { width: 13%; }
+  .campo-c table.an-tab.mini th, .campo-c table.an-tab.mini td { padding-left: 3px; padding-right: 3px; overflow-wrap: anywhere; }
+  svg.campo .fuori { fill: #fff; } svg.campo .terreno { fill: #ece6ff; opacity: 1; } svg.campo .nostra { fill: #f6f3ff; opacity: 1; }
+  svg.campo .rete { stroke: #111; } svg.campo .tre, svg.campo .zl { stroke: #666; }
+  table.an-tab th { position: static; background: #fff; }
+  table.an-tab tr.tot td { background: #eee; }
+}

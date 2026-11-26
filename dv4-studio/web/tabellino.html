@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tabellino · SpikeLabs</title>
+<link rel="stylesheet" href="/web/style.css">
+<link rel="stylesheet" href="/web/tabellino.css">
+</head>
+<body>
+<header class="top no-print">
+  <div class="brand">Spike<b>Labs</b></div>
+  <div id="nav"></div>
+  <div class="grow"></div>
+  <label class="small">Stagione <select id="sel-stagione"></select></label>
+  <select id="sel-partita" style="max-width:360px"></select>
+  <span id="file-ver"></span>
+  <button id="b-stampa" title="Stampa o salva in PDF">🖨 Stampa</button>
+  <button id="btn-help" class="ghost icon" title="Legenda">?</button>
+</header>
+
+<main class="tab">
+  <div class="setbar no-print" id="setbar"></div>
+  <div id="foglio" class="foglio"><div class="empty">Nessuna partita selezionata.</div></div>
+</main>
+
+<div id="help" class="modal hidden"><div class="card" style="max-width:820px;max-height:86vh;overflow:auto">
+  <h2>Legenda</h2>
+  <table class="grid">
+    <tr><td><b>Punti</b></td><td>ace + attacchi vincenti + muri punto</td></tr>
+    <tr><td><b>BP</b></td><td>punti fatti mentre la propria squadra batteva (break point)</td></tr>
+    <tr><td><b>V-P</b></td><td>punti meno errori diretti (battuta sbagliata, attacco sbagliato, attacco murato, ricezione sbagliata)</td></tr>
+    <tr><td><b>Battuta</b></td><td>Tot · Err (=) · Pt (ace)</td></tr>
+    <tr><td><b>Ricezione</b></td><td>Tot · Err (=) · Pos% = (# e +) sul totale · Prf% = # sul totale</td></tr>
+    <tr><td><b>Attacco</b></td><td>Tot · Err (=) · Mur (murati) · Pt (#) · Pt% = punti sul totale</td></tr>
+    <tr><td><b>Muro</b></td><td>muri punto</td></tr>
+    <tr><td><b>Set</b></td><td>la posizione in cui il giocatore ha iniziato quel set (· = non in campo all'inizio)</td></tr>
+    <tr><td><b>Punti del set</b></td><td>origine dei punti: battuta + attacco + muro + errori avversari = punteggio</td></tr>
+    <tr><td><b>Rotazioni</b></td><td>punti fatti e subiti con il palleggiatore in quella posizione; la somma delle differenze è la differenza finale</td></tr>
+    <tr><td><b>Cambio palla diretto</b></td><td>primo attacco dopo ricezione: attacchi vincenti</td></tr>
+  </table>
+  <div class="row-actions"><div class="grow"></div><button class="primary" onclick="$('#help').classList.add('hidden')">Chiudi</button></div>
+</div></div>
+<div id="toast" class="toast hidden"></div>
+<div id="dlg" class="modal hidden"><div class="card" id="dlg-card" style="max-width:760px"></div></div>
+<script src="/web/comune.js"></script>
+<script src="/web/tabellino.js"></script>
+</body>
+</html>

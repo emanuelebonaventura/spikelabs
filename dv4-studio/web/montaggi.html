@@ -1,0 +1,234 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Montaggi · SpikeLabs</title>
+<link rel="stylesheet" href="/web/style.css">
+<link rel="stylesheet" href="/web/montaggi.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">Spike<b>Labs</b></div>
+  <div id="nav"></div>
+  <div class="grow"></div>
+  <span id="titolo" class="small"></span>
+  <label class="small">Stagione <select id="sel-stagione"></select></label>
+  <button id="btn-help" class="ghost icon" title="Guida">?</button>
+</header>
+
+<!-- schermata iniziale: i montaggi salvati della stagione -->
+<main id="menu" class="sv-menu hidden">
+  <div class="rv-testa">
+    <div><h2>Montaggi</h2>
+      <p class="small">Stagione <b id="sv-stagione"></b>. Selezione dei file della stagione, poi apertura di un montaggio salvato o creazione di uno nuovo, applicato ai file selezionati (solo con video e timecode). Ogni file è una voce (scout e versione sync sono due file).</p></div>
+  </div>
+  <div class="sv-due">
+    <section class="sv-col sv-col-p">
+      <h3>1 · Partite</h3>
+      <div id="sv-partite"></div>
+    </section>
+    <section class="sv-col">
+      <h3>2 · Montaggi</h3>
+      <p class="small sv-nota">Modelli di filtro salvati nella stagione: ricerca, taglio dello spezzone e ordine. Non contengono partite né squadra: si applicano ai file selezionati a sinistra e alla squadra scelta nel montaggio.</p>
+      <div class="sv-col-t"><input type="text" id="sv-cerca" placeholder="Cerca per nome o filtro…"><button class="primary" id="sv-nuova">+ Nuovo montaggio</button></div>
+      <div id="sv-elenco"></div>
+    </section>
+  </div>
+</main>
+
+<div id="lavoro" class="sv-lavoro hidden">
+<div class="sv-bar">
+  <button id="sv-indietro" title="Torna all'elenco dei montaggi salvati">← Montaggi salvati</button>
+  <b id="sv-nome"></b><span id="sv-stato" class="small"></span>
+  <div class="grow"></div>
+  <button id="sv-salva" class="primary" title="Salva le modifiche di questo montaggio">Salva</button>
+  <button id="sv-salvacome" title="Salva come nuovo montaggio, con un altro nome">Salva come…</button>
+</div>
+<main class="mont">
+  <!-- ricerca -->
+  <section class="left">
+    <div class="schede"><button data-scheda="ricerca" class="on">Ricerca</button><button data-scheda="grafica">Sovraimpressione</button></div>
+
+    <!-- impostazioni della sovraimpressione: si salvano da sole in montaggi.json -->
+    <div id="scheda-grafica" class="hidden">
+      <h3>Marchio</h3>
+      <div class="box">
+        <div class="logo-riga"><div id="g-logo-box" class="logo-box"><span class="small">nessun logo</span></div>
+          <div class="tools-min"><button id="g-logo">Seleziona logo…</button><button id="g-logo-togli">Rimuovi</button></div></div>
+        <label class="f">Nome scritto <span class="small">(in assenza del logo)</span><input type="text" id="g-nome" placeholder="SpikeLabs"></label>
+      </div>
+
+      <h3>Cartello iniziale</h3>
+      <div class="box">
+        <label class="f"><span><input type="checkbox" id="g-cartello"> cartello iniziale</span></label>
+        <label class="f"><span><input type="checkbox" id="g-cartBlocchi"> cartello all'inizio di ogni blocco</span><span class="small">Titolo = nome del blocco · solo con più blocchi in sequenza</span></label>
+        <canvas id="g-anteprima" class="anteprima" width="1280" height="720"></canvas>
+        <label class="f">Titolo <span class="small">(vuoto = dal fondamentale: Battute, Attacchi…)</span><input type="text" id="g-titolo" placeholder="automatico"></label>
+        <label class="f">Scritta in fondo<input type="text" id="g-etichetta" placeholder="Analisi video"></label>
+        <label class="f">Secondi<input type="number" id="g-durata" min="1" max="15" step="1"></label>
+      </div>
+
+      <h3>Sopra ogni spezzone</h3>
+      <div class="box">
+        <label class="f"><span><input type="checkbox" id="g-ov"> sovraimpressione sugli spezzoni</span></label>
+        <label class="f">Posizione<select id="g-pos"><option value="alto">in alto</option><option value="basso">in basso</option></select></label>
+        <label class="f"><span><input type="checkbox" id="g-tabellone"> tabellone (squadre, set, punteggio, chi batte)</span></label>
+        <label class="f"><span><input type="checkbox" id="g-giocatore"> giocatore e azione (nome della combinazione o della chiamata)</span></label>
+        <label class="f"><span><input type="checkbox" id="g-marchio"> logo o nome</span></label>
+        <p class="small">Visibile nell'anteprima, identica nel file esportato.</p>
+      </div>
+
+      <h3>Didascalia in basso</h3>
+      <div class="box">
+        <label class="f"><span><input type="checkbox" id="g-did"> didascalia piccola in basso a sinistra</span></label>
+        <label class="f"><span><input type="checkbox" id="g-didBlocco"> nome del blocco (o del montaggio)</span></label>
+        <label class="f"><span><input type="checkbox" id="g-didFase"> fase (cambio palla / break)</span></label>
+        <label class="f"><span><input type="checkbox" id="g-didAttacco"> attacco (primo dopo ricezione / contrattacco)</span></label>
+        <label class="f"><span><input type="checkbox" id="g-didRic"> ricezione dello scambio</span></label>
+        <label class="f"><span><input type="checkbox" id="g-didRot"> rotazione (P1…P6)</span></label>
+        <label class="f"><span><input type="checkbox" id="g-didSet"> set e punteggio</span></label>
+        <label class="f"><span><input type="checkbox" id="g-didPartita"> partita (data e avversario)</span></label>
+      </div>
+    </div>
+
+    <div id="scheda-ricerca">
+    <h3>Squadra da analizzare</h3>
+    <div class="box">
+      <select id="f-squadra"></select>
+      <div id="f-chi" class="chips"></div>
+    </div>
+
+    <h3>Partite <span class="small" id="n-partite"></span></h3>
+    <div class="box">
+      <div class="tools-min"><button id="p-cambia" title="Selezione di altri file della stagione">Cambia i file…</button><button id="p-tutte">Tutte</button><button id="p-nessuna">Nessuna</button></div>
+      <div class="small p-nota" id="p-nota"></div>
+      <div id="partite" class="partite"></div>
+    </div>
+
+    <h3>Blocchi del montaggio</h3>
+    <div class="box">
+      <div id="blocchi"></div>
+      <div class="tools-min"><button id="b-nuovo" title="Nuovo blocco con criteri propri, da impostare in «Criteri di ricerca»">+ Nuovo blocco</button><button id="b-aggiungi" title="Aggiunge un montaggio salvato come blocco, con i suoi filtri">+ Montaggio salvato…</button></div>
+      <label class="f">Ordine degli spezzoni <span class="small">(vale per tutti i blocchi)</span><select id="f-ordine">
+        <option value="crono">partita, set, scambio</option>
+        <option value="giocatore">giocatore</option>
+        <option value="rotazione">rotazione</option>
+        <option value="valutazione">valutazione (prima i punti)</option>
+        <option value="colpo">colpo (forte, piazzato, pallonetto)</option>
+        <option value="combinazione">combinazione (per posto d'attacco)</option>
+      </select></label>
+      <label class="f hidden" id="f-unione-box">Sequenza<select id="f-unione"><option value="seq">un blocco dopo l'altro</option><option value="insieme">tutti insieme, nell'ordine scelto</option></select></label>
+    </div>
+
+    <h3>Criteri di ricerca <span class="small" id="cerca-blocco"></span></h3>
+    <div class="box">
+      <label class="f">Fondamentale<div id="f-skill" class="chips"></div></label>
+      <label class="f">Valutazione<div id="f-eval" class="chips"></div></label>
+      <label class="f">Tipo di palla<div id="f-tipo" class="chips"></div></label>
+      <label class="f">Colpo<div id="f-est" class="chips"></div></label>
+      <label class="f">Fase <span class="small">(cambio palla = squadra in ricezione, break = squadra al servizio)</span><div id="f-fase" class="chips"></div></label>
+      <label class="f" title="Vale per attacchi e alzate (per l'alzata conta l'attacco che segue)">Attacco <span class="small">(primo attacco dopo ricezione o contrattacco, break compreso)</span><div id="f-fatt" class="chips"></div></label>
+      <label class="f">Dopo ricezione<div id="f-ric" class="chips"></div></label>
+      <label class="f">Esito dell'azione<div id="f-esito" class="chips"></div></label>
+      <label class="f">Rotazione <span class="small">(palleggiatore in P…)</span><div id="f-rot" class="chips"></div></label>
+      <label class="f">Set<div id="f-set" class="chips"></div></label>
+      <label class="f">Zona di partenza<div id="f-part" class="chips"></div></label>
+      <label class="f">Zona di arrivo<div id="f-arr" class="chips"></div></label>
+      <div class="f">Giocatori <span class="small">(selezione multipla; il numero indica le azioni trovate)</span><div id="f-giocatori" class="chips lista"></div></div>
+      <div class="f">Palleggiatore in campo<div id="f-pall" class="chips lista"></div></div>
+      <div class="f">Combinazione / chiamata <span class="small">(solo quelle selezionate)</span><div id="f-combo" class="chips lista"></div></div>
+      <label class="f">Il codice contiene<input type="text" id="f-testo" placeholder="es. AT# oppure 09A"></label>
+      <div class="f">Regole sui codici <span class="small">(es. attacchi con "Stesso possesso, prima: R+|R#" o "Codice precedente: *14E")</span><div id="f-regole"></div></div>
+      <div class="tools-min"><button id="f-azzera">Azzera la ricerca</button></div>
+    </div>
+
+    <h3>Spezzone</h3>
+    <div class="box">
+      <div id="f-modo" class="chips"></div>
+      <div class="f">Parte
+        <div class="due"><select id="f-da">
+          <option value="colpo">dal tocco cercato</option>
+          <option value="prec">dal tocco precedente</option>
+          <option value="azione">dall'inizio dell'azione</option>
+          <option value="scambio">dalla battuta (inizio scambio)</option>
+        </select><label class="sec"><input type="number" id="f-pre" value="4" min="-30" max="60" step="1"> s prima</label></div>
+      </div>
+      <div class="f">Finisce
+        <div class="due"><select id="f-a">
+          <option value="colpo">al tocco cercato</option>
+          <option value="prossimo">al tocco successivo</option>
+          <option value="alzata">alla prossima alzata</option>
+          <option value="azione">alla fine dell'azione</option>
+          <option value="scambio">al punto (fine scambio)</option>
+        </select><label class="sec"><input type="number" id="f-post" value="3" min="-30" max="60" step="1"> s dopo</label></div>
+      </div>
+    </div>
+    </div>
+  </section>
+
+  <!-- video e elenco -->
+  <section class="center">
+    <div class="video-box" id="video-box">
+      <div class="vwrap"><video id="video" preload="auto" controls></video><canvas id="ov" width="1280" height="720"></canvas></div>
+      <div class="vbar">
+        <button id="b-play" class="primary">▶ Riproduci il montaggio</button>
+        <button id="b-prev" title="Spezzone precedente">◀</button>
+        <button id="b-next" title="Spezzone successivo">▶</button>
+        <span class="small" id="v-stato">—</span>
+        <div class="grow"></div>
+        <span class="small" id="v-msg"></span>
+      </div>
+    </div>
+    <div class="tools tempi">
+      <span class="small">Tempo dell'azione</span>
+      <b id="t-ev">—</b>
+      <button id="t-meno" title="Un secondo prima (salvato nel .dvw)">−1 s</button>
+      <button id="t-piu" title="Un secondo dopo (salvato nel .dvw)">+1 s</button>
+      <button id="t-qui" title="Assegna il timecode attuale del video">⏱ Timecode attuale</button>
+      <div class="grow"></div>
+      <button id="t-tutti" title="Sposta dello stesso valore tutti i timecode della partita">↔ Sposta tutta la partita…</button>
+    </div>
+    <div class="tools">
+      <b id="n-clip">0 spezzoni</b><span class="small" id="durata"></span>
+      <div class="grow"></div>
+      <button id="b-tutti">Seleziona tutto</button><button id="b-nessuno">Nessuno</button>
+      <button id="b-esporta" class="primary">⬇ Esporta MP4…</button>
+    </div>
+    <div class="prog hidden" id="prog"><div class="bar"><i id="prog-bar"></i></div><span class="small" id="prog-msg"></span></div>
+    <div id="elenco" class="elenco"></div>
+  </section>
+</main>
+</div>
+
+<div id="help" class="modal hidden"><div class="card" style="max-width:820px;max-height:86vh;overflow:auto">
+  <h2>Montaggi video</h2>
+  <p class="note">Partite della stagione con <b>timecode del video</b> (rilevate con il video o sincronizzate).
+    Selezione di squadra, partite (<b>anche più di una</b>, in sequenza) e criteri di ricerca.
+    Ogni azione trovata diventa uno spezzone.</p>
+  <table class="grid">
+    <tr><td><b>Chi esegue</b></td><td>azioni della squadra selezionata, degli avversari o di entrambe, indipendentemente da casa o trasferta.</td></tr>
+    <tr><td><b>Fase</b></td><td><b>cambio palla</b> = azione della squadra in ricezione · <b>break</b> = azione della squadra al servizio</td></tr>
+    <tr><td><b>Dopo ricezione</b></td><td>valutazione della ricezione dello scambio: ad esempio attacchi dopo ricezione # o +</td></tr>
+    <tr><td><b>Rotazione</b></td><td>posizione in campo del palleggiatore della squadra che esegue (P1…P6)</td></tr>
+    <tr><td><b>Giocatori, palleggiatore, combinazioni</b></td><td>selezione multipla. Con una sola squadra attiva in "Squadra da analizzare" compaiono solo i suoi giocatori. Esempio: attacchi X5 e X6 (non X8) di un giocatore in P1 = Attacco · X5 · X6 · il giocatore · P1.</td></tr>
+    <tr><td><b>Spezzone: parte</b></td><td><b>dal tocco cercato</b> · <b>dal tocco precedente</b> (per un attacco: l'alzata) · <b>dall'inizio dell'azione</b> (primo tocco della stessa squadra: ricezione o difesa che ha costruito l'attacco) · <b>dalla battuta</b>. Più i secondi di anticipo (negativo = dopo).</td></tr>
+    <tr><td><b>Spezzone: finisce</b></td><td><b>al tocco cercato</b> · <b>al tocco successivo</b> · <b>alla prossima alzata</b> · <b>alla fine dell'azione</b> (ultimo tocco della stessa squadra prima del passaggio nel campo avversario) · <b>al punto</b>. Più i secondi di margine.</td></tr>
+    <tr><td><b>I tempi</b></td><td>ricezione con il timecode della battuta; muro e difesa con quello dell'attacco; alzata un secondo prima dell'attacco. "Tocco successivo" salta quindi i tocchi con lo stesso timecode. Spezzoni identici prodotti da più azioni (ad esempio "dalla battuta al punto") compaiono una volta sola.</td></tr>
+    <tr><td><b>Partite</b></td><td>selezionate nella schermata iniziale: file .dvw della stagione attiva, ognuno una voce (scout e file sync sono due file). Selezione condivisa con l'Analisi; nel montaggio entrano solo i file con video e timecode.</td></tr>
+    <tr><td><b>Montaggi salvati</b></td><td>modelli della stagione (file <code>montaggi.json</code> nella cartella della stagione): ricerca, taglio dello spezzone e ordine. Si applicano ai file selezionati.</td></tr>
+    <tr><td><b>Riproduci</b></td><td>anteprima del montaggio, uno spezzone dopo l'altro, con cambio automatico del video fra partite. Nessun file creato.</td></tr>
+    <tr><td><b>Sovraimpressione</b></td><td>scheda dedicata: logo (o un nome scritto), cartello iniziale con titolo, giocatori, filtri e partite, e sopra ogni spezzone tabellone + numero e nome del giocatore + descrizione dell'azione (per l'attacco il nome della combinazione, per l'alzata quello della chiamata) con la valutazione.</td></tr>
+    <tr><td><b>Esporta MP4</b></td><td>taglio degli spezzoni con ffmpeg e unione in un unico file (senza audio). Con più partite i video vengono uniformati a 1280×720.</td></tr>
+  </table>
+  <div class="row-actions"><div class="grow"></div><button class="primary" onclick="$('#help').classList.add('hidden')">Chiudi</button></div>
+</div></div>
+<div id="dlg" class="modal hidden"><div class="card" id="dlg-card" style="max-width:640px"></div></div>
+<div id="toast" class="toast hidden"></div>
+<script src="/web/comune.js"></script>
+<script src="/web/grafica.js"></script>
+<script src="/web/tasti.js"></script>
+<script src="/web/regole.js"></script>
+<script src="/web/montaggi.js"></script>
+</body>
+</html>

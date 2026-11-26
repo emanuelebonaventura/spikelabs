@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Preferenze · SpikeLabs</title>
+<link rel="stylesheet" href="/web/style.css">
+<link rel="stylesheet" href="/web/preferenze.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">Spike<b>Labs</b></div>
+  <div id="nav"></div>
+  <div class="grow"></div>
+</header>
+
+<main class="pf">
+  <aside class="pf-side">
+    <h2>Preferenze</h2>
+    <input type="text" id="cerca" placeholder="Cerca una preferenza…">
+    <div id="sezioni" class="pf-sez"></div>
+    <p class="pf-info">Salvataggio automatico. Valide in tutte le pagine e su ogni PC che usa questa cartella
+      (<code>preferenze.json</code>; impostazioni della Rilevazione in <code>impostazioni.json</code>).</p>
+  </aside>
+  <section class="pf-main" id="contenuto"></section>
+</main>
+
+<div id="dlg" class="modal hidden"><div class="card" id="dlg-card"></div></div>
+<script src="/web/comune.js"></script>
+<script src="/web/tasti.js"></script>
+<script src="/web/preferenze.js"></script>
+</body>
+</html>

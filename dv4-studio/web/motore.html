@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Analisi video e modello · SpikeLabs</title>
+<link rel="stylesheet" href="/web/style.css">
+<link rel="stylesheet" href="/web/motore.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">Spike<b>Labs</b></div>
+  <div id="nav"></div>
+  <div class="grow"></div>
+</header>
+
+<main class="mo">
+  <aside class="mo-side">
+    <div class="mo-mod" id="modello"></div>
+    <div class="mo-testa">
+      <h3>Partite</h3>
+      <div class="grow"></div>
+      <button id="b-aggiungi" title="Partita con timecode validati, per l'addestramento del modello">+ Partita di addestramento</button>
+    </div>
+    <div class="seg mo-filtro" id="filtro">
+      <button data-f="tutte" class="on">Tutte</button><button data-f="stagione">Stagioni</button><button data-f="addestramento">Addestramento</button>
+    </div>
+    <input type="text" id="cerca" placeholder="Cerca squadra, file…">
+    <div id="elenco" class="mo-elenco"></div>
+  </aside>
+  <section class="mo-dett" id="dettaglio"><div class="empty">Lettura dell'elenco…</div></section>
+</main>
+
+<div id="dlg" class="modal hidden"><div class="card" id="dlg-card"></div></div>
+<script src="/web/comune.js"></script>
+<script src="/web/motore.js"></script>
+</body>
+</html>

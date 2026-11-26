@@ -1,0 +1,61 @@
+# Python & cache
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+
+# Backup, temporanei, ambiente locale
+*.bak
+*.tmp
+*.log
+.claude/
+versione.json
+
+# Dati personali, partite, video e manuali proprietari (mai nel repository)
+*.dvw
+*.mp4
+*.MP4
+*.avi
+*.AVI
+*.mkv
+*.mov
+*.ts
+*.npz
+*.csv
+*.xlsx
+*.xls
+*.pdf
+*.PDF
+*.jks
+*.keystore
+
+# SpikeLabs: stagioni personali, cache, configurazioni locali del PC, binari pesanti
+dv4-studio/stagioni/
+dv4-studio/cache/
+dv4-studio/Doc/
+dv4-studio/bin/*.exe
+dv4-studio/tasti.json
+dv4-studio/impostazioni.json
+dv4-studio/preferenze.json
+dv4-studio/montaggi.json
+dv4-studio/conversioni.json
+dv4-studio/squadre-alias.json
+dv4-studio/*.bak
+
+# Motore AI: dati partite, calibrazioni, modelli binari e repo esterni (distribuiti via GitHub Releases)
+dv4-vision-tracker/dati/
+dv4-vision-tracker/esempi/
+dv4-vision-tracker/esterni/
+dv4-vision-tracker/modelli/
+dv4-vision-tracker/Stagione scorsa/
+dv4-vision-tracker/*.jpg
+dv4-vision-tracker/*.png
+
+# App Android: build Gradle, chiavi, APK compilati (APK distribuiti via GitHub Releases)
+spikelabs-camera/.gradle/
+spikelabs-camera/build/
+spikelabs-camera/app/build/
+spikelabs-camera/local.properties
+spikelabs-camera/*.apk

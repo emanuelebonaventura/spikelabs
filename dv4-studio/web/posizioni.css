@@ -1,0 +1,58 @@
+/* Posizioni in ricezione e in difesa */
+.ps-tab tr.ps-off td:not(.acts) { opacity: .55; }
+.ps-tab td:nth-child(4), .ps-tab td:nth-child(5) { white-space: nowrap; }
+.ps { display: grid; grid-template-columns: 300px 1fr 340px; height: calc(100% - 56px); }
+.ps-side, .ps-campo-box { background: var(--panel); display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; min-height: 0; overflow: hidden auto; }
+.ps-side { border-right: 1px solid var(--line); }
+.ps-campo-box { border-left: 1px solid var(--line); }
+.ps-side > *, .ps-campo-box > * { flex-shrink: 0; }
+.ps h3 { margin: 8px 0 2px; font-size: 11px; text-transform: uppercase; letter-spacing: .5px; color: var(--muted); font-weight: 600; }
+.ps-r { display: flex; gap: 8px; align-items: center; min-width: 0; flex-wrap: wrap; }
+.ps-r b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ps-vista { margin-top: 4px; }
+.ps-filtri { display: grid; gap: 6px; }
+.ps-filtri select { max-width: 150px; }
+.ps-elenco { overflow-y: auto; flex: 1 1 auto !important; min-height: 80px; margin: 2px -12px 0; }
+.ps-it { display: grid; grid-template-columns: 52px 1fr auto; gap: 6px; align-items: center; padding: 4px 12px; font-size: 12.5px; cursor: pointer; border-left: 3px solid transparent; }
+.ps-it:hover { background: var(--hover); }
+.ps-it.cur { background: var(--sel); border-left-color: var(--accent); }
+.ps-it.lont { opacity: .45; }
+.ps-it .sc { color: var(--muted); font-variant-numeric: tabular-nums; font-size: 11.5px; }
+.ps-it .cd { font-family: "Cascadia Mono", Consolas, monospace; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ps-it .ok { color: var(--ok); font-weight: 700; }
+.ps-rev, .ps-tutte { display: flex; flex-direction: column; gap: 8px; padding: 10px 14px; min-width: 0; min-height: 0; overflow: auto; }
+.ps-azione { font-size: 14px; }
+.ps-azione .cd { font-family: "Cascadia Mono", Consolas, monospace; }
+.ps-video { position: relative; background: #000; border-radius: 12px; overflow: hidden; }
+.ps-video video { display: block; width: 100%; max-height: calc(100vh - 230px); }
+.ps-video canvas { position: absolute; pointer-events: none; }
+.ps-comandi { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.ps-ora { font-variant-numeric: tabular-nums; min-width: 92px; color: var(--muted); }
+.ps-nota { display: block; }
+.ps-campo svg { width: 100%; height: auto; display: block; }
+.ps-campo .g { cursor: pointer; }
+.ps-leg { display: block; line-height: 1.45; }
+.ps-griglia { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; }
+.ps-mini { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 6px 8px; cursor: pointer; }
+.ps-mini:hover { border-color: var(--accent); }
+.ps-mini .t { font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ps-mini svg { width: 100%; height: auto; display: block; }
+.ps-g2 { grid-template-columns: 1fr 1fr; gap: 6px 8px; }
+.ps-f { display: flex; flex-direction: column; gap: 2px; font-size: 11.5px; color: var(--muted); min-width: 0; }
+.ps-f select { width: 100%; max-width: none; padding: 4px 6px; font-size: 12.5px; }
+.ps-f select.on { border-color: var(--accent); color: var(--accent); }
+.ps h3 .ps-azz { float: right; padding: 0 8px; font-size: 11px; text-transform: none; letter-spacing: 0; color: var(--accent); }
+.ps-it .ok.st { color: var(--muted); font-weight: 400; }
+.ps-campo-box { position: relative; }
+.ps-menu { position: absolute; left: 12px; right: 12px; z-index: 5; background: var(--panel-2, #2b292b); border: 1px solid var(--line); border-radius: 12px; padding: 6px; box-shadow: 0 8px 24px #0008; display: flex; flex-direction: column; gap: 2px; max-height: 60vh; overflow: auto; }
+.ps-menu .t { font-size: 11px; color: var(--muted); padding: 2px 6px 4px; text-transform: uppercase; letter-spacing: .4px; }
+.ps-menu button { text-align: left; border-radius: 8px; padding: 5px 8px; background: transparent; border: 0; display: flex; gap: 8px; }
+.ps-menu button b { min-width: 22px; }
+.ps-menu button span { color: var(--muted); font-size: 12px; }
+.ps-menu button:hover { background: var(--hover); }
+.ps-menu button.on { background: var(--sel); }
+.ps-menu summary { font-size: 12px; color: var(--muted); padding: 4px 8px; cursor: pointer; }
+.ps-mini .t { display: flex; justify-content: space-between; gap: 6px; }
+.ps-mini .t b { color: var(--ok); font-weight: 600; }
+.ps-mini.stima { border-style: dashed; }
+.ps-mini.stima .t b { color: var(--muted); font-weight: 400; }

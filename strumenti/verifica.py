@@ -1,0 +1,120 @@
+"""Suite di verifica unificata di SpikeLabs (sintassi Python/JS, test automatici, zero CDN).
+
+Viene eseguita automaticamente da `distro.py crea` prima di pubblicare un aggiornamento su GitHub,
+così non esce mai una versione con errori di sintassi o regressioni.
+
+uso:
+  python strumenti/verifica.py          stampa riepilogo umano (codice uscita 0 = tutto OK)
+  python strumenti/verifica.py --json   stampa il risultato in JSON
+"""
+import json
+import os
+import py_compile
+import re
+import shutil
+import subprocess
+import sys
+import time
+
+STRUMENTI = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(STRUMENTI)
+STUDIO = os.path.join(ROOT, "dv4-studio")
+MOTORE = os.path.join(ROOT, "dv4-vision-tracker")
+WEB = os.path.join(STUDIO, "web")
+TESTS = os.path.join(STUDIO, "tests")
+NO_WINDOW = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+
+
+def _esegui(cmd, cwd=ROOT, timeout=60):
+    t0 = time.monotonic()
+    r = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, errors="replace",
+                       timeout=timeout, creationflags=NO_WINDOW)
+    return r.returncode == 0, round(time.monotonic() - t0, 2), (r.stdout + "\n" + r.stderr).strip()
+
+
+def controllo_py():
+    t0 = time.monotonic()
+    errori, n = [], 0
+    for base in (STUDIO, MOTORE, STRUMENTI):
+        if not os.path.isdir(base):
+            continue
+        for fn in sorted(os.listdir(base)):
+            if not fn.endswith(".py"):
+                continue
+            p = os.path.join(base, fn)
+            n += 1
+            try:
+                py_compile.compile(p, doraise=True)
+            except py_compile.PyCompileError as e:
+                errori.append(f"{os.path.relpath(p, ROOT)}: {e.msg}")
+    dt = round(time.monotonic() - t0, 2)
+    return {"nome": f"Sintassi Python ({n} file)", "ok": not errori, "s": dt,
+            "dettaglio": "\n".join(errori[:10]) if errori else f"{n}/{n} OK"}
+
+
+def controllo_js():
+    node = shutil.which("node")
+    if not node:
+        return {"nome": "Sintassi JavaScript", "ok": True, "s": 0.0, "dettaglio": "node non trovato (saltato)"}
+    t0 = time.monotonic()
+    errori, n = [], 0
+    for fn in sorted(os.listdir(WEB)):
+        if not fn.endswith(".js"):
+            continue
+        p = os.path.join(WEB, fn)
+        n += 1
+        ok, _, out = _esegui([node, "--check", p], timeout=15)
+        if not ok:
+            errori.append(f"{fn}: {out[-300:]}")
+    dt = round(time.monotonic() - t0, 2)
+    return {"nome": f"Sintassi JavaScript ({n} file)", "ok": not errori, "s": dt,
+            "dettaglio": "\n".join(errori[:10]) if errori else f"{n}/{n} OK"}
+
+
+def controllo_cdn():
+    t0 = time.monotonic()
+    rx = re.compile(r"cdn\.jsdelivr\.net|unpkg\.com|cdnjs\.cloudflare\.com", re.I)
+    trovati = []
+    for fn in sorted(os.listdir(WEB)):
+        if not fn.endswith((".html", ".js")):
+            continue
+        with open(os.path.join(WEB, fn), encoding="utf-8", errors="ignore") as f:
+            for i, line in enumerate(f, 1):
+                if rx.search(line):
+                    trovati.append(f"{fn}:{i}")
+    return {"nome": "Dipendenze offline (zero CDN)", "ok": not trovati, "s": round(time.monotonic() - t0, 2),
+            "dettaglio": ", ".join(trovati) if trovati else "0 riferimenti CDN"}
+
+
+def esegui():
+    passi = [controllo_py(), controllo_js(), controllo_cdn()]
+    node = shutil.which("node")
+    if node:
+        for t in ("parse.js", "arrivo_base.js", "colpo_muro.js", "annulla.js"):
+            p = os.path.join(TESTS, t)
+            if not os.path.isfile(p):
+                continue
+            ok, dt, out = _esegui([node, p], cwd=STUDIO, timeout=20)
+            ultima = [x for x in out.splitlines() if x.strip()]
+            passi.append({"nome": f"Test {t}", "ok": ok, "s": dt,
+                          "dettaglio": (ultima[-1] if ultima else "") if ok else out[-400:]})
+    py_test = os.path.join(TESTS, "live_e_distro.py")
+    if os.path.isfile(py_test):
+        ok, dt, out = _esegui([sys.executable, py_test], cwd=ROOT, timeout=30)
+        ultima = [x for x in out.splitlines() if x.strip()]
+        passi.append({"nome": "Test live_e_distro.py", "ok": ok, "s": dt,
+                      "dettaglio": (ultima[-1] if ultima else "") if ok else out[-500:]})
+    ok_tot = all(p["ok"] for p in passi)
+    return {"ok": ok_tot, "passi": passi, "durata": round(sum(p["s"] for p in passi), 2)}
+
+
+if __name__ == "__main__":
+    res = esegui()
+    if "--json" in sys.argv:
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+    else:
+        for p in res["passi"]:
+            mark = "OK " if p["ok"] else "KO "
+            print(f"[{mark}] {p['nome']} ({p['s']}s) — {p['dettaglio']}")
+        print(f"\nEsito: {'TUTTO OK' if res['ok'] else 'ERRORI TROVATI'} ({res['durata']}s)")
+    sys.exit(0 if res["ok"] else 1)

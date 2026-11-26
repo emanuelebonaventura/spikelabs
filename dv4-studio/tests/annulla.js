@@ -1,0 +1,10 @@
+const { Partita } = require("../web/scout-engine.js");
+const P = new Partita({ combinazioni: [{ codice: "X5", zona: 4, tipo: "T", attaccante: "F" }] });
+P.clock = () => "20.00.00";
+P.iniziaSet({ "*": [14, 2, 17, 7, 4, 15], a: [1, 8, 7, 6, 4, 5] }, { "*": 14, a: 1 }, "*");
+const stato = () => JSON.stringify({ righe: P.rows.length, score: P.score, serving: P.serving, casa: P.lineup["*"], osp: P.lineup.a, rally: P.rally.length });
+console.log("inizio      ", stato());
+P.aggiungi("17SH- 8R# a4X5#"); P.puntoA("a");
+console.log("dopo punto  ", stato());
+P.annullaPunto();
+console.log("dopo annulla", stato());

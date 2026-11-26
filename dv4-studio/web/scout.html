@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rilevazione · SpikeLabs</title>
+<link rel="stylesheet" href="/web/style.css">
+<link rel="stylesheet" href="/web/scout.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">Spike<b>Labs</b></div>
+  <div id="nav"></div>
+  <div class="grow"></div>
+  <span id="rec-top" class="rec-top hidden" title="Registrazione in corso · timecode dei codici dalla registrazione"><span class="dot"></span><span id="rec-t">0:00:00</span></span>
+  <span id="match-title" class="small"></span>
+  <span id="file-ver"></span>
+  <div id="save-state" class="save-state"></div>
+  <button id="btn-save" class="primary" title="Salva il .dvw (Ctrl+S). Si salva anche da solo a ogni punto.">Salva</button>
+  <button id="btn-tasti" class="ghost" title="Layout dei tasti">⌨ Tasti</button>
+  <button id="btn-imp" class="ghost" title="Automatismi della rilevazione: battuta proposta, timecode, codici automatici">⚙ Impostazioni</button>
+  <button id="btn-help" class="ghost icon" title="Codici e tasti (F1)">?</button>
+</header>
+
+<!-- scelta della partita -->
+<main id="scelta" class="page hidden" style="grid-template-columns: 340px 1fr">
+  <section class="col">
+    <h3>Stagione</h3>
+    <div style="padding:0 12px 10px"><select id="sel-stagione" style="width:100%"></select></div>
+    <h3>Partite rilevate</h3>
+    <div class="tools"><button id="btn-nuova" class="primary">+ Nuova partita</button><button id="btn-apri">Apri un .dvw…</button></div>
+    <div id="partite" class="scroll"></div>
+  </section>
+  <section class="main">
+    <h2>Rilevazione</h2>
+    <p class="lead">Inserimento dei codici: numero, fondamentale, tipo, valutazione, combinazioni e zone (es. <span class="pill">a1SQ.8# 2X1+ a6-</span>), poi assegnazione del punto.
+      Si può rilevare <b>con il video</b> (timecode del video su ogni codice: partita già sincronizzata) oppure <b>live / senza video</b>.</p>
+    <p class="lead">Il file prodotto è un .dvw standard, compatibile con DataVolley 4.</p>
+  </section>
+</main>
+
+<!-- rilevazione -->
+<main id="rilev" class="rilev hidden">
+  <section class="left">
+    <div class="board">
+      <div class="team home"><div class="tn"><span class="srv-dot" id="srv-home" title="Al servizio"></span><span id="n-home"></span></div><div class="sc"><span id="s-home">0</span></div><div class="meta">Cambi <b id="c-home">0</b> · Time-out <b id="t-home">0</b></div></div>
+      <div class="mid"><div class="set-lab" id="set-n">Set 1</div><div class="set-sc"><span id="sw-l">0</span><span class="set-sep">–</span><span id="sw-r">0</span></div><div class="set-lab">Set vinti</div></div>
+      <div class="team away"><div class="tn"><span class="srv-dot" id="srv-away" title="Al servizio"></span><span id="n-away"></span></div><div class="sc"><span id="s-away">0</span></div><div class="meta">Cambi <b id="c-away">0</b> · Time-out <b id="t-away">0</b></div></div>
+      <div class="parziali" id="parziali"></div>
+    </div>
+    <div class="court" id="court"></div>
+    <div class="cmds">
+      <div class="cmd-sq" id="cmd-sq">
+        <div class="cmd-team home">
+          <div class="cmd-h" id="cmd-n-home"></div>
+          <div class="cmd-row"><button id="b-cambio-h" title="Sostituzione (C6.7)">Cambio</button><button id="b-to-h" title="Time-out (T)">Time-out</button><button id="b-cart-h" title="Cartellino (avvertimento, penalità, espulsione, squalifica, ritardo) o fallo di formazione">Cartellino / Fallo</button></div>
+          <div class="cmd-row"><span class="cmd-l">Rotazione</span><button id="b-ruota-h" class="ico" title="Rotazione avanti di una posizione (correzione manuale)">↻</button><button id="b-ruota-h2" class="ico" title="Rotazione indietro di una posizione (correzione manuale)">↺</button><button id="b-sq-h" class="cmd-sqm" title="Modifica squadra: dati, rosa e numeri di maglia; lo scout si aggiorna">✎ Squadra</button></div>
+        </div>
+        <div class="cmd-team away">
+          <div class="cmd-h" id="cmd-n-away"></div>
+          <div class="cmd-row"><button id="b-cambio-a" title="Sostituzione (aC6.7)">Cambio</button><button id="b-to-a" title="Time-out (aT)">Time-out</button><button id="b-cart-a" title="Cartellino (avvertimento, penalità, espulsione, squalifica, ritardo) o fallo di formazione">Cartellino / Fallo</button></div>
+          <div class="cmd-row"><span class="cmd-l">Rotazione</span><button id="b-ruota-a" class="ico" title="Rotazione avanti di una posizione (correzione manuale)">↻</button><button id="b-ruota-a2" class="ico" title="Rotazione indietro di una posizione (correzione manuale)">↺</button><button id="b-sq-a" class="cmd-sqm" title="Modifica squadra: dati, rosa e numeri di maglia; lo scout si aggiorna">✎ Squadra</button></div>
+        </div>
+      </div>
+      <div class="cmd-sez">
+        <div class="cmd-t">Set e campo</div>
+        <div class="cmd-row">
+          <button id="b-form" title="Formazioni di inizio set; a set iniziato, correzione delle formazioni (FORM)">Formazioni</button>
+          <button id="b-serve" title="Assegna la battuta all'altra squadra (S / aS)">Cambio battuta</button>
+          <button id="b-gira" title="Inverte i lati delle squadre. Il cambio di campo a fine set e a 8 punti nel quinto set è automatico">⇄ Inverti lati</button>
+          <button id="b-vert" title="Orientamento del campo: orizzontale o verticale">Campo verticale</button>
+        </div>
+      </div>
+      <div class="cmd-sez">
+        <div class="cmd-t">Partita</div>
+        <div class="cmd-row">
+          <button id="b-tab" title="Tabellino della partita, totale e per set">Tabellino</button>
+          <button id="b-panchina" title="Pagina web pubblica per la panchina">Panchina</button>
+          <button id="b-overlay" title="Punteggio in sovraimpressione per la diretta (sorgente Browser di OBS)">Overlay OBS</button>
+          <button id="b-sqd" title="Importa le squadre di questa partita, con i giocatori, nella stagione attiva">Squadre nella stagione…</button>
+          <div class="grow"></div>
+          <button id="b-chiudi" class="ghost">Chiudi partita</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="center">
+    <div class="no-video hidden" id="no-video"><div><b id="nv-tit">Nessun video collegato</b><div class="small" id="nv-msg">Rilevazione senza video: i codici non hanno timecode. Collegare il file video della partita oppure avviare la registrazione da telecamera (F12 assegna il timecode al singolo codice).</div></div><span style="display:flex;gap:8px"><button class="primary" id="nv-btn">🎥 Collega video…</button><button id="nv-ora" class="primary hidden">▶ Avvia ora</button><button id="nv-rec" class="rec">● Registra da telecamera…</button></span></div>
+    <div class="live-box hidden" id="live-box">
+      <video id="live" muted playsinline></video>
+      <div class="live-msg hidden" id="live-msg">Flusso video in preparazione…</div>
+      <div class="vbar">
+        <span class="rec-badge"><span class="dot"></span>REC <span id="live-rec">0:00:00</span></span>
+        <span class="small live-stato" id="live-stato">Diretta</span>
+        <button id="live-m10" title="Indietro di 10 s (differita libera)">−10 s</button>
+        <button id="live-play" title="Pausa / riproduci">⏸</button>
+        <button id="live-dir" title="Torna al ritardo impostato">⏭ Torna al ritardo</button>
+        <div class="grow"></div>
+        <label class="small" title="Ritardo della visione rispetto alla registrazione: per rivedere le azioni">Ritardo
+          <select id="live-rit"><option value="0">minimo (≈ 5 s)</option><option value="5">5 s</option><option value="10">10 s</option><option value="15">15 s</option><option value="20">20 s</option><option value="30">30 s</option><option value="60">60 s</option></select></label>
+        <label class="small" title="Spento: timecode = istante della registrazione (dal vivo). Acceso: timecode = istante del video visualizzato (rilevazione in differita)"><input type="checkbox" id="live-tc"> Timecode dal video visualizzato</label>
+        <button id="live-vis" title="Visione del video durante la registrazione. Spenta: nessun flusso caricato né decodificato; la registrazione su file non cambia">▶ Mostra video</button>
+        <button id="live-stop" class="rec">■ Stop</button>
+      </div>
+    </div>
+    <div class="video-box hidden" id="video-box">
+      <video id="video" preload="auto"></video>
+      <div class="vbar">
+        <span class="small" id="vkeys">F2 play/pausa · F3 −2 s · F4 +2 s · F6 velocità</span>
+        <button id="v-cambia" title="Collega un altro file video a questa partita">Cambia video…</button>
+        <button id="v-scollega" title="Rimuove il collegamento fra lo scout e il file video (il file non viene cancellato)">Scollega</button>
+        <div class="grow"></div>
+        <label class="small"><input type="checkbox" id="sync" checked> timecode del video su ogni codice</label>
+        <span class="vsize">
+          <span class="small" id="v-tempo">0:00</span>
+          <label class="small" title="Salto dei tasti avanti/indietro (secondi)">salto <input type="number" id="v-salto" min="1" max="60" step="1" value="2"> s</label>
+
+          <button id="v-min" title="Video più piccolo">−</button><span class="small" id="v-size">46%</span><button id="v-piu" title="Video più grande">+</button>
+          <button id="v-wide">⤢</button>
+          <button id="v-muto" title="Audio del video: attivo · clic per disattivare">🔊</button>
+        </span>
+      </div>
+      <div class="vgrip" id="vgrip" title="Trascinare per regolare l'altezza del video"></div>
+    </div>
+    <div class="quadro">
+      <div class="qtop"><span class="small">Quadro rilevazione</span><div class="grow"></div><span class="small" id="mode"></span></div>
+      <div id="ins-bar" class="ins-bar hidden"></div>
+      <input id="input" type="text" autocomplete="off" spellcheck="false" placeholder="es. a1SQ.8# 2X1+ a6-">
+      <div class="preview" id="preview"></div>
+      <div class="pt">
+        <button id="pt-home" class="pth" title="Punto alla squadra che sta a sinistra nel campo">◀ Punto <span id="pt-sx-n">casa</span> <kbd id="k-sx"></kbd></button>
+        <button id="b-undo" title="Annulla l'ultimo fine azione (Ctrl+Z)">Annulla punto</button>
+        <button id="pt-away" class="pta" title="Punto alla squadra che sta a destra nel campo">Punto <span id="pt-dx-n">ospite</span> <kbd id="k-dx"></kbd> ▶</button>
+      </div>
+    </div>
+    <div class="rally"><span class="small">Azione in corso</span><div id="rally"></div></div>
+  </section>
+
+  <section class="right">
+    <div class="qtop" style="padding:10px 12px 6px"><span class="small">Elenco codici</span><div class="grow"></div><span class="small" id="n-rows"></span></div>
+    <div class="codes-tools"><button id="ct-mod" title="Modifica il codice selezionato (doppio clic, Ctrl+Invio)">✎ Modifica</button><button id="ct-ins" title="Inserisci un codice dopo quello selezionato">＋ Inserisci</button><button id="ct-del" title="Elimina il codice selezionato (Canc)">✕ Elimina</button><button id="ct-f12" title="Tempo dal video sul codice selezionato">⏱ F12</button><button id="ct-info" title="Mostra anche: caratteristiche estese, fase (p/s e r/p/s) e posizione dei palleggiatori">ⓘ</button></div>
+    <div id="codes" class="codes" tabindex="0" title="Clic su un codice · ↑ ↓ navigazione · Invio modifica · Canc elimina · Esc quadro"></div>
+    <!-- ricerca codice come in DataVolley: una casella per posizione del codice, vuota = qualsiasi -->
+    <div class="cerca-codici" id="cerca-box">
+      <div class="cg-aiuto hidden" id="cg-aiuto"></div>
+      <div class="cg-testa"><span class="cg-tit">Ricerca codice</span><span class="small">Ctrl+F</span><div class="grow"></div>
+        <button id="cerca-vai" class="ghost hidden">↦ Posizione</button>
+        <button id="av-apri" class="ghost" title="Ricerca avanzata: più valori per filtro (o), più filtri insieme (e) · Ctrl+Shift+F">Avanzata</button>
+        <button id="cerca-x" class="ghost" title="Svuota la ricerca (Esc)">Svuota</button></div>
+      <div id="cg" class="cg"></div>
+      <div class="small cg-desc" id="cerca-n"></div>
+    </div>
+  </section>
+</main>
+
+<div id="tab-dlg" class="modal hidden"><div class="card tab-card">
+  <div class="tab-barra"><b>Tabellino</b><div class="grow"></div>
+    <button id="tab-stampa" title="Stampa o salva in PDF">🖨 Stampa</button><button id="tab-chiudi" title="Torna alla rilevazione (Esc)">Chiudi</button></div>
+  <iframe id="tab-frame" title="Tabellino"></iframe>
+</div></div>
+<div id="dlg" class="modal hidden"><div class="card" id="dlg-card" style="max-width:860px"></div></div>
+<div id="help" class="modal hidden"><div class="card" style="max-width:820px;max-height:86vh;overflow:auto">
+  <h2>Codici e tasti</h2>
+  <table class="grid">
+    <tr><td><b>Codice</b></td><td>[a] numero [fondamentale] [tipo] valutazione [zone]. Casa senza prefisso, ospite con <kbd>a</kbd>. Se manca il fondamentale è un attacco.</td></tr>
+    <tr><td><b>Fondamentali</b></td><td>S battuta · R ricezione · A attacco · B muro · D difesa · E alzata · F free ball</td></tr>
+    <tr><td><b>Tipo</b></td><td>H alta · M mezza · Q veloce · T tesa · U super · N fast · O altro (per la battuta: H float, M jump float, Q salto)</td></tr>
+    <tr><td><b>Valutazione</b></td><td># punto/perfetta · + positiva · ! · − · / · = errore</td></tr>
+    <tr><td><b>Composti</b></td><td>col punto: <span class="pill">a1SQ.8#</span> battuta + ricezione, <span class="pill">a5Q.2#</span> attacco + muro (la valutazione del primo si ricava dalla tabella dei codici composti)</td></tr>
+    <tr><td><b>Combinazioni</b></td><td><span class="pill">2X1+5</span>: il 2 attacca la combinazione X1 (tipo e partenza dalla tabella), arriva in zona 5</td></tr>
+    <tr><td><b>Chiamate</b></td><td><span class="pill">K1</span> in qualsiasi punto dell'azione: diventa l'alzata del palleggiatore in campo</td></tr>
+    <tr><td><b>Zone</b></td><td>battuta e attacco: partenza + arrivo + sottozona (<span class="pill">6SQ16B</span>); ricezione: zona (<span class="pill">.8#6</span>)</td></tr>
+    <tr><td><b>Comandi</b></td><td>scritti da soli nel quadro: <span class="pill">C6.7</span> cambio casa (esce 6 entra 7), <span class="pill">aC6.7</span> ospite, <span class="pill">T</span>/<span class="pill">aT</span> time-out, <span class="pill">P5</span>/<span class="pill">aP5</span> palleggiatore, <span class="pill">S</span>/<span class="pill">aS</span> chi batte, <span class="pill">FORM</span> formazioni</td></tr>
+    <tr><td><b>Elenco codici</b></td><td>il codice è spezzato in colonne — codice, combinazione, zone (partenza→arrivo e sottozona), giocatore, tempo — così si legge al volo; <b>ⓘ</b> aggiunge le caratteristiche estese, la fase (p/s e r/p/s) e la posizione dei due palleggiatori. Clic seleziona (e posiziona il video); da lì <kbd>↑</kbd>/<kbd>↓</kbd> passano al codice prima o dopo, <kbd>Inizio</kbd>/<kbd>Fine</kbd> al primo e all'ultimo, <kbd>Invio</kbd> apre la modifica, <kbd>Esc</kbd> torna al quadro. Doppio clic o <kbd>Ctrl</kbd>+<kbd>Invio</kbd> apre la modifica, <kbd>Pag↑</kbd>/<kbd>Pag↓</kbd> scorre, <kbd>Canc</kbd> elimina, <kbd>F12</kbd> assegna il timecode del video al codice selezionato (o all'ultimo dell'azione)</td></tr>
+    <tr><td><b>Alzata</b></td><td>automatica: prima di ogni attacco viene aggiunta l'alzata del palleggiatore in campo; la chiamata (K1…) si modifica dall'elenco</td></tr>
+    <tr><td><b>Layout dei tasti</b></td><td>il pulsante <b>⌨ Tasti</b> in alto cambia il tasto di ogni funzione. Si può anche importare il layout da DataVolley 4.</td></tr>
+    <tr><td><b>Video</b></td><td>i pulsanti <b>− 46% +</b> e <b>⤢</b> sopra il video lo ingrandiscono: ⤢ nasconde prima il campo, poi anche l'elenco codici. L'altezza si regola anche con la maniglia sotto il video.</td></tr>
+    <tr><td><b>Tasti predefiniti</b></td><td>valutazioni <kbd>ù</kbd> # · <kbd>+</kbd> + · <kbd>!</kbd> ! · <kbd>è</kbd> − · <kbd>-</kbd> / · <kbd>=</kbd> = · prefissi <kbd>ò</kbd> casa e <kbd>à</kbd> ospite · <kbd>Invio</kbd> conferma i codici · <kbd>&lt;</kbd> e <kbd>,</kbd> fine azione a sinistra e a destra · <kbd>Ctrl</kbd>+<kbd>Z</kbd> annulla il punto · <kbd>Ctrl</kbd>+<kbd>S</kbd> salva · <kbd>F2</kbd>/<kbd>F3</kbd>/<kbd>F4</kbd>/<kbd>F6</kbd> video</td></tr>
+  </table>
+  <div class="row-actions"><div class="grow"></div><button class="primary" onclick="$('#help').classList.add('hidden')">Chiudi</button></div>
+</div></div>
+<div id="toast" class="toast hidden"></div>
+<script src="/web/comune.js"></script>
+<script src="/web/scout-engine.js"></script>
+<script src="/web/tasti.js"></script>
+<script src="/web/regole.js"></script>
+<script src="/web/scout.js"></script>
+<script src="/web/scout-edit.js"></script>
+</body>
+</html>

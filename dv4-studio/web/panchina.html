@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#0f0e0f">
+<title>Panchina · SpikeLabs</title>
+<link rel="stylesheet" href="/web/style.css">
+<link rel="stylesheet" href="/web/panchina.css">
+</head>
+<body class="pn">
+<!-- accesso con PIN -->
+<main id="login" class="pn-login hidden">
+  <div class="brand">Spike<b>Labs</b></div>
+  <h2>Panchina</h2>
+  <p class="small">PIN della partita</p>
+  <input type="password" id="pin" inputmode="numeric" autocomplete="one-time-code" maxlength="8" placeholder="PIN">
+  <button class="primary" id="b-pin">Accedi</button>
+  <div class="small err" id="pin-msg"></div>
+</main>
+
+<div id="app" class="hidden">
+  <header class="pn-top">
+    <div class="brand">Spike<b>Labs</b></div>
+    <span class="small" id="agg"></span>
+  </header>
+
+  <section class="pn-tab" id="tabellone"></section>
+
+  <nav class="pn-nav" id="nav">
+    <button data-v="partita" class="on">Partita</button>
+    <button data-v="numeri">Numeri</button>
+    <button data-v="pall">Distribuzione</button>
+    <button data-v="tabellino">Tabellino</button>
+  </nav>
+
+  <main class="pn-main">
+    <section data-v="partita" class="pn-v">
+      <div class="pn-video hidden" id="video-box">
+        <video id="video" playsinline muted controls></video>
+        <div class="pn-vbar"><span class="small" id="v-stato">Dal vivo</span><div class="grow"></div><button id="b-live" class="hidden">● Diretta</button><button id="b-fs" class="b-fs" title="Schermo intero">⤢ Schermo intero</button></div>
+      </div>
+      <div class="small pn-novideo hidden" id="no-video">Nessun video dal vivo: la registrazione dalla telecamera non è attiva.</div>
+      <h3>Formazioni</h3>
+      <div class="pn-form" id="form"></div>
+      <h3>Azione in corso</h3>
+      <div class="pn-corso" id="corso"></div>
+      <h3>Ultime azioni <span class="small" id="replay-nota"></span></h3>
+      <div id="scambi" class="pn-scambi"></div>
+    </section>
+
+    <section data-v="numeri" class="pn-v hidden">
+      <div class="pn-filtri"><div class="seg" id="num-set"></div></div>
+      <div id="numeri"></div>
+    </section>
+
+    <section data-v="pall" class="pn-v hidden">
+      <div class="pn-filtri pn-adesso" id="pal-adesso"></div>
+      <div class="pn-ora hidden" id="pal-ora"></div>
+      <div class="pn-filtri">
+        <div class="seg" id="pal-sq"></div>
+        <div class="seg" id="pal-fase"><button data-v="auto" class="hidden">Fase attuale</button><button data-v="tutte" class="on">Tutti</button><button data-v="ric">Ricezione</button><button data-v="rbuona">Ric. # +</button><button data-v="rscarsa">Ric. ! −</button><button data-v="contr">Contrattacco</button></div>
+        <div class="seg" id="pal-set"></div>
+      </div>
+      <div class="pn-filtri"><span class="small">Palleggiatore in</span><div class="seg" id="pal-rot"></div></div>
+      <div id="pal-campo"></div>
+      <h3>Per rotazione</h3>
+      <div id="pall"></div>
+      <p class="small">Avversario · rotazione attuale: attacchi della squadra avversaria con il palleggiatore nella posizione che occupa adesso in campo; si aggiorna a ogni rotazione. Fase attuale: in ricezione primo attacco dopo ricezione, al servizio contrattacco (break).</p>
+      <p class="small">Campo: attacchi per zona di partenza (prima linea 4 3 2, seconda linea 5 6 1, pipe in 6). Tabella: F posto 4 (e seconda linea da 5) · C centro · B posto 2 (e seconda linea da 1) · P pipe · S attacco del palleggiatore; righe = posizione del palleggiatore.</p>
+    </section>
+
+    <section data-v="tabellino" class="pn-v hidden">
+      <iframe id="tab-frame" class="pn-frame" title="Tabellino"></iframe>
+    </section>
+  </main>
+</div>
+<script src="/web/panchina.js"></script>
+</body>
+</html>
