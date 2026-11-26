@@ -387,6 +387,8 @@ def crea_github(repo, nota="", verifica_prima=True, log=print):
 
     # 2) impacchetta tutti i file leggeri in codice.zip (~1,3 MB) + manifest.json
     v = datetime.datetime.now().strftime("%Y.%m.%d-%H%M")
+    if prima and v <= (prima.get("versione") or ""):
+        v = datetime.datetime.now().strftime("%Y.%m.%d-%H%M%S")
     tag = "v" + v
     man = {
         "versione": v, "data": datetime.datetime.now().isoformat(timespec="seconds"),
