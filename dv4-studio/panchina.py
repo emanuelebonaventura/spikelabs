@@ -39,8 +39,14 @@ HLS_FILE = re.compile(r"^live(\d{0,6})\.(m3u8|ts)$")
 
 
 class _HTTPServer(ThreadingHTTPServer):
-    allow_reuse_address = True
+    # porta esclusiva su Windows (SO_REUSEADDR permetteva due server sulla stessa porta)
+    allow_reuse_address = os.name != "nt"
     daemon_threads = True
+
+    def server_bind(self):
+        if os.name == "nt" and hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
     request_queue_size = 128
 
     def handle_error(self, request, client_address):

@@ -2498,8 +2498,15 @@ def cattura_annulla():
 
 # ----------------------------------------------------------------------- server
 class _StudioServer(ThreadingHTTPServer):
-    allow_reuse_address = True
+    # Su Windows SO_REUSEADDR lascia aprire un secondo server sulla stessa porta: due SpikeLabs (codice vecchio e
+    # nuovo) si dividevano le richieste a caso, script e API rotti (2026-11-26). Qui la porta è esclusiva.
+    allow_reuse_address = os.name != "nt"
     daemon_threads = True
+
+    def server_bind(self):
+        if os.name == "nt" and hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
     # default Python = 5: Chrome apre 6-8 connessioni insieme al cambio pagina (CSS+JS) e Windows rifiutava le ultime!
     request_queue_size = 128
 
