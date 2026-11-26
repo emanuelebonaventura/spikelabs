@@ -1272,7 +1272,7 @@ async function panchina() {
     <label class="chk pan-lan"><input type="checkbox" id="pan-lan" ${lanInit ? "checked" : ""}> Accesso anche in rete locale (stesso Wi-Fi o hotspot, stesso PIN)</label>
     <div id="pan-info" class="pan-info"></div>
     <div class="row-actions"><button id="pan-ferma" class="ghost">Ferma la panchina</button><button id="pan-riavvia" class="ghost hidden">Riavvia tunnel</button><div class="grow"></div><button onclick="chiudiDialog()">Chiudi</button><button class="primary" id="pan-avvia">${s0.attiva ? "Applica" : "Avvia"}</button></div>`);
-  const qDef = String(s0.qualita || store.get("panchina.qualita", 480));
+  const qDef = String(s0.qualita || store.get("panchina.qualita", 720));
   $("#pan-q").value = ["480", "720", "1080"].includes(qDef) ? qDef : "720";
   $("#pan-ferma").classList.toggle("hidden", !s0.attiva);
   let qrUrl = "";
