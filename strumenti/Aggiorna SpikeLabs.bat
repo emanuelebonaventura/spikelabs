@@ -1,6 +1,6 @@
 @echo off
-rem Installa l'ultima versione di SpikeLabs pubblicata nella cartella degli aggiornamenti (Google Drive).
-rem Tocca solo il programma: stagioni, partite, video, tasti, impostazioni e preferenze restano come sono.
+rem Installa l'ultima versione di SpikeLabs pubblicata su GitHub Releases (predefinito) o nella cartella configurata.
+rem Aggiorna programma, modelli, tasti, impostazioni, preferenze e squadre/rose delle stagioni: partite e video restano intatti.
 rem Funziona sia da Aquila\strumenti sia dalla cartella "SpikeLabs aggiornamenti" su Drive (primo aggiornamento).
 setlocal
 set "PY="

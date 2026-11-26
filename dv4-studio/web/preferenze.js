@@ -134,7 +134,7 @@ function disegnaAggiornamenti() {
       <div class="pf-r">
         <div class="pf-l">
           <b>Verifica automatica e rilascio</b>
-          <span class="small">Prima di pubblicare esegue i test di sintassi e i test automatici: se qualcosa fallisce blocca il rilascio. Carica solo i file cambiati (~1,3 MB per il codice).</span>
+          <span class="small">Prima di pubblicare esegue i test di sintassi e i test automatici: se qualcosa fallisce blocca il rilascio. Include programma, modelli, tasti, impostazioni, preferenze e squadre/rose delle stagioni (mai partite o video), caricando solo i file cambiati (~1,3 MB).</span>
         </div>
         <div class="pf-c" style="gap:8px;flex-wrap:wrap">
           <input type="text" class="pf-txt" id="agg-nota" placeholder="Nota per l'altro PC (facoltativa)" value="${esc(PF.aggNota || "")}">
@@ -178,7 +178,7 @@ function disegnaAggiornamenti() {
     disegna();
   };
   if ($("#agg-inst")) $("#agg-inst").onclick = async () => {
-    if (!(await confermaTema("Aggiorna e riavvia", `Installare la versione <b>${esc(rem.versione)}</b>? SpikeLabs si chiuderà per pochi secondi e si riaprirà automaticamente. Stagioni, partite, video e preferenze non vengono toccati.`, "Aggiorna e riavvia"))) return;
+    if (!(await confermaTema("Aggiorna e riavvia", `Installare la versione <b>${esc(rem.versione)}</b>? SpikeLabs si chiuderà per pochi secondi e si riaprirà automaticamente. Partite, video e analisi/montaggi salvati non vengono toccati (si aggiornano programma, tasti, impostazioni, preferenze e squadre delle stagioni).`, "Aggiorna e riavvia"))) return;
     try {
       await api("/api/aggiornamenti/installa", {});
       document.body.innerHTML = `<div style="display:grid;place-items:center;height:100vh;text-align:center"><div><h2>Aggiornamento in corso…</h2><p class="small">SpikeLabs si riaprirà da solo fra pochi secondi.</p></div></div>`;

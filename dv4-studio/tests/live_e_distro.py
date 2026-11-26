@@ -43,12 +43,79 @@ def test_distro_elenco():
         assert not rel.endswith(".dvw"), f"File .dvw finito nel pacchetto: {rel}"
         assert not rel.endswith(".bak"), f"File .bak finito nel pacchetto: {rel}"
         assert not rel.endswith(".npz"), f"File .npz finito nel pacchetto: {rel}"
-        assert not rel.startswith("dv4-studio/stagioni/"), f"Stagione finita nel pacchetto: {rel}"
+        if rel.startswith("dv4-studio/stagioni/"):
+            assert distro._e_stagione(rel), f"File non permesso dentro stagioni/: {rel}"
         assert os.path.basename(rel) not in (
-            "tasti.json", "impostazioni.json", "preferenze.json",
             "montaggi.json", "conversioni.json", "squadre-alias.json",
-        ), f"File personale nel pacchetto: {rel}"
+        ), f"File locale non previsto nel pacchetto: {rel}"
+    for cfg in ("tasti.json", "impostazioni.json", "preferenze.json"):
+        if os.path.isfile(os.path.join(STUDIO, cfg)):
+            assert f"dv4-studio/{cfg}" in el, f"Configurazione mancante dal pacchetto: {cfg}"
+    stag_dir = os.path.join(STUDIO, "stagioni")
+    if os.path.isdir(stag_dir):
+        for n in os.listdir(stag_dir):
+            if os.path.isfile(os.path.join(stag_dir, n, "stagione.json")):
+                assert f"dv4-studio/stagioni/{n}/stagione.json" in el, f"Stagione mancante dal pacchetto: {n}"
     print(f"OK  distro.elenco_programma ({len(el)} file)")
+
+
+def test_distro_stagioni_sicurezza():
+    tmp = tempfile.mkdtemp(prefix="sl_st_")
+    old_bk = distro.BACKUP
+    try:
+        inst = os.path.join(tmp, "inst")
+        distro.BACKUP = os.path.join(tmp, "bk")
+        st_old = os.path.join(inst, "dv4-studio", "stagioni", "Locale", "stagione.json")
+        st_cur = os.path.join(inst, "dv4-studio", "stagioni", "Serie B", "stagione.json")
+        dvw = os.path.join(inst, "dv4-studio", "stagioni", "Serie B", "scout", "partita.dvw")
+        os.makedirs(os.path.dirname(st_old), exist_ok=True)
+        os.makedirs(os.path.dirname(dvw), exist_ok=True)
+        distro.scrivi_json(st_old, {"nome": "Locale", "squadre": {"L1": {"nome": "Loc"}}})
+        distro.scrivi_json(st_cur, {"nome": "Serie B", "squadre": {"A": {"nome": "Vecchia"}}})
+        with open(dvw, "w", encoding="utf-8") as f:
+            f.write("dvw-intatto")
+
+        installato = {
+            "versione": "2026.11.26-1000",
+            "file": {
+                "dv4-studio/stagioni/Locale/stagione.json": {"h": distro.impronta(st_old), "n": os.path.getsize(st_old)},
+                "dv4-studio/stagioni/Serie B/stagione.json": {"h": distro.impronta(st_cur), "n": os.path.getsize(st_cur)},
+            },
+        }
+        nuovo_cur = json.dumps({"nome": "Serie B", "squadre": {"A": {"nome": "Nuova"}, "B": {"nome": "Aggiunta"}}}).encode("utf-8")
+        nuovo_new = json.dumps({"nome": "Coppa", "squadre": {"C": {"nome": "CoppaTeam"}}}).encode("utf-8")
+        blobs = {
+            "dv4-studio/stagioni/Serie B/stagione.json": nuovo_cur,
+            "dv4-studio/stagioni/Coppa/stagione.json": nuovo_new,
+        }
+        import hashlib
+        man = {
+            "versione": "2026.11.26-1100",
+            "file": {
+                k: {"h": hashlib.sha256(v).hexdigest(), "n": len(v), "pack": "codice"}
+                for k, v in blobs.items()
+            },
+        }
+        copia, togli, mod, _ = distro.da_installare(inst, man, installato)
+        assert set(copia) == set(blobs.keys())
+        assert togli == [], f"Stagione locale messa in togli: {togli}"
+
+        def scrivi(lista):
+            for r in lista:
+                p = os.path.join(inst, *r.split("/"))
+                os.makedirs(os.path.dirname(p), exist_ok=True)
+                with open(p, "wb") as f:
+                    f.write(blobs[r])
+
+        distro._applica_piano(inst, man, installato, copia, togli, mod, scrivi)
+        assert os.path.isfile(st_old), "Stagione locale rimossa!"
+        assert open(dvw, encoding="utf-8").read() == "dvw-intatto", "File .dvw toccato!"
+        assert "B" in distro.leggi_json(st_cur)["squadre"]
+        assert os.path.isdir(os.path.join(inst, "dv4-studio", "stagioni", "Coppa", "scout"))
+        print("OK  distro stagioni (aggiorna rose, crea scout/, preserva .dvw e stagioni locali)")
+    finally:
+        distro.BACKUP = old_bk
+        shutil.rmtree(tmp, ignore_errors=True)
 
 
 def test_panchina_locale():
@@ -140,5 +207,6 @@ def test_panchina_locale():
 if __name__ == "__main__":
     test_hls_profili()
     test_distro_elenco()
+    test_distro_stagioni_sicurezza()
     test_panchina_locale()
     print("TUTTI I TEST LIVE/DISTRO OK")

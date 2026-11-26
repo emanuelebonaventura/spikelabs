@@ -51,7 +51,7 @@ def main(dest):
     d = os.path.join(dest, "dv4-studio")
     for f in os.listdir(STUDIO):
         p = os.path.join(STUDIO, f)
-        if f.endswith((".py", ".ps1")) or f in ("tasti.json", "impostazioni.json", "montaggi.json", "conversioni.json", "squadre-alias.json"):
+        if f.endswith((".py", ".ps1")) or f in ("tasti.json", "impostazioni.json", "preferenze.json", "montaggi.json", "conversioni.json", "squadre-alias.json"):
             if os.path.isfile(p) and not salta(f):
                 copia_file(p, os.path.join(d, f))
     for c in ("web", "predefiniti", "bin"):

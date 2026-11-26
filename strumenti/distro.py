@@ -8,7 +8,10 @@ Come funziona su GitHub Releases (repo privato o pubblico, es. emanuelebonaventu
     blocca la pubblicazione.
   - Sul PC che riceve non serve nemmeno `gh`: basta la libreria standard Python (usa il token salvato nelle
     Preferenze oppure `gh auth token` se `gh` è configurato).
-  - Non tocca mai stagioni, partite, video, tasti, impostazioni, preferenze, alias o dati del motore.
+  - Include anche l'elenco squadre/rose delle stagioni (`dv4-studio/stagioni/<nome>/stagione.json`, con combinazioni
+    e chiamate), `tasti.json`, `impostazioni.json` e `preferenze.json`. Non tocca mai partite (`.dvw` in `scout/`),
+    cestino, analisi/montaggi salvati, video, cartelle video locali, `conversioni.json`, `squadre-alias.json` o dati
+    del motore, e non elimina mai stagioni presenti sul PC che riceve.
     Prima di applicare salva una copia di sicurezza per il ripristino in 1 clic.
 
 uso:
@@ -61,6 +64,22 @@ _GH_TOKEN_CACHE = None
 # ---------- utilità ----------
 def salta(nome):
     return any(fnmatch.fnmatch(nome, s) for s in SALTA)
+
+
+def _e_stagione(rel):
+    return rel.startswith("dv4-studio/stagioni/") and rel.endswith("/stagione.json") and rel.count("/") == 3
+
+
+def _riepilogo_stagioni(el):
+    righe = []
+    for rel, src in sorted(el.items()):
+        if not _e_stagione(rel):
+            continue
+        d = leggi_json(src, {}) or {}
+        nome = d.get("nome") or rel.split("/")[2]
+        sq = d.get("squadre") or {}
+        righe.append(f"{nome} ({len(sq)} squadre)")
+    return righe
 
 
 def impronta(path):
@@ -304,10 +323,18 @@ def elenco_programma(inst):
         f("strumenti/" + n)
     st = os.path.join(inst, "dv4-studio")
     for n in os.listdir(st):
-        if n.endswith((".py", ".ps1")):
+        if n.endswith((".py", ".ps1")) or n in ("tasti.json", "impostazioni.json", "preferenze.json"):
             f("dv4-studio/" + n)
     for c in ("web", "predefiniti", "bin"):
         d("dv4-studio/" + c)
+    stag = os.path.join(st, "stagioni")
+    if os.path.isdir(stag):
+        for n in sorted(os.listdir(stag)):
+            if salta(n) or n.startswith("."):
+                continue
+            p_st = os.path.join(stag, n, "stagione.json")
+            if os.path.isfile(p_st):
+                f(f"dv4-studio/stagioni/{n}/stagione.json", p_st)
     mo = os.path.join(inst, "dv4-vision-tracker")
     for n in os.listdir(mo):
         if n.endswith(".py"):
@@ -405,10 +432,15 @@ def crea_github(repo, nota="", verifica_prima=True, log=print):
         mpath = os.path.join(tmp, "manifest.json")
         scrivi_json(mpath, man)
 
+        st_info = _riepilogo_stagioni(el)
         corpo = (nota + "\n\n" if nota else "") + f"File cambiati: {len(nuovi) if prima else len(file_man)}, rimossi: {len(tolti)}."
+        if st_info:
+            corpo += "\n\nStagioni incluse (squadre/rose): " + ", ".join(st_info) + "."
         if nuovi and prima:
             corpo += "\n\n" + "\n".join(f"- `{r}`" for r in nuovi[:30])
         rel = _gh_ensure_release(repo, tag, f"SpikeLabs {v}", corpo, token)
+        if st_info:
+            log("Stagioni incluse: " + ", ".join(st_info) + ".")
         log(f"Caricamento codice.zip ({mb(os.path.getsize(zpath))}) e manifest.json su {tag}…")
         _gh_upload_asset(rel["upload_url"], "codice.zip", zpath, token)
         _gh_upload_asset(rel["upload_url"], "manifest.json", mpath, token)
@@ -560,6 +592,7 @@ def da_installare(inst, man, installato, cartella_file=None):
                 modello_locale.append(rel)
         copia.append(rel)
     togli = [r for r in installato.get("file", {}) if r not in man["file"]
+             and not _e_stagione(r)
              and os.path.isfile(os.path.join(inst, *r.split("/")))]
     return copia, togli, modello_locale, assenti
 
@@ -588,6 +621,9 @@ def _applica_piano(inst, man, installato, copia, togli, modello_locale, scrivi_f
         if os.path.isfile(os.path.join(inst, "strumenti", "requirements.txt")) else None
 
     scrivi_file_fn(copia)
+    for r in copia:
+        if _e_stagione(r):
+            os.makedirs(os.path.join(os.path.dirname(os.path.join(inst, *r.split("/"))), "scout"), exist_ok=True)
     for r in togli:
         try:
             os.remove(os.path.join(inst, *r.split("/")))
@@ -670,7 +706,8 @@ def aggiorna(repo=None, cartella=None, inst=None, si=False, avvio=False):
                      f" (installata: {installato.get('versione') or 'nessuna'}).\n"
                      + (f"\nNota: {man['nota']}\n" if man.get("nota") else "")
                      + f"\n{len(copia)} file da aggiornare, {len(togli)} da rimuovere:\n{righe}\n\n"
-                     "Stagioni, partite, video, tasti, impostazioni e preferenze non vengono toccati.\nInstallare ora?")
+                     "Partite, video e analisi/montaggi salvati non vengono toccati\n"
+                     "(si aggiornano programma, tasti, impostazioni, preferenze e squadre delle stagioni).\nInstallare ora?")
             if not dom.chiedi("Aggiornamento SpikeLabs", testo, True):
                 return 0
             if modello_locale and not dom.chiedi(
@@ -791,8 +828,13 @@ def ripristina(si=False):
     if not dom.chiedi("Ripristino SpikeLabs", f"Rimettere i file di prima dell'aggiornamento ({vs[-1]})?", True):
         return 0
     for r in info.get("nuovi", []):
+        p = os.path.join(inst, *r.split("/"))
+        if _e_stagione(r):
+            sc = os.path.join(os.path.dirname(p), "scout")
+            if os.path.isdir(sc) and os.listdir(sc):
+                continue
         try:
-            os.remove(os.path.join(inst, *r.split("/")))
+            os.remove(p)
         except OSError:
             pass
     for r in info.get("copiati", []) + info.get("tolti", []):
