@@ -18,6 +18,7 @@ import mimetypes
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import threading
@@ -2496,7 +2497,29 @@ def cattura_annulla():
 
 
 # ----------------------------------------------------------------------- server
+class _StudioServer(ThreadingHTTPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+    # default Python = 5: Chrome apre 6-8 connessioni insieme al cambio pagina (CSS+JS) e Windows rifiutava le ultime!
+    request_queue_size = 128
+
+    def handle_error(self, request, client_address):
+        exc = sys.exc_info()[1]
+        if isinstance(exc, (ConnectionResetError, ConnectionAbortedError, BrokenPipeError, TimeoutError, socket.timeout)):
+            return
+        super().handle_error(request, client_address)
+
+
 class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def setup(self):
+        super().setup()
+        try:
+            self.request.settimeout(30)
+        except OSError:
+            pass
+
     def log_message(self, *a):
         pass
 
@@ -2507,14 +2530,19 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
-        self.wfile.write(body)
+        try:
+            self.wfile.write(body)
+        except (ConnectionResetError, ConnectionAbortedError, BrokenPipeError, TimeoutError, socket.timeout, OSError):
+            pass
 
     def _mjpeg(self, fonte):
         """Flusso MJPEG (multipart/x-mixed-replace) per l'anteprima: ogni fotogramma nuovo appena c'è, finché la
         pagina resta aperta. `fonte()` dà l'ultimo JPEG; senza immagini per 10 s il flusso finisce."""
+        self.close_connection = True
         self.send_response(200)
         self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=fotogramma")
         self.send_header("Cache-Control", "no-store")
+        self.send_header("Connection", "close")
         self.end_headers()
         ultimo, t_ultimo = None, time.time()
         try:
@@ -2552,9 +2580,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", ctype)
         self.send_header("Accept-Ranges", "bytes")
         self.send_header("Content-Length", str(end - start + 1))
-        # pagine, script e stili dell'app: sempre la versione su disco (con F5 il browser teneva a volte il JS vecchio)
-        if ctype.split(";")[0] in ("text/html", "text/javascript", "application/javascript", "text/css"):
-            self.send_header("Cache-Control", "no-cache")
+        # pagine, script e stili dell'app: sempre la versione su disco (senza doppio header Cache-Control)
         self.send_header("Cache-Control", "no-store" if ctype.startswith(("text/", "application/javascript")) else "max-age=3600")
         self.end_headers()
         with open(path, "rb") as f:
@@ -2609,6 +2635,7 @@ class Handler(BaseHTTPRequestHandler):
                 dest = "/correzione" + ("?path=" + urllib.parse.quote(_base_dvw(p)) if p else "")
                 self.send_response(302)
                 self.send_header("Location", dest)
+                self.send_header("Content-Length", "0")
                 self.end_headers()
                 return None
             if u.path == "/api/diario":
@@ -3297,7 +3324,7 @@ def main():
     foglio_gara.CHROME = chrome_exe
     url = f"http://127.0.0.1:{a.port}/" + (f"?partita={urllib.parse.quote(a.partita)}" if a.partita else "")
     try:
-        srv = ThreadingHTTPServer(("127.0.0.1", a.port), Handler)
+        srv = _StudioServer(("127.0.0.1", a.port), Handler)
     except OSError:
         # già in esecuzione: basta aprire la finestra
         if not a.no_window:

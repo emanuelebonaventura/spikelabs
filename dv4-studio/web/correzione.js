@@ -479,7 +479,7 @@ function disegnaPrepara() {
   const vai = $("#pp-vai"); if (vai) vai.onclick = () => vaiPasso(2);
   clearTimeout(C.mstT);
   if (!sp.ok) C.mstT = setTimeout(async () => {
-    if (C.passo !== 1) return;
+    if (C.passo !== 1 || !C.d) return;
     const prima = !!(C.mst && C.mst.sync);
     C.mst = await api("/api/motore/stato?path=" + encodeURIComponent(C.d.path)).catch(() => C.mst);
     if (!prima && C.mst && C.mst.sync) { await salvaSeServe(); toast("Timecode stimati dal motore disponibili"); return apri(C.d.path); }

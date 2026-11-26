@@ -41,6 +41,7 @@ HLS_FILE = re.compile(r"^live(\d{0,6})\.(m3u8|ts)$")
 class _HTTPServer(ThreadingHTTPServer):
     allow_reuse_address = True
     daemon_threads = True
+    request_queue_size = 128
 
     def handle_error(self, request, client_address):
         # chiusure improvvise di connessioni HTTP/1.1 Keep-Alive da browser/cloudflared: normali, niente traceback nei log
