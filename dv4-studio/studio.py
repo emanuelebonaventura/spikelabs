@@ -206,9 +206,10 @@ def start_conversion(name, info):
 
 def start_sync(name, dopo=None):
     with _lock:
-        if _jobs.get(name, {}).get("stato") == "in corso":
+        cur = _jobs.get(name) or {}
+        if cur.get("stato") == "in corso" and cur.get("tipo") == "sincronizzazione":
             return
-        _jobs[name] = {"tipo": "sincronizzazione", "stato": "in corso", "avanzamento": 0, "messaggio": "avvio…"}
+        _jobs[name] = {"tipo": "sincronizzazione", "stato": "in corso", "avanzamento": 2, "messaggio": "Avvio sincronizzazione…"}
 
     def run():
         p = subprocess.Popen([VENV_PY, "-u", os.path.join(TRACKER, "sincronizza.py"), name], cwd=TRACKER,
@@ -216,14 +217,44 @@ def start_sync(name, dopo=None):
                              creationflags=NO_WINDOW, env={**os.environ, "PYTHONIOENCODING": "utf-8"})
         last = ""
         for line in p.stdout:
-            last = line.strip() or last
-            m = re.search(r"(\d+)/(\d+) scambi", line)
+            s = line.strip()
+            if not s:
+                continue
+            last = s
+            low = s.lower()
+            m = re.search(r"(\d+)/(\d+) scambi", s)
             with _lock:
+                cur_p = _jobs[name].get("avanzamento", 0)
                 if m:
-                    _jobs[name]["avanzamento"] = int(100 * int(m.group(1)) / int(m.group(2)))
-                _jobs[name]["messaggio"] = last[-120:]
+                    tot = max(int(m.group(2)), 1)
+                    pct = int(25 + 70 * int(m.group(1)) / tot)
+                    _jobs[name]["avanzamento"] = max(cur_p, min(95, pct))
+                    _jobs[name]["messaggio"] = f"Stima timecode: {m.group(1)}/{m.group(2)} scambi"
+                elif "caricamento modello" in low:
+                    _jobs[name]["avanzamento"] = max(cur_p, 5)
+                    _jobs[name]["messaggio"] = "Caricamento modello e dati della partita…"
+                elif "calcolo tracce" in low:
+                    _jobs[name]["avanzamento"] = max(cur_p, 10)
+                    _jobs[name]["messaggio"] = "Calcolo tracce e salti dei giocatori…"
+                elif "ricerca battute nel video (1/2)" in low:
+                    _jobs[name]["avanzamento"] = max(cur_p, 20)
+                    _jobs[name]["messaggio"] = "Ricerca battute nel video (1/2)…"
+                elif "ricerca battute nel video (2/2)" in low:
+                    _jobs[name]["avanzamento"] = max(cur_p, 35)
+                    _jobs[name]["messaggio"] = "Ricerca battute nel video (2/2)…"
+                elif "riallineamento delle battute" in low:
+                    _jobs[name]["avanzamento"] = max(cur_p, 15)
+                    _jobs[name]["messaggio"] = "Riallineamento delle battute nel video…"
+                elif "controllo dei lati" in low:
+                    _jobs[name]["avanzamento"] = max(cur_p, 20)
+                    _jobs[name]["messaggio"] = "Controllo dei lati del campo…"
+                elif "salvataggio file sync" in low:
+                    _jobs[name]["avanzamento"] = max(cur_p, 97)
+                    _jobs[name]["messaggio"] = "Salvataggio file sync…"
+                else:
+                    _jobs[name]["messaggio"] = last[-120:]
         ok = p.wait() == 0
-        msg = "file sincronizzato pronto" if ok else last[-200:]
+        msg = "File sync pronto" if ok else last[-200:]
         if ok and dopo:
             try:
                 msg = dopo() or msg
@@ -701,29 +732,34 @@ def motore_prepara(path):
         raise ValueError("Calibrazione del campo richiesta")
     if st["sync"] and st["analizzata"]:
         return st
+    # analisi già completata: avvia direttamente la sincronizzazione così _jobs[name] è subito "in corso"
+    if st["analizzata"]:
+        motore_sincronizza(path)
+        return motore_stato(path)
     motore_avvia(path)
     name = motore_nome(path)
     with _lock:
-        if (_jobs.get(name) or {}).get("tipo") == "preparazione" and _jobs[name].get("stato") == "in corso":
+        cur = _jobs.get(name) or {}
+        if cur.get("stato") == "in corso" and cur.get("tipo") in ("preparazione", "sincronizzazione"):
             return motore_stato(path)
-        _jobs[name] = {"tipo": "preparazione", "stato": "in corso", "avanzamento": 0, "messaggio": "analisi del video…"}
+        _jobs[name] = {"tipo": "preparazione", "stato": "in corso", "avanzamento": 0, "messaggio": "Analisi del video in corso…"}
 
     def attendi():
         import pannello
-        for _ in range(6 * 60 * 4):                  # al massimo 4 ore
+        for _ in range(12 * 60 * 4):                 # al massimo 4 ore (controllo ogni 5 s)
             info = load_partite()[name]
             stati = [pannello.step_status(k, name, info)[0] for k, _ in PASSI]
             if "errore" in stati:
                 with _lock:
-                    _jobs[name].update(stato="errore", messaggio="errore nell'analisi del video")
+                    _jobs[name].update(stato="errore", messaggio="Errore nell'analisi del video")
                 return
             if all(s == "fatto" for s in stati):
                 break
-            time.sleep(10)
+            time.sleep(5)
         else:
             return
         with _lock:
-            _jobs.pop(name, None)
+            _jobs[name].update(messaggio="Avvio sincronizzazione…")
         try:
             motore_sincronizza(path)
         except Exception as e:  # noqa: BLE001

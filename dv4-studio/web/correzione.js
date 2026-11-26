@@ -344,10 +344,18 @@ function registroDaFile() {
 function statoPrepara() {
   const s = C.mst;
   if (!s) return { ok: false, t: "stato non disponibile" };
+  const lav = s.lavoro && s.lavoro.stato === "in corso";
+  const corso = (s.passi || []).filter((p) => p.stato === "incorso");
+  if (C.prepAvvio) return { ok: false, run: true, t: "avvio preparazione…" };
+  if (corso.length || lav) {
+    if (corso.length) return { ok: false, run: true, t: `analisi del video ${Math.min(...corso.map((p) => p.pct))}%` };
+    const pct = s.lavoro.avanzamento || 0;
+    return { ok: false, run: true, t: pct > 2 ? `timecode ${pct}%` : (s.lavoro.messaggio || "timecode in elaborazione…") };
+  }
   if (C.motoreOk || s.sync) return { ok: true, t: "fatto" };
   if (!s.video_ok) return { ok: false, t: "video assente" };
-  const lav = s.lavoro && s.lavoro.stato === "in corso", corso = s.passi.filter((p) => p.stato === "incorso");
-  if (corso.length || lav) return { ok: false, run: true, t: corso.length ? `analisi del video ${Math.min(...corso.map((p) => p.pct))}%` : "timecode in elaborazione…" };
+  if (s.lavoro && s.lavoro.stato === "errore") return { ok: false, err: true, t: "errore" };
+  if ((s.passi || []).some((p) => p.stato === "errore")) return { ok: false, err: true, t: "errore analisi" };
   if (!s.calibrazione.fatta) return { ok: false, t: "calibrazione del campo richiesta" };
   return { ok: false, t: "da completare" };
 }
@@ -457,34 +465,103 @@ function automaticiScaduti() {
 }
 function disegnaPrepara() {
   const s = C.mst || { passi: [], calibrazione: {} }, sp = statoPrepara();
-  const ic = (ok, run) => `<i class="${ok ? "ok" : run ? "run" : ""}">${ok ? "✓" : run ? "…" : ""}</i>`;
-  const an = s.passi || [], anOk = an.length > 0 && an.every((p) => p.stato === "fatto"), anRun = an.some((p) => p.stato === "incorso");
-  const anPct = anRun ? Math.min(...an.filter((p) => p.stato === "incorso").map((p) => p.pct)) : 0;
-  const tempiOk = C.motoreOk || !!s.sync, tempiRun = !!(s.lavoro && s.lavoro.stato === "in corso");
+  const ic = (ok, run, err) => `<i class="${ok ? "ok" : err ? "err" : run ? "run" : ""}">${ok ? "✓" : err ? "!" : run ? "…" : ""}</i>`;
+  const an = s.passi || [], anOk = an.length > 0 && an.every((p) => p.stato === "fatto");
+  const anCorso = an.filter((p) => p.stato === "incorso"), anRun = anCorso.length > 0;
+  const anErr = !anRun && an.some((p) => p.stato === "errore");
+  const anPct = anRun ? Math.min(...anCorso.map((p) => p.pct)) : 0;
+  const anTxt = anOk ? "fatta"
+    : anRun ? anCorso.map((p) => `${p.titolo} ${p.testo || p.pct + "%"}`).join(" · ")
+    : anErr ? "errore nell'analisi" : "non eseguita";
+  const lav = s.lavoro || null;
+  const lavRun = !!(lav && lav.stato === "in corso");
+  const tempiRun = !!C.prepAvvio || (lavRun && (!anRun || lav.tipo === "sincronizzazione"));
+  const tempiErr = !tempiRun && !!(lav && lav.stato === "errore");
+  const tempiOk = (C.motoreOk || !!s.sync) && !tempiRun;
+  const tempiPct = lavRun ? (lav.avanzamento || 0) : 0;
+  const tempiTxt = tempiOk ? "pronti"
+    : C.prepAvvio ? "avvio…"
+    : tempiRun ? (tempiPct > 2 ? `${tempiPct}%` : "in corso…")
+    : tempiErr ? "errore"
+    : anOk ? "pronti per la stima" : "dopo l'analisi";
+  const inCorso = !!C.prepAvvio || anRun || lavRun;
+  const progPct = anRun ? anPct : tempiPct;
+  const indet = !!C.prepAvvio || (!anRun && tempiRun && tempiPct <= 2);
+  const progMsg = C.prepAvvio ? (anOk ? "Avvio stima dei timecode…" : "Avvio preparazione della partita…")
+    : anRun ? `Analisi del video: ${anTxt}`
+    : tempiRun ? (lav.messaggio || "Stima dei timecode in corso…") : "";
+  const errMsg = tempiErr ? (lav.messaggio || "Errore durante la stima dei timecode")
+    : anErr ? "Errore durante l'analisi del video. Riprova con Prepara la partita." : "";
+  const statoBox = inCorso
+    ? `<div class="cr-prep-box" id="pp-stato">
+         <div class="cr-prep-riga"><span class="cr-prep-msg">${esc(progMsg)}</span>${!indet ? `<span class="cr-prep-pct">${progPct}%</span>` : ""}</div>
+         <div class="bar${indet ? " indet" : ""}"><i style="width:${indet ? 35 : progPct}%"></i></div>
+         <div class="chi">${anRun ? "Elaborazione in background: SpikeLabs può essere chiuso. La pagina si aggiorna al termine." : "Elaborazione in corso: la pagina passa automaticamente alla revisione al termine."}</div>
+       </div>`
+    : errMsg
+      ? `<div class="cr-prep-box err" id="pp-stato"><b>Preparazione non riuscita</b><div class="small">${esc(errMsg)}</div></div>`
+      : "";
+  const btnLbl = C.prepAvvio ? "Avvio in corso…" : anRun ? "Analisi in corso…" : tempiRun ? "Stima timecode in corso…" : "Prepara la partita";
   $("#pannello").innerHTML = `<div><h2>1 · Preparazione della partita</h2><div class="chi">Elaborazione automatica. Richiesta solo la calibrazione del campo, una volta per video.</div></div>
     <div class="righe">
       <div class="rg">${ic(s.video_ok)}<span>Video della partita</span><span class="small">${s.video_ok ? "collegato" : "manca: collegalo dalla Rilevazione"}</span></div>
       <div class="rg">${ic(s.calibrazione.fatta)}<span>Calibrazione del campo <span class="small">· manuale</span></span><span>${s.calibrazione.fatta ? `<span class="small">fatto</span>` : `<button id="pp-cal" class="primary">Calibra il campo</button>`}</span></div>
-      <div class="rg">${ic(anOk, anRun)}<span>Analisi del video <span class="small">· giocatori, palla, movimento</span></span><span class="small">${anOk ? "fatta" : anRun ? anPct + "%" : "non eseguita"}</span></div>
-      <div class="rg">${ic(tempiOk, tempiRun)}<span>Timecode stimati dal motore</span><span class="small">${tempiOk ? "pronti" : tempiRun ? "in preparazione…" : "dopo l'analisi"}</span></div>
+      <div class="rg">${ic(anOk, anRun, anErr)}<span>Analisi del video <span class="small">· giocatori, palla, movimento</span></span><span class="small">${esc(anTxt)}</span></div>
+      <div class="rg">${ic(tempiOk, tempiRun, tempiErr)}<span>Timecode stimati dal motore</span><span class="small">${esc(tempiTxt)}</span></div>
       <div class="rg">${ic(false)}<span>Alzate mancanti <span class="small">· inserite automaticamente all'avvio della revisione</span></span><span></span></div>
     </div>
+    ${statoBox}
     <div class="azioni">${sp.ok ? `<button class="primary" id="pp-vai">Revisione degli attacchi</button>`
-      : `<button class="primary" id="pp-via" ${s.video_ok && s.calibrazione.fatta && !anRun && !tempiRun ? "" : "disabled"}>Prepara la partita</button>
-         <button id="pp-salta" title="Revisione senza i timecode stimati dal motore">Revisione senza stima motore</button>`}</div>
-    <div class="chi">${anRun || tempiRun ? "Elaborazione in background: SpikeLabs può essere chiuso. La pagina si aggiorna al termine." : ""}</div>`;
+      : `<button class="primary" id="pp-via" ${s.video_ok && s.calibrazione.fatta && !inCorso ? "" : "disabled"}>${btnLbl}</button>
+         <button id="pp-salta" title="Revisione senza i timecode stimati dal motore">Revisione senza stima motore</button>`}</div>`;
   const cal = $("#pp-cal"); if (cal) cal.onclick = () => { location.href = `/calibrazione?path=${encodeURIComponent(C.d.path)}&torna=${encodeURIComponent(location.pathname + location.search)}`; };
-  const via = $("#pp-via"); if (via) via.onclick = async () => { try { C.mst = await api("/api/motore/prepara", { path: C.d.path }); disegnaTutto(); } catch (e) { toast(e.message, true); } };
+  const via = $("#pp-via");
+  if (via) via.onclick = async () => {
+    if (C.prepAvvio) return;
+    const prima = !!(C.mst && C.mst.sync);
+    C.prepAvvio = true;
+    disegnaPassi();
+    try {
+      C.mst = await api("/api/motore/prepara", { path: C.d.path });
+      C.prepAvvio = false;
+      const lavOra = C.mst && C.mst.lavoro && C.mst.lavoro.stato === "in corso";
+      if (!prima && C.mst && C.mst.sync && !lavOra) {
+        await salvaSeServe();
+        toast("Timecode stimati dal motore disponibili");
+        return apri(C.d.path);
+      }
+      toast(anOk ? "Stima dei timecode avviata" : "Preparazione della partita avviata");
+      disegnaPassi();
+    } catch (e) {
+      C.prepAvvio = false;
+      disegnaPassi();
+      toast(e.message, true);
+    }
+  };
   const sa = $("#pp-salta"); if (sa) sa.onclick = () => { store.set("cr.saltaPrep." + C.d.path, true); vaiPasso(2); };
   const vai = $("#pp-vai"); if (vai) vai.onclick = () => vaiPasso(2);
   clearTimeout(C.mstT);
-  if (!sp.ok) C.mstT = setTimeout(async () => {
-    if (C.passo !== 1 || !C.d) return;
-    const prima = !!(C.mst && C.mst.sync);
-    C.mst = await api("/api/motore/stato?path=" + encodeURIComponent(C.d.path)).catch(() => C.mst);
-    if (!prima && C.mst && C.mst.sync) { await salvaSeServe(); toast("Timecode stimati dal motore disponibili"); return apri(C.d.path); }
-    disegnaTutto();
-  }, 4000);
+  if (!sp.ok) {
+    const path = C.d.path;
+    const attesa = tempiRun ? 1000 : anRun ? 2500 : 4000;
+    C.mstT = setTimeout(async () => {
+      if (C.passo !== 1 || !C.d || C.d.path !== path) return;
+      const prima = !!(C.mst && C.mst.sync);
+      const primaErr = !!(C.mst && C.mst.lavoro && C.mst.lavoro.stato === "errore");
+      C.mst = await api("/api/motore/stato?path=" + encodeURIComponent(path)).catch(() => C.mst);
+      if (C.passo !== 1 || !C.d || C.d.path !== path) return;
+      const lavOra = !!(C.mst && C.mst.lavoro && C.mst.lavoro.stato === "in corso");
+      if (!prima && C.mst && C.mst.sync && !lavOra) {
+        await salvaSeServe();
+        toast("Timecode stimati dal motore disponibili");
+        return apri(path);
+      }
+      if (!primaErr && C.mst && C.mst.lavoro && C.mst.lavoro.stato === "errore") {
+        toast("Preparazione non riuscita: " + (C.mst.lavoro.messaggio || "errore"), true);
+      }
+      disegnaPassi();
+    }, attesa);
+  }
 }
 function disegnaFine() {
   // i conti non dipendono dal fondamentale aperto: con Battute aperto si leggevano gli attacchi nel registro delle battute

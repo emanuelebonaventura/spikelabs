@@ -50,6 +50,23 @@ class Partita:
         cut = B[:, 3] >= H - 3
         feet[cut, 1] = np.maximum(feet[cut, 1], 1870)       # piedi fuori quadro in basso
         self.feet = feet
+        # precalcolo vettoriale delle griglie 5x8 per tutti i fotogrammi (identico a np.histogram2d, ~100x più veloce)
+        n_frames = len(self.pt)
+        sample = np.repeat(np.arange(n_frames, dtype=np.int32), np.diff(self.off))
+        self._sample = sample
+        if len(feet):
+            fx, fy = feet[:, 0], feet[:, 1]
+            bx = np.searchsorted(XE, fx, side="right") - 1
+            by = np.searchsorted(YE, fy, side="right") - 1
+            bx = np.where(fx == XE[-1], len(XE) - 2, bx)
+            by = np.where(fy == YE[-1], len(YE) - 2, by)
+            ok = (bx >= 0) & (bx < len(XE) - 1) & (by >= 0) & (by < len(YE) - 1)
+            flat = sample[ok] * 40 + bx[ok] * 8 + by[ok]
+            counts = np.bincount(flat, minlength=n_frames * 40).reshape(n_frames, 40)
+            self._grids = np.sqrt(counts.astype(np.float64))
+        else:
+            self._grids = np.zeros((n_frames, 40), dtype=np.float64)
+        self._grids_flip = self._grids[:, ::-1].copy()
         sp = os.path.join(HERE, "dati", f"segnali_{name}.npz")
         if os.path.exists(sp):
             S = np.load(sp)
@@ -65,8 +82,11 @@ class Partita:
             self.sv_far = _norm_sig("campo_lontano")
             self.sv_snear = _norm_sig("battuta_vicina")
             self.sv_sfar = _norm_sig("battuta_lontana")
+            self._sv_near_arr = np.column_stack([self.sv, self.sv_near, self.sv_far, self.sv_snear, self.sv_sfar])
+            self._sv_far_arr = np.column_stack([self.sv, self.sv_far, self.sv_near, self.sv_sfar, self.sv_snear])
         else:
             self.st = self.sv = self.sv_near = self.sv_far = self.sv_snear = self.sv_sfar = None
+            self._sv_near_arr = self._sv_far_arr = None
         self.ball = None
         self.bt = None
         if use_ball and os.path.exists(os.path.join(HERE, "dati", f"palla_{name}.npz")):
@@ -98,13 +118,32 @@ class Partita:
             )
         # salti dai tracciati dei giocatori (calcolati una volta e messi da parte)
         self.jump = None
+        self._jump_near = self._jump_far = None
         if use_extra:
             tp = os.path.join(HERE, "dati", f"tracce_{name}.npz")
             if not os.path.exists(tp):
+                print("  calcolo tracce e salti dei giocatori…", flush=True)
                 from tracking import track
                 T = track(name)
                 np.savez_compressed(tp, id=T["id"], jump=T["jump"])
             self.jump = np.load(tp)["jump"]
+            if len(self.jump):
+                fy_all = self.feet[:, 1]
+                d_net = np.abs(fy_all - 900.0)
+                def _fmax(mask):
+                    out = np.full(n_frames, -np.inf, dtype=np.float64)
+                    if np.any(mask):
+                        np.maximum.at(out, sample[mask], self.jump[mask])
+                    return np.where(np.isneginf(out), 0.0, out)
+                near_own = _fmax((fy_all > 900.0) & (d_net < 600.0))
+                near_oth = _fmax((fy_all <= 900.0) & (d_net < 250.0))
+                far_own = _fmax((fy_all < 900.0) & (d_net < 600.0))
+                far_oth = _fmax((fy_all >= 900.0) & (d_net < 250.0))
+                self._jump_near = np.column_stack([near_own, near_oth])
+                self._jump_far = np.column_stack([far_own, far_oth])
+            else:
+                self._jump_near = np.zeros((n_frames, 2), dtype=np.float64)
+                self._jump_far = np.zeros((n_frames, 2), dtype=np.float64)
         # posa nella zona di rete: quanto sono alte le mani rispetto alle spalle
         self.pose = None
         pp = os.path.join(HERE, "dati", f"posa_{name}.npz")
@@ -155,9 +194,7 @@ class Partita:
         return out
 
     def _grid(self, i):
-        f = self.feet[self.off[i]:self.off[i + 1]]
-        h, _, _ = np.histogram2d(f[:, 0], f[:, 1], bins=[XE, YE])
-        return np.sqrt(h)
+        return self._grids[i].reshape(5, 8)
 
     def _near_team_per_set(self):
         """Per ogni set, la squadra che sta nella metà vicina alla telecamera.
@@ -195,8 +232,48 @@ class Partita:
         """Chiave del lato per uno scambio: il numero del set, o set + 0,5 nel 5° set dopo il cambio a 8 punti."""
         return ra.set + 0.5 if (ra.set, ra.number) in self._after8 else ra.set
 
+    def features_batch(self, ts, team, set_):
+        """Versione vettoriale di `features` su un array di istanti `ts` (stessi valori, ~50x più veloce)."""
+        ts = np.asarray(ts, dtype=np.float64)
+        M = len(ts)
+        if M == 0:
+            return np.zeros((0, len(self.features(0.0, team, set_))), dtype=np.float64)
+        if self.pose is not None:
+            return np.asarray([self.features(float(t), team, set_) for t in ts], dtype=np.float64)
+        flip = self.near_team.get(set_, "*") != team
+        own_near = not flip
+        n_pt = len(self.pt)
+        grids = self._grids_flip if flip else self._grids
+        sv_arr = self._sv_near_arr if own_near else self._sv_far_arr
+        n_st = len(self.st) if self.st is not None else 0
+        cols = [np.full((M, 1), 1.0 if own_near else -1.0, dtype=np.float64)]
+        for o in OFFS:
+            ip = np.minimum(np.searchsorted(self.pt, ts + o), n_pt - 1)
+            cols.append(grids[ip])
+            if sv_arr is not None:
+                js = np.minimum(np.searchsorted(self.st, ts + o), n_st - 1)
+                cols.append(sv_arr[js])
+        if self.ball is not None:
+            n_bt = len(self.bt)
+            idx = np.clip(np.searchsorted(self.bt, ts[:, None] + BALL_OFFS[None, :]), 0, n_bt - 1)
+            idxp = np.clip(np.searchsorted(self.bt, ts[:, None] + BALL_POS_OFFS[None, :]), 0, n_bt - 1)
+            sx = -1.0 if flip else 1.0
+            b = self.ball
+            cols += [
+                b["turn"][idx], b["seen"][idx], b["vy"][idx],
+                b["bx"][idxp] * sx, b["by"][idxp],
+                b["vx"][idxp] * sx, b["up"][idxp],
+            ]
+        if self.jump is not None:
+            ij = np.minimum(np.searchsorted(self.pt, ts[:, None] + JUMP_OFFS[None, :]), n_pt - 1)
+            jarr = self._jump_near if own_near else self._jump_far
+            cols.append(jarr[ij].reshape(M, -1))
+        return np.hstack(cols)
+
     def features(self, t, team, set_):
         """Contesto attorno a t, orientato in modo che la squadra `team` sia sempre nella metà vicina."""
+        if self.pose is None:
+            return self.features_batch(np.array([t], dtype=np.float64), team, set_)[0]
         flip = self.near_team.get(set_, "*") != team
         own_near = not flip
         out = [np.array([1.0 if own_near else -1.0])]
@@ -258,7 +335,9 @@ def correggi_lati(p, model, quota=0.6, scarto=0.15):
     gli attacchi nel momento giusto ma della squadra sbagliata (lati stimati 0,25-0,35, invertiti 0,75-0,91), e
     negli scambi lunghi ogni attacco finiva sul momento di quello dell'altra squadra. Restituisce i gruppi invertiti."""
     sig = lambda x: 1 / (1 + np.exp(-np.asarray(x)))
-    per_key = collections.defaultdict(list)
+    offs = np.array([-1.2, -0.8, -0.4, 0.0, 0.4, 0.8])
+    # raggruppa per (team, key) così si estrae e si valuta in pochi batch invece di centinaia di chiamate da 6 righe
+    gruppi_tk = collections.defaultdict(list)
     for ra in p.m.rallies:
         if not ra.serve or ra.serve.video_time is None:
             continue
@@ -266,10 +345,13 @@ def correggi_lati(p, model, quota=0.6, scarto=0.15):
         for t in rally_actions(ra):
             if t.video_time is None:
                 continue
-            ts = [t.video_time + o for o in (-1.2, -0.8, -0.4, 0.0, 0.4, 0.8)]
-            giusto = sig(model([p.features(x, t.team, key) for x in ts])).max()
-            inv = sig(model([p.features(x, other(t.team), key) for x in ts])).max()
-            per_key[key].append((giusto, inv))
+            gruppi_tk[(t.team, key)].append(t.video_time)
+    per_key = collections.defaultdict(list)
+    for (team, key), vtimes in gruppi_tk.items():
+        ts = (np.asarray(vtimes, dtype=np.float64)[:, None] + offs[None, :]).ravel()
+        g_sc = sig(model(p.features_batch(ts, team, key))).reshape(-1, len(offs)).max(axis=1)
+        i_sc = sig(model(p.features_batch(ts, other(team), key))).reshape(-1, len(offs)).max(axis=1)
+        per_key[key].extend(zip(g_sc.tolist(), i_sc.tolist()))
     info = partite().get(p.name, {})
     if info.get("cambio_campo") is False:
         gruppi = [list(per_key)]
@@ -419,7 +501,7 @@ def place(p, ra, model, w_prior=1.0, w_first=None):
     acts = [t for t, _ in seq]
     s = ra.serve.video_time
     grid = np.arange(s + 1.0, s + 4 + 5 * len(acts) + 6, STEP)
-    em = {team: model([p.features(t, team, p.side_key(ra)) for t in grid]) for team in {a.team for a in acts}}
+    em = {team: model(p.features_batch(grid, team, p.side_key(ra))) for team in {a.team for a in acts}}
     K, M = len(acts), len(grid)
     best = np.full((K, M), -1e18)
     back = np.zeros((K, M), int)

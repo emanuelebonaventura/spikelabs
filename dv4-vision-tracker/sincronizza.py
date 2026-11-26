@@ -185,7 +185,7 @@ def sicurezza(p, ra, a, t, model, first=False):
     forte lontano almeno 1,5 s (rivale). Punteggio = logit(prob) − 0,5·logit(rivale) + 2 se è il primo
     attacco dopo la battuta (sbaglia 5% contro 15% dei successivi)."""
     rel = np.arange(-4, 4.01, 0.2)
-    pr = 1 / (1 + np.exp(-np.asarray(model([p.features(t + r, a.team, p.side_key(ra)) for r in rel]))))
+    pr = 1 / (1 + np.exp(-np.asarray(model(p.features_batch(t + rel, a.team, p.side_key(ra))))))
     here = float(pr[np.abs(rel) < 0.5].max())
     other = float(pr[np.abs(rel) >= 1.5].max())
     lo = lambda x: float(np.log(np.clip(x, 1e-4, 1 - 1e-4) / (1 - np.clip(x, 1e-4, 1 - 1e-4))))
@@ -308,6 +308,8 @@ def allinea_altre_righe(m):
 
 
 def sincronizza(name):
+    t0 = time.time()
+    print("  caricamento modello e dati della partita…", flush=True)
     import lightgbm as lgb
     booster = lgb.Booster(model_file=MODEL_TXT)
     model = lambda X: booster.predict(np.asarray(X), raw_score=True)
@@ -315,6 +317,8 @@ def sincronizza(name):
     info = {}
     battute_mosse = riallinea_battute(p, info)
     # con le battute ritrovate nel video i tempi dello scout non valgono: il controllo dei lati (che li usa) si salta
+    if not battute_mosse:
+        print("  controllo dei lati del campo…", flush=True)
     for g, meglio, salto in ([] if battute_mosse else correggi_lati(p, model)):
         print(f"  lati del campo invertiti nei set {g}: il modello riconosce meglio le azioni così "
               f"({meglio:.0%} delle azioni, +{salto:.2f})", flush=True)
@@ -326,6 +330,7 @@ def sincronizza(name):
         print(f"  tengo {len(keep)} tempi controllati o corretti a mano in DV4 Studio", flush=True)
     print(f"  primo attacco di solito {stima_anticipo_battuta(p, model):.1f} s dopo la S", flush=True)
     ordine = {t.row.index: n for n, t in enumerate(t for ra in m.rallies for t in ra.touches if t.skill in "AF")}
+    ultimo_log = 0.0
     for k, ra in enumerate(rs):
         acts = rally_actions(ra)
         if not acts:
@@ -354,16 +359,19 @@ def sincronizza(name):
             elif t.skill in "BD" and last_attack is not None:
                 m.set_video_time(t, last_attack)
                 changed += 1
-        if (k + 1) % 20 == 0:
-            print(f"  {k + 1}/{len(rs)} scambi (0 s)", flush=True)
+        now = time.time()
+        if (k + 1) % 10 == 0 or k + 1 == len(rs) or now - ultimo_log >= 0.4:
+            ultimo_log = now
+            print(f"  {k + 1}/{len(rs)} scambi ({now - t0:.0f} s)", flush=True)
     if battute_mosse:
         allinea_altre_righe(m)
+    print("  salvataggio file sync…", flush=True)
     out = output_path(name)
     m.save(out)
     # per DV4 Studio: quanto è sicura ogni stima (riga del file → dati), per controllare prima le dubbie
     with open(percorsi.accessorio(os.path.splitext(out)[0] + ".stime.json", crea=True), "w", encoding="utf-8") as f:
         json.dump({"creato": datetime.datetime.now().isoformat(timespec="minutes"), "righe": info}, f)
-    print(f"scritto {out} ({changed} tempi aggiornati)")
+    print(f"scritto {out} ({changed} tempi aggiornati, {time.time() - t0:.1f} s)", flush=True)
 
 
 if __name__ == "__main__":

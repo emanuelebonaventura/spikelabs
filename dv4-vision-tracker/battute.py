@@ -104,7 +104,7 @@ def carica_modello():
 
 
 # ------------------------------------------------------------------ riallineamento
-def punteggi(p, model, rs, fine):
+def punteggi(p, model, rs, fine, log=None):
     """Punteggio "colpo di battuta" ogni 0,2 s su tutto il video, separato per lato: battuta dalla metà vicina
     alla telecamera (vicino) o da quella lontana (lontano). Il lato di ogni set lo sceglie poi riallinea."""
     grid = np.arange(0.0, fine, STEP)
@@ -112,9 +112,11 @@ def punteggi(p, model, rs, fine):
     p.near_team = {0: "*"}
     try:
         out = []
-        for team in "*a":                           # "*" con set 0 = senza specchio = metà vicina
-            X = [p.features(t, team, 0) for t in grid]
-            out.append(np.concatenate([model(X[i:i + 5000]) for i in range(0, len(X), 5000)]))
+        for idx_t, team in enumerate("*a", 1):        # "*" con set 0 = senza specchio = metà vicina
+            if log:
+                log(f"  ricerca battute nel video ({idx_t}/2)…")
+            chunks = [model(p.features_batch(grid[i:i + 5000], team, 0)) for i in range(0, len(grid), 5000)]
+            out.append(np.concatenate(chunks) if chunks else np.zeros(0))
     finally:
         p.near_team = salva
     return grid, out[0], out[1]
@@ -156,7 +158,7 @@ def riallinea(p, model, log=print):
     if not rs:
         return {}
     fine = float(min(p.pt[-1], max(t.video_time for ra in rs for t in ra.touches if t.video_time is not None) + 120))
-    grid, vic, lon = punteggi(p, model, rs, fine)
+    grid, vic, lon = punteggi(p, model, rs, fine, log=log)
     sc = np.maximum(vic, lon)
     ci = candidati(grid, sc)
     T = grid[ci]

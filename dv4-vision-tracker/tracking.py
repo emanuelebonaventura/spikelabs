@@ -42,55 +42,94 @@ def track(name):
     cut = B[:, 3] >= Himg - 3
     feet[cut, 1] = np.maximum(feet[cut, 1], 1870)
     ids = np.full(len(B), -1)
-    tracks = {}            # id -> dict(pos, vel, box, miss)
+    # stato dei tracciati attivi in array compatti (stesso costo e abbinamento ungherese, ma senza ricostruire array/dict a ogni fotogramma)
+    tr_id = np.empty(0, dtype=np.int64)
+    tr_pos = np.empty((0, 2), dtype=np.float64)
+    tr_vel = np.empty((0, 2), dtype=np.float64)
+    tr_box = np.empty((0, 4), dtype=np.float64)
+    tr_miss = np.empty(0, dtype=np.int64)
     next_id = 0
+    B4 = B[:, :4]
     for i in range(len(t)):
         a, b = off[i], off[i + 1]
-        cur = np.arange(a, b)
-        live = [k for k, tr in tracks.items() if tr["miss"] <= MAX_MISS]
-        if live and len(cur):
-            pred = np.array([tracks[k]["pos"] + tracks[k]["vel"] * (1 + tracks[k]["miss"]) for k in live])
-            d = np.linalg.norm(pred[:, None] - feet[cur][None], axis=2)
-            iou = _iou(np.array([tracks[k]["box"] for k in live]), B[cur, :4])
-            cost = d / MAX_DIST_CM + (1 - iou)
-            cost[d > MAX_DIST_CM * (1 + 0.5 * np.array([tracks[k]["miss"] for k in live]))[:, None]] = 1e6
+        n_cur = b - a
+        n_live = len(tr_id)
+        matched_tr = np.zeros(n_live, dtype=bool)
+        if n_live and n_cur:
+            cur_feet = feet[a:b]
+            cur_box = B4[a:b]
+            step_m = 1 + tr_miss
+            pred = tr_pos + tr_vel * step_m[:, None]
+            diff = pred[:, None, :] - cur_feet[None, :, :]
+            d = np.hypot(diff[:, :, 0], diff[:, :, 1])
+            iou = _iou(tr_box, cur_box)
+            cost = d / MAX_DIST_CM + (1.0 - iou)
+            cost[d > (MAX_DIST_CM * (1.0 + 0.5 * tr_miss))[:, None]] = 1e6
             r, c = linear_sum_assignment(cost)
-            used = set()
+            used = np.zeros(n_cur, dtype=bool)
             for rr, cc in zip(r, c):
                 if cost[rr, cc] >= 1e6:
                     continue
-                k = live[rr]
-                j = cur[cc]
-                tr = tracks[k]
-                tr["vel"] = 0.6 * tr["vel"] + 0.4 * (feet[j] - tr["pos"]) / (1 + tr["miss"])
-                tr.update(pos=feet[j], box=B[j, :4], miss=0)
-                ids[j] = k
-                used.add(cc)
-            new = [cc for cc in range(len(cur)) if cc not in used]
+                j = a + cc
+                tr_vel[rr] = 0.6 * tr_vel[rr] + 0.4 * (cur_feet[cc] - tr_pos[rr]) / step_m[rr]
+                tr_pos[rr] = cur_feet[cc]
+                tr_box[rr] = cur_box[cc]
+                tr_miss[rr] = 0
+                ids[j] = tr_id[rr]
+                matched_tr[rr] = True
+                used[cc] = True
+            new_cc = np.flatnonzero(~used)
         else:
-            new = list(range(len(cur)))
-        for k in tracks:
-            if k not in ids[cur]:
-                tracks[k]["miss"] += 1
-        for cc in new:
-            j = cur[cc]
-            tracks[next_id] = dict(pos=feet[j], vel=np.zeros(2), box=B[j, :4], miss=0)
-            ids[j] = next_id
-            next_id += 1
-        tracks = {k: v for k, v in tracks.items() if v["miss"] <= MAX_MISS}
+            new_cc = np.arange(n_cur)
+        if n_live:
+            tr_miss[~matched_tr] += 1
+            keep = tr_miss <= MAX_MISS
+            if not keep.all():
+                tr_id = tr_id[keep]
+                tr_pos = tr_pos[keep]
+                tr_vel = tr_vel[keep]
+                tr_box = tr_box[keep]
+                tr_miss = tr_miss[keep]
+        if len(new_cc):
+            n_new = len(new_cc)
+            new_ids = np.arange(next_id, next_id + n_new, dtype=np.int64)
+            next_id += n_new
+            new_j = a + new_cc
+            ids[new_j] = new_ids
+            tr_id = np.concatenate((tr_id, new_ids))
+            tr_pos = np.vstack((tr_pos, feet[new_j]))
+            tr_vel = np.vstack((tr_vel, np.zeros((n_new, 2), dtype=np.float64)))
+            tr_box = np.vstack((tr_box, B4[new_j]))
+            tr_miss = np.concatenate((tr_miss, np.zeros(n_new, dtype=np.int64)))
     # salti: piedi nell'immagine rispetto alla mediana del giocatore nei ±1,2 s
     jump = np.zeros(len(B))
     sample = np.repeat(np.arange(len(t)), np.diff(off))
-    h = B[:, 3] - B[:, 1]
-    for k in np.unique(ids):
-        j = np.where(ids == k)[0]
-        if len(j) < 5:
-            continue
-        s = sample[j]
-        yb = B[j, 3]
-        for q in range(len(j)):
-            win = (np.abs(s - s[q]) <= JUMP_WIN)
-            base = np.median(yb[win])
-            jump[j[q]] = (base - yb[q]) / max(h[j[q]], 1)
-        jump[j[cut[j]]] = 0                       # piedi fuori quadro: salto non misurabile
+    h = np.maximum(B[:, 3] - B[:, 1], 1.0)
+    if len(ids):
+        order = np.argsort(ids, kind="mergesort")
+        s_ids = ids[order]
+        splits = np.flatnonzero(s_ids[1:] != s_ids[:-1]) + 1
+        starts = np.r_[0, splits]
+        ends = np.r_[splits, len(order)]
+        yb_all = B[:, 3]
+        for a_i, b_i in zip(starts, ends):
+            n_j = b_i - a_i
+            if n_j < 5:
+                continue
+            j = order[a_i:b_i]
+            s = sample[j].tolist()
+            yb = yb_all[j].tolist()
+            bases = [0.0] * n_j
+            l = r = 0
+            for q in range(n_j):
+                sq = s[q]
+                while s[l] < sq - JUMP_WIN:
+                    l += 1
+                while r < n_j and s[r] <= sq + JUMP_WIN:
+                    r += 1
+                w = sorted(yb[l:r])
+                m = len(w)
+                bases[q] = w[m >> 1] if (m & 1) else 0.5 * (w[(m >> 1) - 1] + w[m >> 1])
+            jump[j] = (np.asarray(bases) - yb_all[j]) / h[j]
+            jump[j[cut[j]]] = 0                       # piedi fuori quadro: salto non misurabile
     return dict(t=t, off=off, boxes=B, feet=feet, id=ids, jump=jump, sample=sample)
