@@ -7,7 +7,17 @@
 4. **Misura, non a occhio**: ogni idea di rilevamento si valuta con numeri sui dati di verità (sezione "Dati di test").
 5. **Spiega con esempi visivi**: per spiegare all'utente come usare uno strumento, immagini annotate del suo video + passi numerati, non muri di testo.
 
-## Da dove ripartire (aggiornato 2026-10-11, fine giornata)
+## Da dove ripartire (aggiornato 2026-11-26)
+
+### Ottimizzazione modello AI e analisi video in un solo passaggio (2026-11-26)
+- **Bug critico scoperto e corretto sui timestamp della palla** (`traiettoria.py` + `azioni.py`): `azioni.py` indicizzava la palla con `(t + off) * 10` fisso assumendo 30,000 fps esatti invece dei timestamp reali `b["t"]` (`POS_MSEC`), causando sfasamenti enormi (Sciacca **+1.091 s**, 25 fps colleghi `JON-ASD`/`PAP-CUS`/`jon_tie`/`PAP-JON` **+616..958 s**, video telefono 29,96 fps **+5,5..8,1 s** a metà partita). Ora usa `np.searchsorted(self.bt, ...)` e `fps` reale in `traiettoria.py`.
+- **Nuove feature da segnali già estratti (282 → 347 feature, zero ri-estrazione)**: posizione 2D della palla (`bx`, `by`) normalizzata rispetto alla rete calibrata, velocità orizzontale `vx`, rimbalzo dal basso `up`, indicatore `own_near`, e tutti i 5 canali di movimento di `segnali_*.npz` (`tutto`, `campo_vicino/lontano`, `battuta_vicina/lontana` ribaltati col lato).
+- **Misura LOMO reale su tutte e 20 le partite (3.937 attacchi, `ricerca/bench_modello.py`)**:
+  - Baseline (282 feat): `giusto(0/-1)` 78,59% · `entro 1 s` 91,97% · `≥2 s` 8,03% (video 25 fps/deriva: `entro 1 s` 89,90%, `≥2 s` 10,10%; Sciacca `≥2 s` 18,9%; sicurezza alta 49,9% con 1,32% `≥2 s`).
+  - Solo fix tempo palla: `entro 1 s` 92,96% · `≥2 s` 7,04% (25 fps/deriva: 92,42% / 7,58%; Sciacca 90,9% / 9,1%).
+  - **Finale (347 feat)**: `giusto` **79,83%** · `entro 1 s` **93,83%** (94,74% sulle 19 partite con battute allineate) · `≥2 s` **6,17%** (−23% errori gravi; 2°+ attacco 86,92% → **89,89%**; 25 fps/deriva 89,90% → **94,11%** / `≥2 s` **5,89%**; Sciacca `≥2 s` **7,2%**; sicurezza alta 55,6% con **99,00%** entro 1 s e 1,00% `≥2 s`).
+- **Soglie sicurezza ricalibrate** (`sincronizza.py`): `SOGLIA_DUBBIO = 2.60`, `SOGLIA_SICURO = 4.00` (~60% azioni automatiche nel Post-scout con ~98,8% entro 1 s). Backup dei modelli precedenti in `modelli/*.2026-11-12.*`; `addestra()` ora gestisce anche il cambio numero di feature con un passo bootstrap per `correggi_lati`.
+- **Analisi video unificata in un solo passaggio (`analizza_video.py`)**: un thread legge/decodifica il video **una sola volta** con decodifica hardware (`CAP_VIDEO_ACCELERATION_ANY` + fallback CPU) mentre la GPU DirectML alimenta VballNetV4c (30 fps), YOLO11s (5 fps) e i segnali di movimento (5 fps). Collegata a `pannello.launch_unificato()` e `studio.py`. Benchmark su 30 s di 1080p@30fps (`aq26_vs_jon`): `decode=HW`, **12,2 s totali per tutti e 3 i passi** (74 fps complessivi compreso caricamento modelli, ~130 fps netti ≈ 27–30 min per una partita da 2 ore).
 
 **Due cartelle, due programmi.**
 - `Aquila/dv4-vision-tracker/` è il **motore**: questo file. Lettura dei .dvw, calibrazione, analisi video (giocatori, palla, movimento), modello degli attacchi, sincronizzazione. Interfaccia: dal 2026-11-11 tutto in SpikeLabs (pagine `/motore` "Analisi video e modello" e `/calibrazione`); l'app Tkinter DV4 Sync (`app.py`, `DV4 Sync.bat`) è stata tolta (nel Cestino di Windows). `1_calibrate_court.py` resta come strumento a riga di comando.

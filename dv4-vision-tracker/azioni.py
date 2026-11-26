@@ -25,6 +25,7 @@ from verita import HERE, carica, partite
 STEP = 0.2                                   # passo della griglia temporale (s)
 OFFS = (-0.8, -0.4, 0.0, 0.4, 0.8)           # istanti attorno a t usati come contesto
 BALL_OFFS = np.arange(-1.0, 3.01, 0.2)       # istanti della traiettoria della palla attorno a t
+BALL_POS_OFFS = np.arange(-1.0, 3.01, 0.4)   # posizione 2D, velocità orizzontale e rimbalzo dal basso (up)
 JUMP_OFFS = np.arange(0.0, 2.41, 0.4)        # salti: attacco ~1,5 s dopo il tempo dell'utente
 OROLOGIO = os.environ.get("OROLOGIO", "1") == "1"
 OROLOGIO_MARGINE = float(os.environ.get("OROLOGIO_MARGINE", "1"))
@@ -53,21 +54,47 @@ class Partita:
         if os.path.exists(sp):
             S = np.load(sp)
             self.st = S["t"]
-            v = S["v"][:, list(S["names"]).index("tutto")]
-            self.sv = np.log(v / np.median(v) + 1e-3)
+            sn = [str(x) for x in S["names"]]
+            def _norm_sig(col):
+                if col not in sn:
+                    col = "tutto"
+                v = S["v"][:, sn.index(col)]
+                return np.log(v / (np.median(v) + 1e-6) + 1e-3)
+            self.sv = _norm_sig("tutto")
+            self.sv_near = _norm_sig("campo_vicino")
+            self.sv_far = _norm_sig("campo_lontano")
+            self.sv_snear = _norm_sig("battuta_vicina")
+            self.sv_sfar = _norm_sig("battuta_lontana")
         else:
-            self.st, self.sv = None, None
+            self.st = self.sv = self.sv_near = self.sv_far = self.sv_snear = self.sv_sfar = None
         self.ball = None
+        self.bt = None
         if use_ball and os.path.exists(os.path.join(HERE, "dati", f"palla_{name}.npz")):
             from traiettoria import load as load_ball
             b = load_ball(name)
-            # sintesi ogni 0,1 s: cambio di direzione (log), palla vista, velocità verticale
-            k = 3
+            # riferimento rete/campo in pixel per normalizzare posizione e velocità 2D della palla tra palestre diverse
+            nl, nr = cal.to_image([(0, 900), (COURT_W, 900)])
+            nf, nn = cal.to_image([(COURT_W / 2, 0), (COURT_W / 2, COURT_L)])
+            net_cx = float((nl[0] + nr[0]) / 2.0)
+            net_y = float((nl[1] + nr[1]) / 2.0)
+            net_w = max(float(abs(nr[0] - nl[0])), 100.0)
+            court_h = max(float(abs(nn[1] - nf[1])), 100.0)
+            # sintesi ogni ~0,1 s indicizzata con i timestamp REALI `b["t"]` (POS_MSEC)
+            k = max(1, int(round(b["fps"] / 10.0)))
             n = len(b["t"]) // k * k
+            self.bt = b["t"][:n].reshape(-1, k).mean(1)
+            bx = np.where(b["seen"][:n] > 0.5, (b["x"][:n] - net_cx) / (net_w / 2.0), 0.0)
+            by = np.where(b["seen"][:n] > 0.5, (b["y"][:n] - net_y) / (court_h / 2.0), 0.0)
+            bvx = np.clip(np.nan_to_num(b["vx"][:n]) / net_w, -4.0, 4.0)
+            bup = np.log1p(np.clip(b["up"][:n], 0.0, None) / 1e4)
             self.ball = dict(
                 turn=np.log1p(b["turn"][:n].reshape(-1, k).max(1) / 100),
                 seen=b["seen"][:n].reshape(-1, k).mean(1),
                 vy=np.clip(np.nan_to_num(b["vy"][:n]).reshape(-1, k).mean(1) / 500, -3, 3),
+                bx=np.clip(np.nan_to_num(bx).reshape(-1, k).mean(1), -3.0, 3.0),
+                by=np.clip(np.nan_to_num(by).reshape(-1, k).mean(1), -3.0, 3.0),
+                vx=bvx.reshape(-1, k).mean(1),
+                up=bup.reshape(-1, k).max(1),
             )
         # salti dai tracciati dei giocatori (calcolati una volta e messi da parte)
         self.jump = None
@@ -171,7 +198,8 @@ class Partita:
     def features(self, t, team, set_):
         """Contesto attorno a t, orientato in modo che la squadra `team` sia sempre nella metà vicina."""
         flip = self.near_team.get(set_, "*") != team
-        out = []
+        own_near = not flip
+        out = [np.array([1.0 if own_near else -1.0])]
         for o in OFFS:
             i = min(np.searchsorted(self.pt, t + o), len(self.pt) - 1)
             g = self._grid(i)
@@ -182,14 +210,21 @@ class Partita:
             out.append(g.ravel())
             if self.sv is not None:
                 j = min(np.searchsorted(self.st, t + o), len(self.st) - 1)
-                out.append([self.sv[j]])
+                if own_near:
+                    out.append([self.sv[j], self.sv_near[j], self.sv_far[j], self.sv_snear[j], self.sv_sfar[j]])
+                else:
+                    out.append([self.sv[j], self.sv_far[j], self.sv_near[j], self.sv_sfar[j], self.sv_snear[j]])
         if self.ball is not None:
             # traiettoria da −1 s a +3 s: il tempo dell'utente cade poco prima del tocco di alzata,
             # il colpo d'attacco arriva ~1,5 s dopo
-            n = len(self.ball["turn"])
-            idx = np.clip(np.round((t + BALL_OFFS) * 10).astype(int), 0, n - 1)
-            out += [self.ball["turn"][idx], self.ball["seen"][idx], self.ball["vy"][idx]]
-        own_near = not flip
+            idx = np.clip(np.searchsorted(self.bt, t + BALL_OFFS), 0, len(self.bt) - 1)
+            idxp = np.clip(np.searchsorted(self.bt, t + BALL_POS_OFFS), 0, len(self.bt) - 1)
+            sx = -1.0 if flip else 1.0
+            out += [
+                self.ball["turn"][idx], self.ball["seen"][idx], self.ball["vy"][idx],
+                self.ball["bx"][idxp] * sx, self.ball["by"][idxp],
+                self.ball["vx"][idxp] * sx, self.ball["up"][idxp],
+            ]
         if self.jump is not None:
             # salto più alto della propria squadra (attacco) e dell'altra vicino a rete (muro)
             vals = []

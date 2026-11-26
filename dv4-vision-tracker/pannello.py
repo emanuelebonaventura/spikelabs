@@ -96,6 +96,31 @@ def launch(step, name):
                          stdout=out, stderr=err, creationflags=DETACHED)
 
 
+def launch_unificato(passi, name):
+    """Lancia i passi mancanti in UN SOLO passaggio sul video (`analizza_video.py`), staccato."""
+    passi = [s for s in passi if s in ("persone", "palla", "segnali")]
+    if not passi:
+        return
+    os.makedirs(LOG_DIR, exist_ok=True)
+    py = VENV_PY if os.path.exists(VENV_PY) else sys.executable
+    # azzera i vecchi log di errore dei passi che stanno per ripartire e crea i .txt così step_status vede subito "incorso"
+    for s in passi:
+        with open(os.path.join(LOG_DIR, f"{s}_{name}.txt"), "w", encoding="utf-8") as f:
+            f.write("avvio analisi unificata…\n")
+        err_p = os.path.join(LOG_DIR, f"{s}_{name}.err")
+        if os.path.exists(err_p):
+            try:
+                os.remove(err_p)
+            except OSError:
+                pass
+    with open(os.path.join(LOG_DIR, f"unificato_{name}.txt"), "w", encoding="utf-8") as out, \
+            open(os.path.join(LOG_DIR, f"{passi[0]}_{name}.err"), "w", encoding="utf-8") as err:
+        subprocess.Popen(
+            [py, "-u", os.path.join(HERE, "analizza_video.py"), name, "--passi", ",".join(passi)],
+            cwd=HERE, stdout=out, stderr=err, creationflags=DETACHED,
+        )
+
+
 class Pannello:
     def __init__(self, root):
         self.root = root

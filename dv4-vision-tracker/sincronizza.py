@@ -71,12 +71,14 @@ def partita_verita(n, model=None):
     return p
 
 
-def modello_attuale():
-    """Il modello salvato come funzione (punteggio grezzo), oppure None se non c'è."""
+def modello_attuale(n_features=None):
+    """Il modello salvato come funzione (punteggio grezzo), oppure None se non c'è o ha un altro numero di feature."""
     if not os.path.exists(MODEL_TXT):
         return None
     import lightgbm as lgb
     booster = lgb.Booster(model_file=MODEL_TXT)
+    if n_features is not None and booster.num_feature() != n_features:
+        return None
     return lambda X: booster.predict(np.asarray(X), raw_score=True)
 
 
@@ -89,9 +91,14 @@ def addestra():
         print(f"  saltate (manca calibrazione, analisi o file): {', '.join(saltate)}", flush=True)
     if not names:
         raise SystemExit("Nessuna partita sincronizzata con l'analisi video completa.")
-    X, y = [], []
     P = {}
     attuale = modello_attuale()
+    # verifica compatibilità del numero di feature con il modello salvato su disco
+    if attuale is not None:
+        p0 = Partita(names[0])
+        nf = len(p0.features(float(p0.pt[0]) if len(p0.pt) else 0.0, "*", next(iter(p0.near_team), 1)))
+        attuale = modello_attuale(nf)
+    X, y = [], []
     for k, n in enumerate(names, 1):
         p = P[n] = partita_verita(n, attuale)
         info = partite()[n]
@@ -101,6 +108,42 @@ def addestra():
         y.append(yi)
         print(f"  {n}: {int(yi.sum())} istanti positivi su {len(yi)} ({k}/{len(names)} partite)", flush=True)
     X, y = np.vstack(X), np.concatenate(y)
+    # se non c'era un modello compatibile, facciamo un primo passo veloce per correggere i lati delle partite con voto debole
+    if attuale is None and len(names) >= 3:
+        m0 = lgb.LGBMClassifier(n_estimators=150, learning_rate=0.08, num_leaves=31, min_child_samples=40,
+                                subsample=0.8, subsample_freq=1, colsample_bytree=0.7, reg_lambda=1.0,
+                                is_unbalance=True, verbose=-1)
+        m0.fit(X, y)
+        fn0 = lambda Z: m0.predict(np.asarray(Z), raw_score=True)
+        cambiate = False
+        X2, y2 = [], []
+        for n in names:
+            p = P[n]
+            inv = correggi_lati(p, fn0)
+            if inv:
+                cambiate = True
+                for g, meglio, salto in inv:
+                    print(f"  {n}: lati del campo invertiti nei set {g} ({meglio:.0%} delle azioni, +{salto:.2f})", flush=True)
+                info = partite()[n]
+                sc = {tuple(x) for x in info["scambi_verita"]} if info.get("scambi_verita") is not None else None
+                Xi, yi, _ = build(p, info["alzate_vere"], info.get("squadre_verita", "*a"), sc)
+                X2.append(Xi); y2.append(yi)
+            else:
+                idx_n = names.index(n)
+                # riusa già costruito
+                X2.append(None); y2.append(None)
+        if cambiate:
+            # ricostruisci solo le cambiate (già fatte) + riusa le altre
+            X, y = [], []
+            for k, n in enumerate(names):
+                if X2[k] is not None:
+                    X.append(X2[k]); y.append(y2[k])
+                else:
+                    info = partite()[n]
+                    sc = {tuple(x) for x in info["scambi_verita"]} if info.get("scambi_verita") is not None else None
+                    Xi, yi, _ = build(P[n], info["alzate_vere"], info.get("squadre_verita", "*a"), sc)
+                    X.append(Xi); y.append(yi)
+            X, y = np.vstack(X), np.concatenate(y)
     model = lgb.LGBMClassifier(n_estimators=400, learning_rate=0.05, num_leaves=31, min_child_samples=40,
                                subsample=0.8, subsample_freq=1, colsample_bytree=0.7, reg_lambda=1.0,
                                is_unbalance=True, verbose=-1)
@@ -131,10 +174,10 @@ def output_path(name):
     return f"{root} - sync{ext}"
 
 
-# soglie del punteggio di sicurezza, misurate su 10 partite (2.231 azioni, lasciando fuori una partita):
-# sotto 2,85 = 30% delle azioni, 22% non buone; 2,85-4,29 = 20%, 6,7%; sopra = 50%, 1,5%.
-# Controllando il 30% meno sicuro si trova il 75% degli errori, il 50% → 91%.
-SOGLIA_DUBBIO, SOGLIA_SICURO = 2.85, 4.29
+# soglie del punteggio di sicurezza, rimisurate il 2026-11-26 su 20 partite (3.937 attacchi, senza anticipo,
+# modello a 347 feature con palla 2D e movimento per metà campo):
+# >= 4,00 = ~60% delle azioni, 98,8% entro 1 s, ~1,2% errori >= 2 s (prima a 4,29 era 49,9% con 1,32% >= 2 s).
+SOGLIA_DUBBIO, SOGLIA_SICURO = 2.60, 4.00
 
 
 def sicurezza(p, ra, a, t, model, first=False):

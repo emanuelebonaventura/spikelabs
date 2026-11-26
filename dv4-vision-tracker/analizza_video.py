@@ -1,0 +1,266 @@
+"""Analisi video in UN SOLO PASSAGGIO: Giocatori (YOLO11s), Palla (VballNetV4c) e Movimento (segnali).
+
+Prima SpikeLabs lanciava tre processi separati (`persone.py`, `palla.py`, `segnali.py`) che decodificavano
+lo stesso video 3 volte su CPU. Qui un thread dedicato decodifica il video UNA SOLA VOLTA (provando prima
+la decodifica hardware `CAP_VIDEO_ACCELERATION_ANY`, con ripiego automatico su CPU), mentre in parallelo
+il thread principale alimenta VballNetV4c (30 fps), YOLO11s (5 fps) e i segnali di movimento (gli stessi 5 fps).
+
+Scrive esattamente gli stessi tre file `.npz` (`persone_<n>.npz`, `palla_<n>.npz`, `segnali_<n>.npz`) e aggiorna
+i log in `dati/log/<passo>_<n>.txt`, così `pannello.step_status` e SpikeLabs funzionano senza cambiare formato.
+
+Uso:
+    python analizza_video.py <partita> [--passi persone,palla,segnali] [--limit-s 60]
+"""
+import argparse
+import os
+import queue
+import sys
+import threading
+import time
+
+import cv2
+import numpy as np
+
+from verita import HERE, partite
+import persone as mod_persone
+import palla as mod_palla
+import segnali as mod_segnali
+from court_calibration import load_calibration
+
+LOG_DIR = os.path.join(HERE, "dati", "log")
+
+
+def _apri_video(path):
+    """Apre il video provando decodifica hardware (D3D11/DXVA), con fallback trasparente a CPU."""
+    hw = False
+    try:
+        cap = cv2.VideoCapture(path, cv2.CAP_FFMPEG, [cv2.CAP_PROP_HW_ACCELERATION, cv2.VIDEO_ACCELERATION_ANY])
+        if cap.isOpened():
+            ok, _ = cap.read()
+            if ok:
+                cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
+                hw = True
+                return cap, hw
+        cap.release()
+    except Exception:
+        pass
+    cap = cv2.VideoCapture(path)
+    return cap, hw
+
+
+def _scrivi_log(files, testo):
+    for f in files.values():
+        try:
+            f.write(testo + "\n")
+            f.flush()
+        except OSError:
+            pass
+
+
+def run(name, passi=None, limit_s=None, ball_model_name="V4c", out_dir=None, log_dir=LOG_DIR):
+    info = partite()[name]
+    out_dir = out_dir or os.path.join(HERE, "dati")
+    os.makedirs(out_dir, exist_ok=True)
+    os.makedirs(log_dir, exist_ok=True)
+
+    if passi is None:
+        passi = [s for s in ("persone", "palla", "segnali")
+                 if not os.path.exists(os.path.join(out_dir, f"{s}_{name}.npz"))]
+    else:
+        passi = [s for s in passi if s in ("persone", "palla", "segnali")]
+    if not passi:
+        print(f"Tutti i passi già completati per {name}.")
+        return
+
+    do_per = "persone" in passi
+    do_pal = "palla" in passi
+    do_seg = "segnali" in passi
+
+    log_files = {s: open(os.path.join(log_dir, f"{s}_{name}.txt"), "w", encoding="utf-8") for s in passi}
+    try:
+        t0 = time.time()
+        cap, hw = _apri_video(info["video"])
+        if not cap.isOpened():
+            raise RuntimeError(f"Impossibile aprire il video: {info['video']}")
+        fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
+        n_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+        W = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+        H = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+        tot_min = max(n_frames / fps / 60.0, 0.1)
+        hdr = f"analisi unificata ({', '.join(passi)}) · {W}x{H} @{fps:.2f} fps · decode={'HW' if hw else 'CPU'}"
+        print(hdr, flush=True)
+        _scrivi_log(log_files, hdr)
+
+        # carica i modelli necessari prima di avviare il lettore
+        yolo_sess = mod_persone.session() if do_per else None
+        ball_model = mod_palla.BallModel(ball_model_name) if do_pal else None
+
+        # maschere di movimento (se richiesto segnali)
+        masks, seg_names, seg_size = None, None, None
+        if do_seg:
+            scale = mod_segnali.SMALL_W / W
+            seg_size = (mod_segnali.SMALL_W, int(round(H * scale)))
+            if info.get("calibrazione") and os.path.exists(info["calibrazione"]):
+                masks = mod_segnali.zone_masks(load_calibration(info["calibrazione"]), seg_size, scale)
+            else:
+                masks = {"tutto": np.ones(seg_size[::-1], bool)}
+            seg_names = list(masks)
+
+        # cadenza: 30 fps se serve la palla (1 su 2 sui 60 fps), altrimenti solo 5 fps
+        passo_pal = max(1, int(round(fps / 30.0)))
+        step_5 = fps / mod_persone.FPS_OUT
+
+        q = queue.Queue(maxsize=24)
+        stop_ev = threading.Event()
+        err_reader = []
+
+        def reader():
+            i, bad, next_5, last_frame = 0, 0, 0.0, None
+            try:
+                while not stop_ev.is_set():
+                    if limit_s and i / fps > limit_s:
+                        break
+                    take_pal = do_pal and (i % passo_pal == 0)
+                    take_5 = (do_per or do_seg) and (i >= next_5)
+                    if not (take_pal or take_5):
+                        if not cap.grab():
+                            bad += 1
+                            if i < n_frames - 30 and bad < 300:
+                                i += 1
+                                cap.set(cv2.CAP_PROP_POS_FRAMES, i)
+                                continue
+                            break
+                        bad = 0
+                        i += 1
+                        continue
+                    ok, frame = cap.read()
+                    if not ok:
+                        bad += 1
+                        if i < n_frames - 30 and bad < 300:
+                            cap.set(cv2.CAP_PROP_POS_FRAMES, i + 1)
+                            if take_pal and last_frame is not None:
+                                t_ms = cap.get(cv2.CAP_PROP_POS_MSEC) / 1000.0
+                                q.put((i, t_ms, last_frame, True, False))
+                            i += 1
+                            continue
+                        break
+                    bad = 0
+                    last_frame = frame
+                    t_sec = cap.get(cv2.CAP_PROP_POS_MSEC) / 1000.0
+                    if take_5:
+                        next_5 += step_5
+                    q.put((i, t_sec, frame, take_pal, take_5))
+                    i += 1
+            except Exception as e:
+                err_reader.append(e)
+            finally:
+                cap.release()
+                q.put(None)
+
+        tr = threading.Thread(target=reader, daemon=True)
+        tr.start()
+
+        # accumulatori
+        per_ts, per_n, per_b, per_bn, per_bb = [], [], [], [], []
+        pal_t, pal_clip, pal_out = [], [], []
+        seg_t, seg_v, seg_prev = [], [], None
+
+        ultimo_log = t0
+        ultimo_i = 0
+
+        try:
+            while True:
+                item = q.get()
+                if item is None:
+                    break
+                i, t_sec, frame, take_pal, take_5 = item
+                ultimo_i = i
+
+                if take_pal:
+                    pal_t.append(t_sec)
+                    pal_clip.append(ball_model.prep(frame))
+                    if len(pal_clip) == mod_palla.SEQ:
+                        pal_out.append(ball_model.run(pal_clip, W, H))
+                        pal_clip = []
+
+                if take_5:
+                    if do_seg:
+                        g = cv2.GaussianBlur(
+                            cv2.cvtColor(cv2.resize(frame, seg_size, interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2GRAY),
+                            (5, 5), 0,
+                        )
+                        if seg_prev is not None:
+                            changed = cv2.absdiff(g, seg_prev) > mod_segnali.DIFF_THR
+                            seg_t.append(t_sec)
+                            seg_v.append([changed[masks[k]].mean() for k in seg_names])
+                        seg_prev = g
+                    if do_per:
+                        people, balls = mod_persone.detect(yolo_sess, frame, with_ball=True)
+                        per_ts.append(t_sec)
+                        per_n.append(len(people))
+                        per_b.append(people)
+                        per_bn.append(len(balls))
+                        per_bb.append(balls)
+
+                ora = time.time()
+                if ora - ultimo_log >= 20.0:
+                    ultimo_log = ora
+                    riga = f"  {i / fps / 60:.0f}/{tot_min:.0f} min ({ora - t0:.0f} s)"
+                    print(riga, flush=True)
+                    _scrivi_log(log_files, riga)
+        finally:
+            stop_ev.set()
+            tr.join(timeout=5)
+
+        if err_reader:
+            raise err_reader[0]
+
+        dt = time.time() - t0
+        # salvataggio atomico dei .npz (stesso formato identico a persone.py / palla.py / segnali.py)
+        if do_per:
+            p_out = os.path.join(out_dir, f"persone_{name}.npz")
+            boxes = np.vstack(per_b) if any(per_n) else np.zeros((0, 5), np.float32)
+            bballs = np.vstack(per_bb) if any(per_bn) else np.zeros((0, 3), np.float32)
+            np.savez_compressed(p_out, t=np.array(per_ts, np.float32), n=np.array(per_n, np.int32),
+                                boxes=boxes, bn=np.array(per_bn, np.int32), balls=bballs)
+            msg = f"scritto {p_out} ({len(per_ts)} campioni, {dt:.0f} s)"
+            print(msg, flush=True)
+            log_files["persone"].write(msg + "\n"); log_files["persone"].flush()
+
+        if do_pal:
+            p_out = os.path.join(out_dir, f"palla_{name}.npz")
+            res = np.vstack(pal_out) if pal_out else np.zeros((0, 4), np.float32)
+            np.savez_compressed(p_out, t=np.asarray(pal_t[:len(res)]), v=res[:, 0], x=res[:, 1], y=res[:, 2], conf=res[:, 3])
+            msg = f"scritto {p_out} ({len(res)} fotogrammi, palla vista {res[:, 0].mean() if len(res) else 0:.0%}, {dt:.0f} s)"
+            print(msg, flush=True)
+            log_files["palla"].write(msg + "\n"); log_files["palla"].flush()
+
+        if do_seg:
+            p_out = os.path.join(out_dir, f"segnali_{name}.npz")
+            np.savez_compressed(p_out, t=np.array(seg_t), v=np.array(seg_v, np.float32),
+                                names=np.array(seg_names), masks=np.array([masks[k] for k in seg_names]))
+            msg = f"scritto {p_out} ({len(seg_t)} campioni, {dt:.0f} s)"
+            print(msg, flush=True)
+            log_files["segnali"].write(msg + "\n"); log_files["segnali"].flush()
+
+        print(f"Fatto ({ultimo_i} fotogrammi in {dt:.1f} s, {ultimo_i / max(dt, 0.1):.1f} fps).", flush=True)
+    finally:
+        for f in log_files.values():
+            try:
+                f.close()
+            except OSError:
+                pass
+
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser()
+    ap.add_argument("partita")
+    ap.add_argument("--passi", default="", help="elenco separato da virgola (persone,palla,segnali)")
+    ap.add_argument("--limit-s", type=float, default=None)
+    ap.add_argument("--modello-palla", default="V4c")
+    ap.add_argument("--out-dir", default="")
+    ap.add_argument("--log-dir", default="")
+    a = ap.parse_args()
+    passi = [x.strip() for x in a.passi.split(",") if x.strip()] if a.passi else None
+    run(a.partita, passi=passi, limit_s=a.limit_s, ball_model_name=a.modello_palla,
+        out_dir=a.out_dir or None, log_dir=a.log_dir or LOG_DIR)
