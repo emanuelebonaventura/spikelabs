@@ -441,7 +441,7 @@ class Panchina:
                     try:
                         self.wfile.write(body)
                     except (ConnectionResetError, ConnectionAbortedError, BrokenPipeError, TimeoutError, socket.timeout, OSError):
-                        pass
+                        self.close_connection = True
 
             def _json(self, obj, code=200, extra=None, compress=False):
                 self._manda(code, json.dumps(obj, ensure_ascii=False).encode("utf-8"),
@@ -520,6 +520,17 @@ class Panchina:
             do_HEAD = do_GET
 
             def do_POST(self):
+                # In HTTP/1.1 Keep-Alive bisogna sempre svuotare il corpo della POST prima di rispondere
+                # (es. POST /api/diario dall'iframe Tabellino), altrimenti i byte rimasti sul socket avvelenano
+                # la richiesta successiva con HTTP 400!
+                try:
+                    cl = int(self.headers.get("Content-Length") or 0)
+                except ValueError:
+                    cl = 0
+                if cl > 65536:
+                    self.close_connection = True
+                    return self._json({"errore": "richiesta troppo grande"}, 413, {"Connection": "close"})
+                raw = self.rfile.read(cl) if cl > 0 else b""
                 if self.path != "/api/login":
                     return self._json({"errore": "non trovato"}, 404)
                 ip, ora = self._ip(), time.time()
@@ -527,9 +538,8 @@ class Panchina:
                     e = pan.errori.get(ip, [0, 0.0])
                     if e[1] > ora:
                         return self._json({"errore": f"Troppi tentativi: accesso bloccato per {int(e[1] - ora) // 60 + 1} minuti"}, 429)
-                n = min(int(self.headers.get("Content-Length") or 0), 2000)
                 try:
-                    pin = str(json.loads(self.rfile.read(n) or b"{}").get("pin", ""))
+                    pin = str(json.loads(raw[:2000] or b"{}").get("pin", ""))
                 except ValueError:
                     pin = ""
                 with pan.lock:

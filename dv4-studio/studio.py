@@ -2742,7 +2742,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(motore_info_dvw(q["path"]))
             if u.path in ("/api/calibra/fotogramma", "/api/calibra/anteprima"):
                 import calibra_web
-                info, vp, uscita = _calibra_ctx(q["chiave"])
+                try:
+                    info, vp, uscita = _calibra_ctx(q["chiave"])
+                except (KeyError, ValueError) as e:
+                    return self._json({"errore": str(e)}, 404)
                 if u.path.endswith("anteprima"):
                     if not os.path.exists(uscita):
                         return self._json({"errore": "calibrazione assente"}, 404)

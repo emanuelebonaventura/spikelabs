@@ -224,6 +224,17 @@ def test_panchina_locale():
         assert "immutable" in (r.getheader("Cache-Control") or "")
         assert len(b) == 2048
 
+        # POST 404 con corpo su Keep-Alive (es. /api/diario dall'iframe Tabellino) NON deve avvelenare la GET successiva
+        conn.request("POST", "/api/diario", body=b'{"eventi":[{"tipo":"apertura"}]}',
+                     headers={"Cookie": cookie, "Content-Type": "application/json"})
+        r = conn.getresponse()
+        r.read()
+        assert r.status == 404
+        conn.request("GET", "/api/stato?v=0", headers={"Cookie": cookie})
+        r = conn.getresponse()
+        r.read()
+        assert r.status == 200, f"Socket Keep-Alive avvelenato dopo POST 404: HTTP {r.status}"
+
         # overlay versione invariata
         conn.request("GET", f"/api/overlay?k={pan.chiave}&v=9")
         r = conn.getresponse()

@@ -4,7 +4,7 @@
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
-const S = { v: null, versione: 0, vista: "partita", numSet: "tot", palSq: "a", palFase: "tutte", palSet: "tutti", palRot: "tutte", hls: null, live: true, timer: null, tab: false };
+const S = { v: null, versione: 0, vista: "partita", numSet: "tot", palSq: "a", palFase: "tutte", palSet: "tutti", palRot: "tutte", hls: null, live: true, timer: null, tab: false, videoDisp: false, vidOff: false };
 const SQ = { "*": "home", a: "away" };
 const VAL_OK = "#", VAL_KO = "=/";
 const pct = (a, b) => (b ? Math.round((100 * a) / b) + "%" : "—");
@@ -12,11 +12,11 @@ const video = $("#video");
 
 async function get(url) {
   const ac = typeof AbortController !== "undefined" ? new AbortController() : null;
-  const to = ac ? setTimeout(() => ac.abort(), 8000) : null;
+  const to = ac ? setTimeout(() => ac.abort(), 10000) : null;
   try {
-    const r = await fetch(url, { cache: "no-store", credentials: "same-origin", signal: ac ? ac.signal : undefined });
-    if (r.status === 401) { const e = new Error("pin"); e.pin = true; throw e; }
-    if (!r.ok) throw new Error("HTTP " + r.status);
+    const r = await fetch(url, { cache: "no-store", credentials: "same-origin", priority: "high", signal: ac ? ac.signal : undefined });
+    if (r.status === 401) { if (r.body && r.body.cancel) r.body.cancel().catch(() => {}); const e = new Error("pin"); e.pin = true; throw e; }
+    if (!r.ok) { if (r.body && r.body.cancel) r.body.cancel().catch(() => {}); throw new Error("HTTP " + r.status); }
     return await r.json();
   } finally {
     if (to) clearTimeout(to);
@@ -41,27 +41,50 @@ $("#b-pin").onclick = entra;
 $("#pin").addEventListener("keydown", (e) => { if (e.key === "Enter") entra(); });
 
 // ------------------------------------------------------------------ aggiornamento
-let giroAttivo = false;
+let giroAttivo = false, eraOffline = false;
 async function giro() {
   if (giroAttivo) return;
   giroAttivo = true;
   let pausa = 2000;
+  let j = null;
   try {
-    const j = await get("/api/stato?v=" + S.versione);
-    if (j.vuota) { $("#tabellone").innerHTML = `<div class="small" style="grid-column:1/-1">Nessuna partita in rilevazione.</div>`; videoOn(j.video); return; }
-    if (!j.uguale) { S.v = j; S.versione = j.versione; disegna(); }
-    else if (S.v) { $("#agg").textContent = "aggiornato " + S.v.aggiornato; }
-    videoOn(j.video); fissi();
+    j = await get("/api/stato?v=" + S.versione);
   } catch (e) {
-    if (e.pin) { clearTimeout(S.timer); S.timer = null; giroAttivo = false; return login(); }
+    giroAttivo = false;
+    if (e.pin) { clearTimeout(S.timer); S.timer = null; eraOffline = false; return login(); }
+    eraOffline = true;
     $("#agg").textContent = "Connessione interrotta…";
-    pausa = 3500;
+    if (S.hls && S.live && !S.vidOff) $("#v-stato").textContent = "Connessione interrotta…";
+    clearTimeout(S.timer);
+    S.timer = setTimeout(giro, 3000);
+    return;
+  }
+  try {
+    const ripreso = eraOffline;
+    eraOffline = false;
+    if (j.vuota) {
+      $("#tabellone").innerHTML = `<div class="small" style="grid-column:1/-1">Nessuna partita in rilevazione.</div>`;
+      videoOn(j.video);
+    } else {
+      if (!j.uguale) { S.v = j; S.versione = j.versione; disegna(); }
+      else if (S.v) { $("#agg").textContent = "aggiornato " + S.v.aggiornato; }
+      // al rientro da un buco di segnale: ricostruisce l'HLS dal bordo live (evita buchi nel buffer MediaSource)
+      if (ripreso && j.video && S.live && !S.vidOff && S.vista === "partita") {
+        videoDistruggi();
+      }
+      videoOn(j.video); fissi();
+    }
   } finally {
     giroAttivo = false;
   }
   clearTimeout(S.timer);
   S.timer = setTimeout(giro, pausa);
 }
+window.addEventListener("online", () => {
+  if ($("#app").classList.contains("hidden")) return;
+  clearTimeout(S.timer);
+  giro();
+});
 async function avvio() {
   $("#login").classList.add("hidden"); $("#app").classList.remove("hidden");
   clearTimeout(S.timer);
@@ -224,10 +247,14 @@ $$("#pal-fase button").forEach((b) => b.onclick = () => { S.palFase = b.dataset.
 
 // ------------------------------------------------------------------ viste
 $$("#nav button").forEach((b) => b.onclick = () => {
+  const prev = S.vista;
   S.vista = b.dataset.v;
   $$("#nav button").forEach((x) => x.classList.toggle("on", x === b));
   $$(".pn-v").forEach((s) => s.classList.toggle("hidden", s.dataset.v !== S.vista));
   if (S.vista === "tabellino" && !S.tab) { $("#tab-frame").src = "/tabellino?incorporato=1&live=1"; S.tab = true; }
+  // fuori dalla scheda Partita il video è nascosto: ferma l'HLS per risparmiare banda; al rientro riparte pulito dal vivo
+  if (S.vista === "partita" && prev !== "partita") videoOn(S.videoDisp);
+  else if (S.vista !== "partita") videoDistruggi();
   if (S.v) disegna();
 });
 
@@ -241,45 +268,69 @@ function caricaHls() {
     document.head.appendChild(s);
   });
 }
+function videoDistruggi() {
+  if (S.hls) { S.hls.destroy(); S.hls = null; }
+  delete video.dataset.on;
+  video.pause();
+  video.removeAttribute("src");
+  try { video.load(); } catch (e) {}
+  S.live = true; fineReplay = null;
+  $("#b-live").classList.add("hidden");
+}
 async function videoOn(on) {
+  S.videoDisp = !!on;
   $("#video-box").classList.toggle("hidden", !on);
   $("#no-video").classList.toggle("hidden", !!on);
-  if (!on || S.hls || video.dataset.on) return;
+  if (!on) { videoDistruggi(); return; }
+  if (S.vidOff) { videoDistruggi(); $("#v-stato").textContent = "Video in pausa (solo dati)"; return; }
+  if (S.vista !== "partita") return;
+  if (S.hls || video.dataset.on) return;
   video.dataset.on = "1";
   const src = "/hls/live.m3u8";
   if ((await caricaHls()) && window.Hls && Hls.isSupported()) {
     S.hls = new Hls({
       liveSyncDurationCount: 3,
-      liveMaxLatencyDurationCount: 10,
-      maxBufferLength: 25,
-      maxMaxBufferLength: 60,
+      liveMaxLatencyDurationCount: 8,
+      maxBufferLength: 12,
+      maxMaxBufferLength: 24,
       backBufferLength: 300,
-      fragLoadingTimeOut: 15000,
-      fragLoadingMaxRetry: 6,
+      fragLoadingTimeOut: 10000,
+      fragLoadingMaxRetry: 3,
       fragLoadingRetryDelay: 1000,
-      manifestLoadingTimeOut: 10000,
-      manifestLoadingMaxRetry: 6,
-      levelLoadingTimeOut: 10000,
-      levelLoadingMaxRetry: 6,
+      fragLoadingMaxRetryTimeout: 4000,
+      manifestLoadingTimeOut: 8000,
+      manifestLoadingMaxRetry: 3,
+      manifestLoadingRetryDelay: 1000,
+      manifestLoadingMaxRetryTimeout: 4000,
+      levelLoadingTimeOut: 8000,
+      levelLoadingMaxRetry: 3,
+      levelLoadingRetryDelay: 1000,
+      levelLoadingMaxRetryTimeout: 4000,
     });
     let reteRetry = 0, mediaRetry = 0;
     S.hls.loadSource(src); S.hls.attachMedia(video);
     S.hls.on(Hls.Events.MANIFEST_PARSED, () => {
       reteRetry = 0; mediaRetry = 0;
-      if (S.live) $("#v-stato").textContent = "Dal vivo";
+      if (S.live && !S.vidOff) $("#v-stato").textContent = "Dal vivo";
       video.play().catch(() => {});
     });
     S.hls.on(Hls.Events.FRAG_LOADED, () => {
       reteRetry = 0;
-      if (S.live && $("#v-stato").textContent !== "Dal vivo") $("#v-stato").textContent = "Dal vivo";
+      if (S.live && !S.vidOff && !eraOffline && $("#v-stato").textContent !== "Dal vivo") $("#v-stato").textContent = "Dal vivo";
     });
     // recupero dolce su reti mobili instabili prima di distruggere e ricostruire il lettore
     S.hls.on(Hls.Events.ERROR, (ev, d) => {
-      if (!d.fatal || !S.hls) return;
+      if (!S.hls || S.vidOff || S.vista !== "partita") return;
+      if (!d.fatal) {
+        if (S.live && (d.type === Hls.ErrorTypes.NETWORK_ERROR || d.details === "bufferStalledError")) {
+          $("#v-stato").textContent = eraOffline ? "Connessione interrotta…" : "Caricamento video…";
+        }
+        return;
+      }
       if (d.type === Hls.ErrorTypes.NETWORK_ERROR && reteRetry < 3) {
         reteRetry++;
         $("#v-stato").textContent = "Riconnessione video…";
-        setTimeout(() => { if (S.hls) S.hls.startLoad(); }, 1200 * reteRetry);
+        setTimeout(() => { if (S.hls && !S.vidOff && S.vista === "partita") S.hls.startLoad(S.live ? -1 : undefined); }, 1000 * reteRetry);
         return;
       }
       if (d.type === Hls.ErrorTypes.MEDIA_ERROR && mediaRetry < 2) {
@@ -288,16 +339,41 @@ async function videoOn(on) {
         return;
       }
       $("#v-stato").textContent = "Riavvio del video…";
-      S.hls.destroy(); S.hls = null; delete video.dataset.on;
-      setTimeout(() => videoOn(!$("#video-box").classList.contains("hidden")), 3000);
+      videoDistruggi();
+      setTimeout(() => videoOn(S.videoDisp), 2500);
     });
   } else if (video.canPlayType("application/vnd.apple.mpegurl")) {
     video.src = src; video.play().catch(() => {});
   } else { $("#v-stato").textContent = "Video non supportato da questo browser"; }
 }
+video.addEventListener("playing", () => {
+  if (S.live && !S.vidOff && !eraOffline) $("#v-stato").textContent = "Dal vivo";
+});
+if ($("#b-voff")) {
+  $("#b-voff").onclick = () => {
+    S.vidOff = !S.vidOff;
+    $("#b-voff").textContent = S.vidOff ? "Attiva video" : "Solo dati";
+    video.classList.toggle("hidden", S.vidOff);
+    if (S.vidOff) {
+      videoDistruggi();
+      $("#v-stato").textContent = "Video in pausa (solo dati)";
+    } else {
+      $("#v-stato").textContent = "Caricamento video…";
+      videoOn(S.videoDisp);
+    }
+    fissi();
+  };
+}
 let fineReplay = null;
 function replay(r) {
   if (r.t === null || r.t === undefined) return;
+  if (S.vidOff) {
+    S.vidOff = false;
+    if ($("#b-voff")) $("#b-voff").textContent = "Solo dati";
+    video.classList.remove("hidden");
+    if (S.hls) S.hls.startLoad();
+    else videoOn(S.videoDisp);
+  }
   S.live = false; $("#b-live").classList.remove("hidden"); $("#v-stato").textContent = `Replay · set ${r.set} · ${r.dopo}`;
   // fino al fine azione (il tempo della riga del punto) più un secondo; senza, fino all'ultimo codice + 3 s
   const ultimo = Math.max(r.t, ...r.codici.map((c) => c.t).filter((x) => x !== null && x !== undefined));
@@ -328,6 +404,11 @@ $("#b-fs").onclick = () => {
 const fsCambia = () => { $("#b-fs").textContent = (document.fullscreenElement || document.webkitFullscreenElement) ? "✕ Esci dallo schermo intero" : "⤢ Schermo intero"; };
 document.addEventListener("fullscreenchange", fsCambia);
 document.addEventListener("webkitfullscreenchange", fsCambia);
-video.addEventListener("timeupdate", () => { if (fineReplay !== null && video.currentTime >= fineReplay) torna(); });
+video.addEventListener("timeupdate", () => {
+  if (S.live && !S.vidOff && !eraOffline && !video.paused && video.readyState >= 3 && $("#v-stato").textContent !== "Dal vivo") {
+    $("#v-stato").textContent = "Dal vivo";
+  }
+  if (fineReplay !== null && video.currentTime >= fineReplay) torna();
+});
 
 avvio();

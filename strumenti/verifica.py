@@ -98,12 +98,13 @@ def esegui():
             ultima = [x for x in out.splitlines() if x.strip()]
             passi.append({"nome": f"Test {t}", "ok": ok, "s": dt,
                           "dettaglio": (ultima[-1] if ultima else "") if ok else out[-400:]})
-    py_test = os.path.join(TESTS, "live_e_distro.py")
-    if os.path.isfile(py_test):
-        ok, dt, out = _esegui([sys.executable, py_test], cwd=ROOT, timeout=30)
-        ultima = [x for x in out.splitlines() if x.strip()]
-        passi.append({"nome": "Test live_e_distro.py", "ok": ok, "s": dt,
-                      "dettaglio": (ultima[-1] if ultima else "") if ok else out[-500:]})
+    for py_name, to in (("live_e_distro.py", 30), ("smoke_web.py", 60)):
+        py_test = os.path.join(TESTS, py_name)
+        if os.path.isfile(py_test):
+            ok, dt, out = _esegui([sys.executable, py_test], cwd=ROOT, timeout=to)
+            ultima = [x for x in out.splitlines() if x.strip()]
+            passi.append({"nome": f"Test {py_name}", "ok": ok, "s": dt,
+                          "dettaglio": (ultima[-1] if ultima else "") if ok else out[-500:]})
     ok_tot = all(p["ok"] for p in passi)
     return {"ok": ok_tot, "passi": passi, "durata": round(sum(p["s"] for p in passi), 2)}
 
