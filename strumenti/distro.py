@@ -630,6 +630,13 @@ def aggiorna(repo=None, cartella=None, inst=None, si=False, avvio=False):
 
     if tipo == "github":
         token, _ = github_token()
+        if not token and not avvio and not si and sys.stdin and sys.stdin.isatty():
+            print(f"Repository GitHub privato ({val}): nessun token configurato.")
+            print("Accedi prima con `gh auth login`, oppure incolla un Fine-grained PAT (Contents: Read) e premi Invio:")
+            t_in = input("Token GitHub (invio per continuare senza): ").strip()
+            if t_in:
+                salva_config(tipo="github", repo=val, token=t_in)
+                token = t_in
         try:
             rel, man, rel_pesanti = _gh_ultima_release(val, token)
         except Exception as e:
