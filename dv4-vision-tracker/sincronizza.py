@@ -10,7 +10,9 @@ Regole dell'utente applicate in scrittura (vedi CLAUDE.md):
     E     = attacco successivo − 1 s
     B, D  = tempo dell'attacco a cui rispondono
     S, R  = invariati (la battuta è già sincronizzata dall'utente); negli scout con la battuta non allineata
-            (ricezione lontana dalla battuta) S e R = colpo di battuta ritrovato nel video (battute.py)
+            (ricezione lontana dalla battuta) S e R = colpo di battuta ritrovato nel video (battute.py);
+            in Automatico ogni battuta si controlla nel video e si spostano solo quelle sicure altrove
+            (con poche battute viste nel punto scritto si ritrovano tutte)
 
 Uso:
     .venv\\Scripts\\python.exe sincronizza.py --addestra
@@ -232,28 +234,37 @@ def correzioni_utente(name):
     return keep
 
 
-def riallinea_battute(p, info):
-    """Scout con la battuta non allineata (ricezione lontana dalla battuta in più del 20% degli scambi, oppure
-    riallineamento forzato per la partita): le battute
-    si cercano nel video (battute.py), S e R prendono il secondo del colpo e gli attacchi partono da lì.
-    Negli scout allineati (quelli dell'utente) non cambia niente. Restituisce il numero di battute spostate."""
+def _modello_battute():
     import battute
-    q = battute.quota_non_allineate(p.m)
-    # impostazione della partita (partite.json → "battute"): None = automatico (oltre il 20%), True = sempre, False = mai
-    scelta = partite()[p.name].get("battute")
-    if scelta is False:
-        if q > battute.QUOTA_NON_ALLINEATE:
-            print(f"  battute non allineate ({q:.0%}) ma riallineamento disattivato per questa partita", flush=True)
-        return 0
-    if scelta is not True and q <= battute.QUOTA_NON_ALLINEATE:
-        return 0
     model = battute.carica_modello()
     if model is None:
         print("  rilevatore delle battute assente: addestramento sulle partite di addestramento…", flush=True)
         battute.addestra([n for n in training_matches() if ready(n)], partita_verita, log=lambda s: print(s, flush=True))
         model = battute.carica_modello()
-    print(f"  riallineamento delle battute ({q:.0%} delle ricezioni a più di 1 s dalla battuta): "
-          f"ricerca delle battute nel video…", flush=True)
+    return model
+
+
+def riallinea_battute(p, info, forza=False):
+    """Scout con la battuta non allineata (ricezione lontana dalla battuta in più del 20% degli scambi, scout con
+    poche battute viste nel video dal controllo dell'Automatico (`forza`), oppure riallineamento forzato per la
+    partita): le battute si cercano nel video (battute.py), S e R prendono il secondo del colpo e gli attacchi
+    partono da lì. Restituisce il numero di battute spostate."""
+    import battute
+    q = battute.quota_non_allineate(p.m)
+    # impostazione della partita (partite.json → "battute"): None = automatico, True = sempre, False = mai
+    scelta = partite()[p.name].get("battute")
+    if scelta is False:
+        if q > battute.QUOTA_NON_ALLINEATE:
+            print(f"  battute non allineate ({q:.0%}) ma riallineamento disattivato per questa partita", flush=True)
+        return 0
+    if scelta is not True and not forza and q <= battute.QUOTA_NON_ALLINEATE:
+        return 0
+    model = _modello_battute()
+    if forza:
+        print("  ricerca di tutte le battute nel video…", flush=True)
+    else:
+        print(f"  riallineamento delle battute ({q:.0%} delle ricezioni a più di 1 s dalla battuta): "
+              f"ricerca delle battute nel video…", flush=True)
     rs = [ra for ra in p.m.rallies if ra.serve and ra.serve.video_time is not None]
     trovate = battute.riallinea(p, model)
     mosse = 0
@@ -274,6 +285,42 @@ def riallinea_battute(p, info):
     print(f"  {mosse} battute spostate su {len(rs)} (stima alta {liv.count('alta')}, media {liv.count('media')}, "
           f"bassa {liv.count('bassa')})", flush=True)
     return mosse
+
+
+def controlla_battute(p, info):
+    """Automatico (2026-11-27): ogni battuta dello scout si controlla nel video (battute.controlla), dopo la
+    correzione dei lati. Se il colpo si vede nel punto scritto in meno di QUOTA_TORNANO_MIN delle battute lo scout
+    è rotto → ricerca di tutte le battute (riallinea_battute); altrimenti si spostano solo le battute che il
+    controllo trova sicure altrove (S e R), registrate nel .stime.json per il confronto A/B del Post-scout.
+    Restituisce (battute spostate, ricerca completa sì/no)."""
+    import battute
+    if partite()[p.name].get("battute") is not None:
+        return 0, False
+    model = _modello_battute()
+    lead = max(0.0, stima_anticipo_battuta(p) - 3.0)
+    print("  controllo delle battute dello scout nel video…", flush=True)
+    res = battute.controlla(p, model, lead, log=lambda s: print(s, flush=True))
+    print(f"  battute viste nel punto scritto: {res['quota']:.0%} su {res['n']}", flush=True)
+    if res["quota"] < battute.QUOTA_TORNANO_MIN:
+        print("  scout non allineato al video", flush=True)
+        return riallinea_battute(p, info, forza=True), True
+    rs = [ra for ra in p.m.rallies if ra.serve and ra.serve.video_time is not None]
+    mosse = 0
+    for n, ra in enumerate(rs):
+        s = ra.serve
+        if s.row.index not in res["spostate"]:
+            continue
+        t, sc = res["spostate"][s.row.index]
+        nuovo = int(np.floor(t - lead))
+        info[s.row.index] = dict(stima=round(t - lead, 2), scritto=nuovo, n=n, codice=s.row.code[:4],
+                                 punteggio=round(sc, 2), livello=battute.livello(sc), scout=s.video_time)
+        mosse += nuovo != s.video_time
+        p.m.set_video_time(s, nuovo)
+        r = next((x for x in ra.touches if x.skill == "R"), None)
+        if r is not None:
+            p.m.set_video_time(r, nuovo)
+    print(f"  {mosse} battute spostate su {len(rs)}" if mosse else "  nessuna battuta da spostare", flush=True)
+    return mosse, False
 
 
 def allinea_altre_righe(m):
@@ -322,6 +369,11 @@ def sincronizza(name):
     for g, meglio, salto in ([] if battute_mosse else correggi_lati(p, model)):
         print(f"  lati del campo invertiti nei set {g}: il modello riconosce meglio le azioni così "
               f"({meglio:.0%} delle azioni, +{salto:.2f})", flush=True)
+    if not battute_mosse:
+        # Automatico: controllo di ogni battuta nel video (lati già corretti); scout rotto → ricerca completa
+        mosse_controllo, completa = controlla_battute(p, info)
+        if completa:
+            battute_mosse = mosse_controllo
     m = p.m
     changed = 0
     rs = [ra for ra in m.rallies if ra.serve and ra.serve.video_time is not None]

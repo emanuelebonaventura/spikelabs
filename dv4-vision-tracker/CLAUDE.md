@@ -7,7 +7,13 @@
 4. **Misura, non a occhio**: ogni idea di rilevamento si valuta con numeri sui dati di verità (sezione "Dati di test").
 5. **Spiega con esempi visivi**: per spiegare all'utente come usare uno strumento, immagini annotate del suo video + passi numerati, non muri di testo.
 
-## Da dove ripartire (aggiornato 2026-11-26)
+## Da dove ripartire (aggiornato 2026-11-27)
+
+### "Timecode battute: Automatico" controlla ogni battuta nel video (2026-11-27)
+L'utente (Gibellina – Sicily, ultimi attacchi rotti dalle battute del collega): *"Automatico non può funzionare così… possono essere uguali S e R ma su un frame completamente sbagliato"*. Prima Automatico guardava solo se la ricezione era scritta lontana dalla battuta (> 20%).
+- `battute.controlla(p, model, lead)`: per ogni battuta punteggio del rilevatore nella metà di chi batte, finestra ±45 s; "torna" se il punteggio nel punto scritto è ≥ 1,0; sposta se uno spostamento comune a 5 battute dello stesso set fa salire la media di 1,0 e la battuta lì ha ≥ 1,5. Restituisce quota e battute da spostare.
+- `sincronizza.py`: `controlla_battute` dopo `correggi_lati` (con i lati invertiti AQ26 – JON aveva il 30% di spostamenti a torto); quota < `QUOTA_TORNANO_MIN` (0,35) → `riallinea_battute(…, forza=True)` (ricerca completa); altrimenti S e R delle battute trovate = `floor(colpo − lead)`, registrate nel `.stime.json`. La vecchia regola delle ricezioni lontane resta come scorciatoia.
+- Misure (rilevatore senza la partita, 20 partite): battute giuste spostate a torto 4/3.714; tratti di 8 battute spostati di ±8-40 s ritrovati 92%, sbagliati 2%; battute che tornano 63-100% con timecode giusti, 4-17% con timecode rovinati. Sincronizzazione completa su copie: AQ26 – SCI giusta → 0 spostate; tratto di 8 a +25 s → 8/8 entro 1 s; tutto rovinato → ricerca completa, 204/212 entro 2 s. Limite: un tratto con errore che cresce a ogni battuta (fine del 4° set di Gibellina – Sicily) non viene spostato. Dettagli in `dv4-studio/CLAUDE.md`.
 
 ### Ottimizzazione modello AI e analisi video in un solo passaggio (2026-11-26)
 - **Bug critico scoperto e corretto sui timestamp della palla** (`traiettoria.py` + `azioni.py`): `azioni.py` indicizzava la palla con `(t + off) * 10` fisso assumendo 30,000 fps esatti invece dei timestamp reali `b["t"]` (`POS_MSEC`), causando sfasamenti enormi (Sciacca **+1.091 s**, 25 fps colleghi `JON-ASD`/`PAP-CUS`/`jon_tie`/`PAP-JON` **+616..958 s**, video telefono 29,96 fps **+5,5..8,1 s** a metà partita). Ora usa `np.searchsorted(self.bt, ...)` e `fps` reale in `traiettoria.py`.

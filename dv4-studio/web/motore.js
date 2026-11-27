@@ -101,7 +101,7 @@ function disegnaDettaglio() {
   const syncCorso = job && job.stato === "in corso";
   const cc = x.cambio_campo === false ? "no" : "auto";
   const btv = x.battute === true ? "si" : x.battute === false ? "no" : "auto";
-  const qb = x.quota_battute == null ? "" : `Ricezioni a più di 1 s dalla battuta: ${Math.round(x.quota_battute * 100)}%${btv === "auto" ? (x.quota_battute > 0.2 ? " · in automatico: ricerca nel video" : " · in automatico: timecode dello scout") : ""}`;
+  const qb = x.quota_battute == null ? "" : `Ricezioni a più di 1 s dalla battuta: ${Math.round(x.quota_battute * 100)}%${btv === "auto" ? (x.quota_battute > 0.2 ? " · in automatico: ricerca di tutte le battute nel video" : " · in automatico: controllo di ogni battuta nel video") : ""}`;
   const passo = (p) => `<div class="mo-passo"><b>${esc(p.titolo)}</b>
     <div class="bar"><i style="width:${p.stato === "fatto" ? 100 : p.pct}%"></i></div>
     <span class="st ${{ fatto: "ok", errore: "ko", incorso: "acc" }[p.stato] || ""}">${p.stato === "fatto" ? "Eseguito" : p.stato === "incorso" ? esc(p.testo) : p.stato === "errore" ? "Errore: ripetere con Analizza" : p.stato === "bloccato" ? "Calibrazione richiesta" : "Non eseguito"}</span></div>`;
@@ -138,9 +138,9 @@ function disegnaDettaglio() {
       <p class="mo-nota">${x.sync ? `File sync: ${esc(nome(x.sync))}. La rigenerazione conserva i timecode validati o corretti manualmente.`
         : x.posto === "addestramento" ? "Non necessaria per l'addestramento: i timecode dello scout sono già validati." : "Timecode di attacchi e free ball stimati dal modello in <i>&lt;nome&gt; - sync.dvw</i>, accanto allo scout. Lo scout non viene modificato."}</p>
       <div class="mo-az"><span class="small">Timecode battute</span><div class="seg" id="bt">
-        <button data-v="auto" class="${btv === "auto" ? "on" : ""}" title="Battute ricercate nel video solo se oltre il 20% delle ricezioni dista più di 1 s dalla battuta">Automatico</button>
+        <button data-v="auto" class="${btv === "auto" ? "on" : ""}" title="Ogni battuta dello scout controllata nel video: spostate solo le battute con il colpo rilevato con sicurezza in un altro punto; con poche battute visibili nel punto scritto, ricerca di tutte le battute nel video">Automatico</button>
         <button data-v="no" class="${btv === "no" ? "on" : ""}" title="Timecode di battuta e ricezione dello scout invariati">Da scout</button>
-        <button data-v="si" class="${btv === "si" ? "on" : ""}" title="Battute ricercate nel video: S e R prendono il timecode del colpo rilevato">Ricerca nel video</button></div>
+        <button data-v="si" class="${btv === "si" ? "on" : ""}" title="Tutte le battute ricercate nel video: S e R prendono il timecode del colpo rilevato">Ricerca nel video</button></div>
         <span class="small">${qb}</span></div>
       <div class="mo-az"><div class="grow"></div><button id="b-sync" ${x.analizzata && !syncCorso ? "" : "disabled"}>${x.sync ? "Rigenera" : "Sincronizza"}</button></div></div>
 

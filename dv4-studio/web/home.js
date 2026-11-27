@@ -232,7 +232,7 @@ function disegnaAV(s) {
     <div class="av-r" style="grid-template-columns:156px 1fr"><b>Cambio di campo</b><div class="seg" id="av-cc">
       <button data-v="auto" class="${ccv !== "no" ? "on" : ""}" title="Cambio campo a ogni set e all'8° punto del 5° set">Regolamentare</button><button data-v="no" class="${ccv === "no" ? "on" : ""}" title="Le squadre non cambiano campo (amichevole)">Nessuno</button></div></div>
     <div class="av-r" style="grid-template-columns:156px 1fr"><b>Timecode battute</b><div><div class="seg" id="av-bt">
-      <button data-v="auto" class="${btv === "auto" ? "on" : ""}" title="Battute ricercate nel video solo se oltre il 20% delle ricezioni dista più di 1 s dalla battuta">Automatico</button><button data-v="no" class="${btv === "no" ? "on" : ""}" title="Timecode di battuta e ricezione dello scout invariati">Da scout</button><button data-v="si" class="${btv === "si" ? "on" : ""}" title="Battute ricercate nel video: S e R prendono il timecode del colpo rilevato">Ricerca nel video</button></div>
+      <button data-v="auto" class="${btv === "auto" ? "on" : ""}" title="Ogni battuta dello scout controllata nel video: spostate solo le battute con il colpo rilevato con sicurezza in un altro punto; con poche battute visibili nel punto scritto, ricerca di tutte le battute nel video">Automatico</button><button data-v="no" class="${btv === "no" ? "on" : ""}" title="Timecode di battuta e ricezione dello scout invariati">Da scout</button><button data-v="si" class="${btv === "si" ? "on" : ""}" title="Tutte le battute ricercate nel video: S e R prendono il timecode del colpo rilevato">Ricerca nel video</button></div>
       <div class="small" style="margin-top:4px">${testoBattute(s.quota_battute, btv)}</div></div></div>
     ${riquadroModello(s)}
     <p class="note">Le analisi proseguono anche dopo la chiusura della finestra o di SpikeLabs. ${s.analizzata ? "" : "Giocatori e palla si avviano subito; il movimento richiede la calibrazione."}</p>
@@ -263,8 +263,8 @@ function disegnaAV(s) {
 function testoBattute(q, v) {
   const pct = q == null ? null : Math.round(q * 100);
   const scout = pct == null ? "" : `Ricezioni a più di 1 s dalla battuta: ${pct}%`;
-  const auto = pct == null ? "" : pct > 20 ? " · in automatico: ricerca nel video" : " · in automatico: timecode dello scout";
-  if (v === "auto") return (scout + auto) || "Ricerca nel video solo con oltre il 20% di ricezioni lontane dalla battuta";
+  const auto = pct == null ? "" : pct > 20 ? " · in automatico: ricerca di tutte le battute nel video" : " · in automatico: controllo di ogni battuta nel video";
+  if (v === "auto") return (scout + auto) || "Controllo di ogni battuta nel video, spostate solo quelle rilevate con sicurezza in un altro punto";
   if (v === "no") return (scout ? scout + " · " : "") + "S e R invariati, attacchi stimati dalla battuta dello scout";
   return (scout ? scout + " · " : "") + "S e R dal colpo rilevato nel video; vale alla prossima sincronizzazione";
 }

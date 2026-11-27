@@ -205,3 +205,74 @@ def riallinea(p, model, log=print):
 
 def livello(score):
     return "alta" if score >= 2.5 else "media" if score >= 1.0 else "bassa"
+
+
+# ------------------------------------------------------------------ controllo battuta per battuta (Automatico)
+"""Controllo di ogni battuta dello scout nel video (2026-11-27). Il vecchio "Automatico" guardava solo se la
+ricezione era scritta lontana dalla battuta: uno scout con S e R nello stesso secondo ma nel punto sbagliato
+passava come giusto (Gibellina – Sicily, fine del 4° set: battute fino a +60 s, ultimi 13 attacchi senza stima).
+Ora per ogni battuta si guarda il punteggio del rilevatore nella metà da cui batte la squadra al servizio:
+  - torna   = nel punto scritto il colpo si vede (punteggio ≥ TORNA_MIN in [t − 1, t + 1,5]);
+  - sposta  = uno spostamento comune a 5 battute di fila dello stesso set fa vedere il colpo molto meglio
+              (media +CONTROLLO_MARG) e la battuta lì ha punteggio ≥ CONTROLLO_HI: con una battuta sola
+              confondeva lo scambio vicino (~25 s dopo) nel 31% dei casi.
+Misura (20 partite di addestramento, rilevatore senza la partita, lati già corretti): battute giuste spostate a
+torto 4 su 3.714 (0,1%); tratti di 8 battute spostate di ±8-40 s ritrovati 92%, sbagliati 2%, lasciati 6%.
+Se tornano poche battute il file è rotto tutto: la sincronizzazione passa a `riallinea` (QUOTA_TORNANO_MIN).
+Soglia misurata sulle 20 partite (rilevatore senza la partita): battute che tornano con i timecode giusti 63-100%
+(minimo Gibellina – Asd Volley 63%, Lamezia 80%, Sciacca 87%, le altre ≥ 92%), con i timecode rovinati (±40 s a
+battuta, set 1 allungato ×1,6) 4-17% → soglia 35%. Limite visto su Gibellina – Sicily: un tratto in fondo al set con
+l'errore che cresce battuta dopo battuta e il rilevatore debole (1,4-1,7) non viene spostato."""
+CONTROLLO_W = 45.0             # s: finestra attorno al tempo scritto
+CONTROLLO_NV = 2               # battute vicine per parte nello spostamento comune
+CONTROLLO_MARG = 1.0
+CONTROLLO_HI = 1.5
+CONTROLLO_MIND = 3.0           # s: spostamento minimo
+TORNA_MIN = 1.0
+QUOTA_TORNANO_MIN = 0.35       # sotto: scout rotto, si ritrovano tutte le battute nel video
+
+
+def _curva(p, model, ra, t):
+    g = np.arange(max(0.0, t - CONTROLLO_W), t + CONTROLLO_W, STEP)
+    vicina = p.near_team.get(p.side_key(ra), "*") == ra.serve.team
+    salva = p.near_team
+    p.near_team = {0: "*"}
+    try:
+        s = model(p.features_batch(g, "*" if vicina else "a", 0))
+    finally:
+        p.near_team = salva
+    return g, s
+
+
+def controlla(p, model, lead=0.0, log=None):
+    """{"quota": battute che tornano / battute, "spostate": {indice di riga della S: (colpo in s, punteggio)}}.
+    I lati del campo (p.near_team) devono essere già giusti (correggi_lati)."""
+    rs = [ra for ra in p.m.rallies if ra.serve and ra.serve.video_time is not None]
+    if not rs:
+        return {"quota": 1.0, "spostate": {}, "n": 0}
+    D = np.round(np.arange(-CONTROLLO_W, CONTROLLO_W + 0.01, STEP), 1)
+    M = np.full((len(rs), len(D)), -9.0)
+    curve = []
+    for i, ra in enumerate(rs):
+        t = ra.serve.video_time + lead
+        g, s = _curva(p, model, ra, t)
+        curve.append((t, g, s))
+        for j, d in enumerate(D):
+            m = (g >= t + d - 1) & (g <= t + d + 1.5)
+            if m.any():
+                M[i, j] = s[m].max()
+        if log and (i + 1) % 40 == 0:
+            log(f"  controllo delle battute nel video ({i + 1}/{len(rs)})…")
+    j0 = int(np.argmin(np.abs(D)))
+    tornano = int(np.sum(M[:, j0] >= TORNA_MIN))
+    spostate = {}
+    for i, ra in enumerate(rs):
+        vic = [k for k in range(max(0, i - CONTROLLO_NV), min(len(rs), i + CONTROLLO_NV + 1)) if rs[k].set == ra.set]
+        S = M[vic].mean(0)
+        jb = int(np.argmax(np.where(np.abs(D) >= CONTROLLO_MIND, S, -99)))
+        if S[jb] - S[j0] >= CONTROLLO_MARG and M[i, jb] >= CONTROLLO_HI:
+            t, g, s = curve[i]
+            m = (g >= t + D[jb] - 1) & (g <= t + D[jb] + 1.5)
+            k = int(np.argmax(np.where(m, s, -99)))
+            spostate[ra.serve.row.index] = (float(g[k]), float(s[k]))
+    return {"quota": tornano / len(rs), "spostate": spostate, "n": len(rs)}
