@@ -35,7 +35,7 @@ PORTA = 8780
 NO_WINDOW = 0x08000000
 COOKIE = "sl_panchina"
 URL_TUNNEL = re.compile(r"https://[a-z0-9-]+\.trycloudflare\.com")
-HLS_FILE = re.compile(r"^live(\d{0,6})\.(m3u8|ts)$")
+HLS_FILE = re.compile(r"^live([0-9a-f]{6}_)?(\d{0,6})\.(m3u8|ts)$")
 
 
 class _HTTPServer(ThreadingHTTPServer):

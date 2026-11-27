@@ -2843,7 +2843,7 @@ class Handler(BaseHTTPRequestHandler):
                 # HLS della registrazione in corso, per la visione in diretta nella Rilevazione
                 nome = u.path[6:]
                 d = video.CATTURA.hls_dir_on
-                if not d or not re.fullmatch(r"live(\d{5})?\.(ts|m3u8)", nome) or not os.path.exists(os.path.join(d, nome)):
+                if not d or not re.fullmatch(r"live([0-9a-f]{6}_)?(\d{5})?\.(ts|m3u8)", nome) or not os.path.exists(os.path.join(d, nome)):
                     return self._json({"errore": "non trovato"}, 404)
                 with open(os.path.join(d, nome), "rb") as f:
                     body = f.read()

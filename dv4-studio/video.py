@@ -417,7 +417,8 @@ class Cattura:
         self.ultima = None            # com'è andata l'ultima registrazione finita da sola
         self.ff = ""
         self.sorveglia = None
-        self.hls = None               # {"dir", "altezza"}: la panchina vuole anche il flusso HLS (lo imposta panchina.py)
+        self._hls = None              # {"dir", "altezza"}: la panchina vuole anche il flusso HLS (lo imposta panchina.py)
+        self.hls_copia_dir = ""       # dal telefono senza Panchina: la diretta locale in copia dentro la registrazione
         self.hls_on = False           # la registrazione in corso scrive l'HLS
         # HLS locale per la visione in diretta (anche in differita) nella Rilevazione: lo imposta studio.py.
         # Se la panchina è accesa si usa il suo (stesso flusso, una codifica sola in più).
@@ -555,36 +556,18 @@ class Cattura:
         hls = self.hls or self.hls_def
         extra = None
         hls_enc, hls_alt, hls_fps = "", 0, 0
+        copia_dir = ""
         if hls:
             shutil.rmtree(hls["dir"], ignore_errors=True)
             os.makedirs(hls["dir"], exist_ok=True)
-            prof = hls_profilo(hls.get("altezza"))
-            hls_alt, hls_fps = prof["altezza"], prof["fps"]
-            br = hls.get("br") or prof["br"]
-            maxr = prof["maxrate"] if not hls.get("br") else br
-            bufs = prof["bufsize"] if not hls.get("br") else br
-            uscita = ["-f", "hls", "-hls_time", "2", "-hls_list_size", "0", "-hls_playlist_type", "event",
-                      "-hls_flags", "independent_segments+temp_file",
-                      "-hls_segment_filename", os.path.join(hls["dir"], "live%05d.ts"), os.path.join(hls["dir"], "live.m3u8")]
             if tel and not self.hls:
                 # diretta nella Rilevazione (solo su questo PC): copia anche lei, nessun peso
-                hls_enc = "copy"
-                cmd += ["-map", "0:v:0", "-an", "-c:v", "copy"] + uscita
+                hls_enc, copia_dir = "copy", hls["dir"]
+                cmd += ["-map", "0:v:0", "-an", "-c:v", "copy"] + self._uscita_hls(hls["dir"])
             else:
-                hls_enc, enc_arg = _hw_encoder(ff)
-                # fps prima di scale: scarta i fotogrammi in eccesso (60 → 25/30) prima del ridimensionamento
-                codifica = (["-map", "0:v:0", "-an", "-vf", f"fps={hls_fps},scale=-2:{hls_alt},format=yuv420p"]
-                            + enc_arg
-                            + ["-b:v", br, "-maxrate", maxr, "-bufsize", bufs,
-                               "-fps_mode", "cfr", "-g", str(hls_fps * 2),
-                               "-force_key_frames", "expr:gte(t,n_forced*2)"]
-                            + uscita)
+                hls_enc, hls_alt, hls_fps, codifica = self._codifica_hls(ff, hls)
                 if tel:
-                    # Panchina (va ridotta per l'hotspot): ricodifica in un processo a parte che legge la seconda copia
-                    # del ricevitore; se il PC non ce la fa resta indietro solo la diretta, mai il file
-                    extra = [ff, "-hide_banner", "-stats_period", "2", "-dts_delta_threshold", str(telefono.BUCO_MAX),
-                             "-analyzeduration", "1000000", "-f", "mpegts",
-                             "-i", f"udp://127.0.0.1:{telefono.PORTA_RELAY2}?fifo_size=250000&overrun_nonfatal=1"] + codifica
+                    extra = self._cmd_hls_telefono(ff, codifica)
                 else:
                     cmd += codifica
         # 3) l'anteprima: pochi fotogrammi al secondo, piccoli, su pipe (dal telefono la fa già il ricevitore)
@@ -607,6 +590,7 @@ class Cattura:
             self.ff, self.prog, self.ultima = ff, None, None
             self.hls_on = bool(hls)
             self.hls_dir_on = hls["dir"] if hls else ""
+            self.hls_copia_dir = copia_dir
             self.compenso, self.sorgente = compenso, dev
             durata = float(cfg.get("durata_min") or 0)
             self.fine_ts = (float(cfg["fine_ts"]) if cfg.get("fine_ts")
@@ -674,6 +658,107 @@ class Cattura:
         except (OSError, ValueError):
             pass
 
+    # ---- video della Panchina a registrazione in corso
+    @property
+    def hls(self):
+        return self._hls
+
+    @hls.setter
+    def hls(self, val):
+        """panchina.py accende, cambia qualità o spegne la Panchina. Dal telefono la ricodifica per la Panchina è un
+        processo a parte (proc2): si avvia o si ferma subito anche a registrazione in corso, senza toccare il file.
+        Prima valeva solo per la registrazione seguente (l'utente 2026-11-27: "non mi piace sto limite")."""
+        self._hls = val
+        try:
+            self._hls_aggiorna()
+        except Exception as e:  # noqa: BLE001
+            _diario("panchina-hls-errore", errore=f"aggiornamento: {e}")
+
+    def _hls_aggiorna(self):
+        with self.lock:
+            p, p2, ff = self.proc, self.proc2, self.ff
+            attiva = p is not None and p.poll() is None and self.sorgente == telefono.ID
+            hls = self._hls
+            uguale = (hls and p2 is not None and p2.poll() is None and self.hls_dir_on == hls["dir"]
+                      and self.hls_alt == hls_profilo(hls.get("altezza"))["altezza"])
+        if not attiva or uguale or not ff:
+            return
+        if p2 is not None:
+            self._ferma_p2(p2)
+        if not hls:
+            with self.lock:
+                self.proc2 = None
+                self.hls_on = bool(self.hls_copia_dir)
+                self.hls_dir_on = self.hls_copia_dir
+                self.hls_speed, self.hls_errore = None, ""
+                self.hls_encoder = "copy" if self.hls_copia_dir else ""
+                self.hls_alt = self.hls_fps = 0
+            return
+        shutil.rmtree(hls["dir"], ignore_errors=True)
+        os.makedirs(hls["dir"], exist_ok=True)
+        enc, alt, fps, codifica = self._codifica_hls(ff, hls)
+        nuovo = subprocess.Popen(self._cmd_hls_telefono(ff, codifica), stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.PIPE, creationflags=NO_WINDOW)
+        with self.lock:
+            if self.proc is not p or p.poll() is not None:      # la registrazione è finita nel frattempo
+                altro = True
+            else:
+                altro = False
+                self.proc2 = nuovo
+                self.hls_on, self.hls_dir_on = True, hls["dir"]
+                self.hls_speed, self.hls_encoder, self.hls_errore = None, enc, ""
+                self.hls_alt, self.hls_fps, self.hls_lento_da = alt, fps, 0.0
+                self._hls_lento_log = False
+        if altro:
+            nuovo.kill()
+            return
+        threading.Thread(target=self._leggi_hls, args=(nuovo,), daemon=True).start()
+        _diario("panchina-hls-avviato", durante_registrazione=True, encoder=enc, altezza=alt)
+
+    @staticmethod
+    def _ferma_p2(p2):
+        if p2.poll() is not None:
+            return
+        try:
+            p2.stdin.write(b"q")
+            p2.stdin.flush()
+            p2.wait(timeout=3)
+        except Exception:
+            p2.kill()
+
+    @staticmethod
+    def _uscita_hls(d):
+        # nome dei pezzi diverso a ogni avvio (live<id>_00000.ts): il tablet li tiene in cache come "immutabili" e,
+        # con gli stessi nomi, dopo un cambio di qualità o una registrazione nuova mostrava i pezzi vecchi (2026-11-27)
+        sid = f"{int(time.time() * 10) % 0xFFFFFF:06x}"
+        return ["-f", "hls", "-hls_time", "2", "-hls_list_size", "0", "-hls_playlist_type", "event",
+                "-hls_flags", "independent_segments+temp_file",
+                "-hls_segment_filename", os.path.join(d, f"live{sid}_%05d.ts"), os.path.join(d, "live.m3u8")]
+
+    def _codifica_hls(self, ff, hls):
+        """Argomenti della ricodifica per la Panchina: (encoder, altezza, fps, argomenti)."""
+        prof = hls_profilo(hls.get("altezza"))
+        alt, fps = prof["altezza"], prof["fps"]
+        br = hls.get("br") or prof["br"]
+        maxr = prof["maxrate"] if not hls.get("br") else br
+        bufs = prof["bufsize"] if not hls.get("br") else br
+        enc, enc_arg = _hw_encoder(ff)
+        # fps prima di scale: scarta i fotogrammi in eccesso (60 → 25/30) prima del ridimensionamento
+        return enc, alt, fps, (["-map", "0:v:0", "-an", "-vf", f"fps={fps},scale=-2:{alt},format=yuv420p"]
+                               + enc_arg
+                               + ["-b:v", br, "-maxrate", maxr, "-bufsize", bufs,
+                                  "-fps_mode", "cfr", "-g", str(fps * 2),
+                                  "-force_key_frames", "expr:gte(t,n_forced*2)"]
+                               + self._uscita_hls(hls["dir"]))
+
+    @staticmethod
+    def _cmd_hls_telefono(ff, codifica):
+        # Panchina (va ridotta per l'hotspot): ricodifica in un processo a parte che legge la seconda copia
+        # del ricevitore; se il PC non ce la fa resta indietro solo la diretta, mai il file
+        return [ff, "-hide_banner", "-stats_period", "2", "-dts_delta_threshold", str(telefono.BUCO_MAX),
+                "-analyzeduration", "1000000", "-f", "mpegts",
+                "-i", f"udp://127.0.0.1:{telefono.PORTA_RELAY2}?fifo_size=250000&overrun_nonfatal=1"] + codifica
+
     def _leggi_hls(self, p2):
         """Controlla la ricodifica HLS della Panchina (proc2): misura la velocità (speed=Nx)
         e intercetta eventuali errori o uscite premature invece di scartare stderr."""
@@ -707,6 +792,11 @@ class Cattura:
                                 self.hls_lento_da = 0.0
                         if logga:
                             _diario("panchina-hls-lento", speed=v, encoder=self.hls_encoder, altezza=self.hls_alt)
+                    elif r.startswith("[h264 @") or any(k in r for k in ("decode_slice_header", "no frame!", "non-existing PPS",
+                                                                          "concealing", "co located POCs")):
+                        # il decodificatore che si aggancia al flusso a metà (prima del primo fotogramma chiave):
+                        # avvisi innocui, non errori della diretta (coloravano di rosso il pulsante Panchina)
+                        continue
                     elif any(k in r for k in ("Error", "error", "Failed", "failed", "Invalid")):
                         with self.lock:
                             if self.proc2 is p2:
