@@ -168,6 +168,18 @@ class Panchina:
             self._tunnel(cloudflared)
         return self.stato()
 
+    def dir_video(self):
+        """Cartella da cui il tablet prende il video. Di norma quella della Panchina; con la webcam (o lo schermo) e la
+        Panchina accesa a registrazione già in corso, la diretta a 720p che la registrazione scrive comunque per la
+        Rilevazione (l'utente 2026-11-27: "e se uso webcam che facciamo"). Mai la copia del telefono (1080p60 a
+        16 Mbit/s, troppo per il tablet): dal telefono la Panchina ha la sua ricodifica (video.Cattura.hls)."""
+        c = self.cattura
+        d = c.hls_dir_on
+        if (d and d != self.hls_dir and c.proc is not None and c.proc.poll() is None and c.hls_on
+                and c.hls_encoder not in ("", "copy") and os.path.exists(os.path.join(d, "live.m3u8"))):
+            return d
+        return self.hls_dir
+
     def riavvia_tunnel(self, cloudflared=""):
         """Riavvia solo cloudflared mantenendo acceso il server locale e i dati della partita."""
         with self.lock:
@@ -247,8 +259,7 @@ class Panchina:
                 "ping_ok": self.ping_ok, "ping_ms": self.ping_ms,
                 "ping_quando": round(ora - self.ping_quando, 1) if self.ping_quando else None,
                 "spettatori": sum(1 for t in self.sessioni.values() if ora - t < 30),
-                "video": bool(cat["in_corso"] and self.cattura.hls_on and self.cattura.hls_dir_on == self.hls_dir
-                              and os.path.exists(os.path.join(self.hls_dir, "live.m3u8"))),
+                "video": bool(cat["in_corso"] and os.path.exists(os.path.join(self.dir_video(), "live.m3u8"))),
                 "hls": cat.get("hls"),
                 "registrazione": bool(cat["in_corso"]),
                 "partita": bool(self.payload), "versione": self.versione,
@@ -505,7 +516,7 @@ class Panchina:
                         nome = u[5:]
                         if not HLS_FILE.match(nome):
                             return self._json({"errore": "non trovato"}, 404)
-                        p = os.path.join(pan.hls_dir, nome)
+                        p = os.path.join(pan.dir_video(), nome)
                         if not os.path.exists(p):
                             return self._json({"errore": "non trovato"}, 404)
                         with open(p, "rb") as f:
