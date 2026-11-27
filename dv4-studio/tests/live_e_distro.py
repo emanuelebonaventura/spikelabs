@@ -145,6 +145,31 @@ def test_distro_stagioni_sicurezza():
         c3, _, _, _ = distro.da_installare(inst, man3, inst2)
         assert c3 == ["dv4-studio/preferenze.json"], f"Nuova versione preferenze non rilevata: {c3}"
 
+        # Nuova release con stagione e preferenze cambiate mentre anche questo PC le ha modificate:
+        # vince il locale (squadra LOCAL, chiave "locale"), dalla release arriva solo ciò che manca
+        st_rem = ('{"nome": "Serie B", "squadre": {"A": {"giocatori": [{"numero": 1}, {"numero": 9}]},'
+                  ' "LOCAL": {"nome": "remoto"}}, "combinazioni": [{"codice": "X5"}]}').encode()
+        rel_st = "dv4-studio/stagioni/Serie B/stagione.json"
+        blobs[rel_st], blobs["dv4-studio/preferenze.json"] = st_rem, pref_rem2
+        with open(st_cur, "w", encoding="utf-8") as f:
+            f.write('{"nome": "Serie B", "squadre": {"LOCAL": {"nome": "mio"}, "A": {"giocatori": [{"numero": 1, "cognome": "Mio"}]}}}')
+        man4 = {"versione": "2026.11.26-1300", "file": {
+            **man3["file"], rel_st: {"h": hashlib.sha256(st_rem).hexdigest(), "n": len(st_rem), "pack": "codice"}}}
+        c4, t4, m4, _ = distro.da_installare(inst, man4, inst2)
+        assert set(c4) == {rel_st, "dv4-studio/preferenze.json"}, c4
+        msg = distro._applica_piano(inst, man4, inst2, c4, t4, m4, scrivi)
+        s = distro.leggi_json(st_cur)
+        assert s["squadre"]["LOCAL"]["nome"] == "mio", "Squadra modificata sul PC sovrascritta!"
+        assert [g.get("cognome") for g in s["squadre"]["A"]["giocatori"]] == ["Mio", None], s["squadre"]["A"]
+        assert s["combinazioni"] == [{"codice": "X5"}]
+        pr = distro.leggi_json(pref)
+        assert pr["locale"] == 1 and pr["scout.videoMuto"] is True, pr
+        assert "mantenute" in msg, msg
+        # una release dopo, senza altre modifiche locali: niente da fare sui file dati
+        inst4 = distro.leggi_json(os.path.join(inst, "versione.json"))
+        c5, _, _, _ = distro.da_installare(inst, man4, inst4)
+        assert c5 == [], c5
+
         print("OK  distro stagioni e dati sync (niente loop locale, aggiorna su nuova release)")
     finally:
         distro.BACKUP = old_bk

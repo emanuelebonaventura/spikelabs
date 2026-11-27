@@ -3380,6 +3380,8 @@ def main():
         with _lock:
             return {"lavori": sorted(_jobs)}
     diario.avvia(a.port, lavori)
+    # ffmpeg/cloudflared rimasti da un avvio precedente chiuso male tengono le porte del telefono: si chiudono
+    threading.Thread(target=video.chiudi_processi_orfani, daemon=True).start()
     try:                                   # una cartella per partita, backup e registri in .spikelabs (riordina.py)
         import riordina
         r = riordina.riordina()

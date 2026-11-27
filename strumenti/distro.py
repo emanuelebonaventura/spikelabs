@@ -78,6 +78,52 @@ def _e_dati_sync(rel):
     return _e_stagione(rel) or rel in DATI_SYNC
 
 
+def _unisci_dati(rel, locale, remoto):
+    """Unione di un file dati modificato su questo PC con quello della release: vince sempre il locale, dalla
+    release si aggiunge solo quello che qui manca (squadre, giocatori per numero, combinazioni e chiamate per codice,
+    tasti per azione, chiavi di impostazioni e preferenze). Restituisce (risultato, numero di voci aggiunte).
+    Così una squadra o un giocatore aggiunti sul portatile non spariscono con l'aggiornamento (2026-11-27)."""
+    if not isinstance(locale, dict) or not isinstance(remoto, dict):
+        return locale, 0
+    import copy
+    out, n = copy.deepcopy(locale), 0
+    if _e_stagione(rel):
+        sq = out.setdefault("squadre", {})
+        for cod, t in (remoto.get("squadre") or {}).items():
+            if cod not in sq:
+                sq[cod] = t
+                n += 1
+                continue
+            numeri = {g.get("numero") for g in sq[cod].get("giocatori") or []}
+            for g in t.get("giocatori") or []:
+                if g.get("numero") not in numeri:
+                    sq[cod].setdefault("giocatori", []).append(g)
+                    numeri.add(g.get("numero"))
+                    n += 1
+        for k in ("combinazioni", "chiamate"):
+            codici = {c.get("codice") for c in out.get(k) or []}
+            for c in remoto.get(k) or []:
+                if c.get("codice") not in codici:
+                    out.setdefault(k, []).append(c)
+                    codici.add(c.get("codice"))
+                    n += 1
+        return out, n
+    if rel == "dv4-studio/tasti.json":
+        lay = out.setdefault("layout", {})
+        azioni = set(lay.values())
+        for tasto, az in (remoto.get("layout") or {}).items():
+            if tasto not in lay and az not in azioni:
+                lay[tasto] = az
+                azioni.add(az)
+                n += 1
+        return out, n
+    for k, v in remoto.items():
+        if k not in out:
+            out[k] = v
+            n += 1
+    return out, n
+
+
 def _riepilogo_stagioni(el):
     righe = []
     for rel, src in sorted(el.items()):
@@ -644,7 +690,22 @@ def _applica_piano(inst, man, installato, copia, togli, modello_locale, scrivi_f
     req_prima = impronta(os.path.join(inst, "strumenti", "requirements.txt")) \
         if os.path.isfile(os.path.join(inst, "strumenti", "requirements.txt")) else None
 
+    # file dati cambiati su questo PC dall'ultimo aggiornamento: si tiene il locale e si aggiunge solo ciò che manca
+    locali = {}
+    for r in copia:
+        p = os.path.join(inst, *r.split("/"))
+        if _e_dati_sync(r) and os.path.isfile(p) and impronta(p) != installato.get("file", {}).get(r, {}).get("h"):
+            locali[r] = leggi_json(p, None)
+
     scrivi_file_fn(copia)
+    uniti = []
+    for r, loc in locali.items():
+        if loc is None:
+            continue
+        p = os.path.join(inst, *r.split("/"))
+        dati, n = _unisci_dati(r, loc, leggi_json(p, None))
+        scrivi_json(p, dati)
+        uniti.append((r, n))
     for r in copia:
         if _e_stagione(r):
             os.makedirs(os.path.join(os.path.dirname(os.path.join(inst, *r.split("/"))), "scout"), exist_ok=True)
@@ -668,6 +729,9 @@ def _applica_piano(inst, man, installato, copia, togli, modello_locale, scrivi_f
         shutil.rmtree(os.path.join(BACKUP, n), ignore_errors=True)
 
     msg = f"SpikeLabs aggiornato alla versione {man['versione']}: {len(copia)} file aggiornati, {len(togli)} rimossi."
+    if uniti:
+        msg += " Modifiche di questo PC mantenute in: " + ", ".join(
+            f"{r.split('/')[-2] if _e_stagione(r) else r.split('/')[-1]} (+{n} dalla release)" for r, n in uniti) + "."
     if req_prima and req_prima != man["file"].get("strumenti/requirements.txt", {}).get("h"):
         py = python_venv(inst)
         if py:
@@ -727,7 +791,9 @@ def aggiorna(repo=None, cartella=None, inst=None, si=False, avvio=False):
                      + (f"\nNota: {man['nota']}\n" if man.get("nota") else "")
                      + f"\n{len(copia)} file da aggiornare, {len(togli)} da rimuovere:\n{righe}\n\n"
                      "Partite, video e analisi/montaggi salvati non vengono toccati\n"
-                     "(si aggiornano programma, tasti, impostazioni, preferenze e squadre delle stagioni).\nInstallare ora?")
+                     "(si aggiornano programma, tasti, impostazioni, preferenze e squadre delle stagioni;\n"
+                     "le modifiche fatte su questo PC restano, dalla release si aggiunge solo ciò che manca).\n"
+                     "Installare ora?")
             if not dom.chiedi("Aggiornamento SpikeLabs", testo, True):
                 return 0
             if modello_locale and not dom.chiedi(

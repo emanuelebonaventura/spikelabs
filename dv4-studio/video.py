@@ -55,6 +55,36 @@ def _diario(tipo, **dati):
         pass
 
 
+# Processi rimasti da un SpikeLabs chiuso male (crash, chiusura forzata durante una registrazione): ffmpeg della
+# registrazione e del ricevitore del telefono continuano a tenere le porte UDP 9710/9711/9713 e la registrazione
+# seguente non parte ("Error number -10048", porta in uso) finché non si riavvia il PC. Trovato il 2026-11-27
+# nella prova della Panchina. Si riconoscono dalla riga di comando, mai dai processi figli di questo server.
+_ORFANI = ("udp://127.0.0.1:9711", "udp://127.0.0.1:9713", "srt://0.0.0.0:9710", "--url http://127.0.0.1:8780")
+
+
+def chiudi_processi_orfani():
+    """Chiude ffmpeg/cloudflared di SpikeLabs rimasti senza il loro server: il processo che li ha avviati non esiste
+    più (o non è più un python). Quelli di un altro SpikeLabs acceso (es. i test) non si toccano. Restituisce i PID."""
+    if os.name != "nt":
+        return []
+    filtro = " -or ".join(f"$_.CommandLine -like '*{m}*'" for m in _ORFANI)
+    ps = ("$t = Get-CimInstance Win32_Process; $n = @{}; $t | ForEach-Object { $n[[int]$_.ProcessId] = [string]$_.Name }; "
+          "$t | Where-Object { ($_.Name -like 'ffmpeg*' -or $_.Name -like 'cloudflared*') -and "
+          f"({filtro}) -and -not ([string]$n[[int]$_.ParentProcessId] -like 'python*') }} | "
+          "ForEach-Object { $_.ProcessId }")
+    try:
+        r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps], capture_output=True,
+                           text=True, timeout=20, creationflags=NO_WINDOW)
+    except (OSError, subprocess.SubprocessError):
+        return []
+    pids = [int(x) for x in r.stdout.split() if x.strip().isdigit() and int(x) != os.getpid()]
+    for pid in pids:
+        subprocess.run(["taskkill", "/F", "/PID", str(pid)], capture_output=True, creationflags=NO_WINDOW)
+    if pids:
+        _diario("processi-orfani-chiusi", pid=pids)
+    return pids
+
+
 def hls_profilo(qualita):
     q = int(qualita or 720)
     if q <= 540:
@@ -593,6 +623,13 @@ class Cattura:
             with self.lock:
                 err = self.errore or self.messaggio or "Apertura della periferica non riuscita"
                 self.proc = None
+            if p2 is not None and p2.poll() is None:
+                p2.kill()
+            # porta occupata da un ffmpeg rimasto da un avvio chiuso male: si chiude e si riprova una volta
+            if ("10048" in err or "in use" in err.lower()) and not cfg.get("_riprova"):
+                if chiudi_processi_orfani():
+                    time.sleep(0.5)
+                    return self.avvia(ff, dict(cfg, _riprova=True))
             return {"ok": False, "errore": err}
         if tel:
             telefono.TELEFONO.riserva_avvia()      # copia di riserva sul telefono (se attiva nel pannello)

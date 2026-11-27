@@ -271,7 +271,10 @@ def componi(p, base=None):
     for nome, righe in out.items():
         testo.append(f"[{nome}]")
         testo += righe
-    return "\r\n".join(testo) + "\r\n"
+    # fine riga del file di partenza: i .dvw di DV4 sono CRLF, alcuni programmi dei colleghi scrivono solo LF
+    # (JON-CUS del 16/11): si tiene quello che c'era, così il file cambia solo dove cambiano i dati
+    eol = "\n" if "\r\n" not in orig and "\n" in orig else "\r\n"
+    return eol.join(testo) + eol
 
 
 # ------------------------------------------------------------------ rosa modificata (Rilevazione → Modifica squadra)
