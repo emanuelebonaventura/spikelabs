@@ -220,7 +220,7 @@ const IMPOSTAZIONI_DEF = {
   battuta: "numero", tempoAl: "fondamentale", alzataAuto: true, alzataAnticipo: 0.5, difesaAuto: true, muroAuto: true,
   f12Collegati: true, f12Prossimo: false, posizionaVideo: true, secondiPrima: 0, direzioniCollegate: true, difensoreDallaZona: true,
   insTempo: "selezionato", ritardo: { S: 0, A: 0, F: 0 }, tempiDerivati: true, f12Successivi: true, f12Altra: 4, f12Stessa: 4.5,
-  f12Seconda: 3, arrivoDaRicevitore: true, baseCentro: true, colpoDef: "H", muroDef: "2",
+  f12Seconda: 3, arrivoDaRicevitore: true, baseCentro: true, colpoDef: "H", muroDef: "2", f12Tutti: false,
 };
 const PREF_SCHEMA = [
   { id: "generale", t: "Generale", gruppi: [
@@ -263,6 +263,8 @@ const PREF_SCHEMA = [
       { k: "f12Stessa", tipo: "num", min: 1, max: 10, step: 0.5, unita: "s", t: "Intervallo: riattacco della stessa squadra" },
       { k: "f12Seconda", tipo: "num", min: 1, max: 10, step: 0.5, unita: "s", t: "Intervallo: PR, P2, PP" },
       { k: "f12Prossimo", tipo: "bool", t: "Seleziona il codice successivo", nota: "Dopo l'allineamento passa al primo codice non ancora allineato." },
+      { k: "f12Tutti", tipo: "bool", t: "F12 sposta anche tutte le righe seguenti",
+        nota: "Come «Allinea da qui in poi» (Shift+F12) fino alla fine della partita, senza conferma: stesso scarto su tutte le righe dopo il codice." },
       { k: "posizionaVideo", tipo: "bool", t: "Posiziona il video sul codice selezionato", nota: "Se disattivato, il video prosegue durante le correzioni." },
       { k: "secondiPrima", tipo: "num", min: 0, max: 10, step: 0.5, unita: "s", t: "Pre-roll", nota: "Secondi di video prima del timecode quando si seleziona un codice." },
     ] },

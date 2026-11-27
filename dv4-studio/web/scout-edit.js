@@ -109,6 +109,8 @@ document.addEventListener("keydown", (e) => {
 Object.assign(Tasti.azioni, {
   "assegna-00": () => asgAvvia(),
   "tempo-video": () => tempoDalVideo(),
+  "allinea-dopo": () => allineaDaQuiComando(),
+  "annulla-allinea": () => annullaAllineamento(),
   modifica: () => { if (R.selRow !== null && !input.value.trim()) modifica(R.selRow); else if (R.selRow === null) toast("Nessun codice selezionato nell'elenco"); },
   inserisci: () => inserisci(R.selRow ?? R.P.rows.length - 1),
   /* Canc: toglie il codice selezionato. Se nel quadro stai scrivendo un codice (non il numero del
@@ -186,9 +188,93 @@ function attacchiSuccessivi(rows, a, b, i, tv) {
   }
   return out;
 }
+/* Allinea da qui in poi (l'utente 2026-11-27: "in rilevazione F12 o comunque un'opzione per tenere lo stesso ritmo
+ * ma riallineare tutto quello che viene dopo, da dove dico io"; nel manuale di DV4, 9.1.4.3 voce 8, F12 allinea "il
+ * codice evidenziato e di conseguenza tutti i codici successivi"). Il codice selezionato prende il timecode del
+ * video e tutte le righe seguenti (codici, punti, rotazioni, cambi…) si spostano dello stesso scarto: le distanze
+ * fra i codici restano quelle scritte. Se il codice è un attacco con l'alzata subito prima, o una ricezione con la
+ * battuta subito prima, si sposta anche quella. fino = "partita" | "set". */
+/* Piano dello spostamento. Il gruppo (codice scelto + battuta/ricezione o alzata collegate) va a tempo nuovo − vecchio.
+ * Le righe dopo il gruppo si spostano dello stesso scarto, tranne quando il primo codice dopo il gruppo ha già un
+ * timecode prima di quello del gruppo (l'utente 2026-11-27, Gibellina – Sicily: battuta del 21-23 già portata con F12
+ * a 2:10:35 e i suoi attacchi rimasti a 2:09:37: Shift+F12 dava +1 s a tutto e gli attacchi restavano indietro).
+ * In quel caso il ritmo originale fra il gruppo e il resto non c'è più: il primo codice dopo riparte dal gruppo con
+ * l'intervallo tipico della partita fra quei due fondamentali (mediana delle coppie in ordine, 0-10 s; di serie 2 s)
+ * e il resto lo segue con le distanze scritte. */
+function pianoAllinea(i, tv) {
+  const rows = R.P.rows, sk = (j) => (rows[j] && /^[*a]\d\d[SREABDF]/.test(rows[j].code) ? rows[j].code[3] : "");
+  const tempo = (j) => (rows[j] && rows[j].f[12] !== "" && rows[j].f[12] != null ? Number(rows[j].f[12]) : null);
+  const nuovo = Math.floor(tv), d = nuovo - tempo(i);
+  let da = i, a = i;
+  if ((sk(i) === "A" && sk(i - 1) === "E") || (sk(i) === "R" && sk(i - 1) === "S")) da = i - 1;
+  if (sk(i) === "S" && sk(i + 1) === "R") a = i + 1;
+  if (sk(i) === "A") while (sk(a + 1) === "B" || sk(a + 1) === "D") { if (tempo(a + 1) !== tempo(i)) break; a++; }
+  let r0 = a + 1;
+  while (r0 < rows.length && tempo(r0) === null) r0++;
+  let dResto = d, ritmo = null;
+  if (r0 < rows.length && tempo(r0) < tempo(a)) {
+    // il primo codice dopo è fuori ordine: intervallo tipico fra il fondamentale del gruppo e quello del codice dopo
+    const s1 = sk(a), s2 = sk(r0) || null, gap = [];
+    for (let k = 0; k < rows.length - 1; k++) {
+      if (sk(k) !== s1 || (s2 ? sk(k + 1) !== s2 : isCodeRow(rows[k + 1]))) continue;
+      const g = tempo(k + 1) - tempo(k);
+      if (tempo(k) !== null && tempo(k + 1) !== null && g >= 0 && g <= 10) gap.push(g);
+    }
+    gap.sort((x, y) => x - y);
+    ritmo = gap.length >= 5 ? gap[Math.floor(gap.length / 2)] : 2;
+    dResto = nuovo + ritmo - tempo(r0);
+  }
+  return { da, a, r0, d, dResto, ritmo, nuovo };
+}
+function allineaDaQui(i, tv, fino) {
+  const rows = R.P.rows, P = pianoAllinea(i, tv), set = rows[i].f[8], vecchi = [];
+  for (let k = P.da; k < rows.length; k++) {
+    if (fino === "set" && k > i && rows[k].f[8] !== set && rows[k].f[8] !== "") break;
+    if (rows[k].f[12] === "" || rows[k].f[12] == null) continue;
+    const dk = k <= P.a ? P.d : P.dResto;
+    if (!dk) continue;
+    vecchi.push([k, rows[k].f[12]]);
+    rows[k].f[12] = String(Math.max(0, Number(rows[k].f[12]) + dk));
+    if (isCodeRow(rows[k])) rows[k].f[11] = "1";
+  }
+  return { d: P.d, dResto: P.dResto, ritmo: P.ritmo, n: vecchi.length, vecchi };
+}
+async function allineaDaQuiComando(fino) {
+  if (!R.dati.video_ok && !recQui()) return toast("Video non collegato alla partita", true);
+  const rows = R.P.rows, i = R.selRow;
+  if (i === null || !rows[i]) return toast("Nessun codice selezionato nell'elenco");
+  if (rows[i].f[12] === "" || rows[i].f[12] == null) return toast("Il codice selezionato non ha timecode", true);
+  const tv = tVideo(), P = pianoAllinea(i, tv), d = P.d, sg = (x) => `${x >= 0 ? "+" : "−"}${Math.abs(x)} s`;
+  if (!d && !P.dResto) return toast("Timecode già allineato al video");
+  if (!fino) {
+    const conta = (f) => { let n = 0; for (let k = i; k < rows.length; k++) { if (f === "set" && rows[k].f[8] !== rows[i].f[8] && rows[k].f[8] !== "") break; if (rows[k].f[12] !== "") n++; } return n; };
+    const resto = P.ritmo === null
+      ? `(${sg(d)}). Le righe seguenti si spostano dello stesso scarto; le distanze fra i codici restano invariate.`
+      : `(${sg(d)}). I codici dopo avevano un timecode precedente (fuori ordine): <code>${esc(rows[P.r0].code.replace(/~+$/, ""))}</code> `
+        + `riparte ${P.ritmo} s dopo (intervallo tipico della partita) e le righe seguenti si spostano con lui (${sg(P.dResto)}), distanze invariate.`;
+    fino = await scelta("Allinea da qui in poi",
+      `<code>${esc(rows[i].code.replace(/~+$/, ""))}</code> da ${fmtT(Number(rows[i].f[12]))} a ${fmtT(Math.floor(tv))} ` + resto,
+      [{ v: "set", t: `Fino alla fine del set ${rows[i].f[8]} (${conta("set")} righe)` },
+       { v: "partita", t: `Fino alla fine della partita (${conta("partita")} righe)`, primaria: true }]);
+    if (!fino) return;
+  }
+  const r = allineaDaQui(i, tv, fino);
+  R.undoAllinea = r.vecchi;
+  R.dirty = true; render(); salva(true); selectRow(i, false, false);
+  toast(`Timecode ${r.ritmo === null ? sg(r.d) : `${sg(r.d)} sul codice, ${sg(r.dResto)} sulle righe seguenti`} · ${r.n} righe ${fino === "set" ? "fino alla fine del set" : "fino alla fine della partita"} · ${Tasti.etichetta(Tasti.tastoDi("annulla-allinea")) || "Annulla allineamento"} per annullare`);
+}
+function annullaAllineamento() {
+  if (!R.undoAllinea || !R.undoAllinea.length) return toast("Nessun allineamento da annullare");
+  for (const [k, v] of R.undoAllinea) if (R.P.rows[k]) R.P.rows[k].f[12] = v;
+  const n = R.undoAllinea.length;
+  R.undoAllinea = null;
+  R.dirty = true; render(); salva(true);
+  toast(`Allineamento annullato: ${n} righe riportate al timecode di prima`);
+}
 function tempoDalVideo() {
   if (!R.dati.video_ok && !recQui()) return toast("Video non collegato alla partita", true);
   const tv = tVideo(), rows = R.P.rows;
+  if (IMP.f12Tutti && R.selRow !== null && rows[R.selRow] && isCodeRow(rows[R.selRow])) return allineaDaQuiComando("partita");
   if (R.selRow !== null && rows[R.selRow] && !/^[*a]\d\d[SREABDF]/.test(rows[R.selRow].code)) {
     // punto, rotazione, $$&, time-out: il timecode del video sulla riga (e sulle righe automatiche che la seguono)
     const n = tempoRigaAuto(R.selRow, Math.floor(tv), true);
@@ -1100,3 +1186,4 @@ $("#ct-mod").onclick = () => (R.selRow === null ? toast("Nessun codice seleziona
 $("#ct-ins").onclick = () => inserisci(R.selRow ?? R.P.rows.length - 1);
 $("#ct-del").onclick = () => (R.selRow === null ? toast("Nessun codice selezionato nell'elenco") : elimina(R.selRow));
 $("#ct-f12").onclick = () => tempoDalVideo();
+$("#ct-dopo").onclick = () => allineaDaQuiComando();

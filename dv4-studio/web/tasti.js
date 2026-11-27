@@ -55,6 +55,8 @@ const Tasti = {
     { g: "Elenco codici", id: "ricerca-avanzata", et: "Ricerca avanzata", def: "" },
     { g: "Elenco codici", id: "assegna-00", et: "Assegnazione rapida dei giocatori 00", def: "Ctrl+0" },
     { g: "Elenco codici", id: "tempo-video", et: "Timecode del video sul codice", def: "F12" },
+    { g: "Elenco codici", id: "allinea-dopo", et: "Allinea da qui in poi (stesso scarto su tutte le righe seguenti)", def: "Shift+F12" },
+    { g: "Elenco codici", id: "annulla-allinea", et: "Annulla l'ultimo «Allinea da qui in poi»", def: "Ctrl+F12" },
 
     { g: "Video", id: "v-play", et: "Play / pausa", def: "F2" },
     { g: "Video", id: "v-indietro", et: "Indietro (salto)", def: "F10" },

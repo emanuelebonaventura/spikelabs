@@ -1057,6 +1057,7 @@ function dialogoImpostazioni() {
         <label class="imp-rit">Stessa squadra<input type="number" id="i-f12Stessa" min="1" max="10" step="0.5" value="${IMP.f12Stessa}"></label>
         <label class="imp-rit">PR, P2, PP<input type="number" id="i-f12Seconda" min="1" max="10" step="0.5" value="${IMP.f12Seconda}"></label></div>
       ${si("f12Prossimo", "Seleziona il codice successivo", "Dopo l'allineamento passa al primo codice non ancora allineato.")}
+      ${si("f12Tutti", "F12 sposta anche tutte le righe seguenti", `Come «Allinea da qui in poi» (${Tasti.etichetta(Tasti.tastoDi("allinea-dopo")) || "pulsante ⇥ Da qui"}) fino alla fine della partita, senza conferma: stesso scarto su tutte le righe dopo il codice, distanze invariate.`)}
       ${si("posizionaVideo", "Posiziona il video sul codice selezionato", "Se disattivato, il video prosegue durante le correzioni.")}
       <div class="imp-r"><span><b>Pre-roll</b><span class="small">Secondi di video prima del timecode quando si seleziona un codice.</span></span><span style="flex:0"><input type="number" id="i-secondiPrima" min="0" max="10" step="0.5" value="${IMP.secondiPrima}" style="width:70px"></span><span style="flex:0">s</span></div>
       <h3>Codici automatici</h3>
@@ -1095,6 +1096,8 @@ function etichetteVideo() {
   $("#v-size").title = "Clic: video pieno · Tasti del video: " + $("#vkeys").textContent;   // con il video pieno la riga dei tasti è nascosta
   const kt = Tasti.tastoDi("tempo-video");
   $("#ct-f12").textContent = "⏱ " + (kt ? Tasti.etichetta(kt) : "tempo");
+  const kd = Tasti.tastoDi("allinea-dopo");
+  $("#ct-dopo").textContent = "⇥ " + (kd ? Tasti.etichetta(kd) : "Da qui");
   // i pulsanti del punto mostrano il tasto del layout (fine azione sinistra / destra)
   $("#k-sx").textContent = Tasti.etichetta(Tasti.tastoDi("fine-sx"));
   $("#k-dx").textContent = Tasti.etichetta(Tasti.tastoDi("fine-dx"));
