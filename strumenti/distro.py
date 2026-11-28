@@ -512,6 +512,8 @@ def crea_github(repo, nota="", verifica_prima=True, log=print):
         corpo = (nota + "\n\n" if nota else "") + f"File cambiati: {len(nuovi) if prima else len(file_man)}, rimossi: {len(tolti)}."
         if st_info:
             corpo += "\n\nStagioni incluse (squadre/rose): " + ", ".join(st_info) + "."
+        corpo += (f"\n\n**Installazione pulita**: scaricare `{nome_pacchetto(v)}`, estrarlo in una cartella nuova ed "
+                  "eseguire `strumenti\\Installa SpikeLabs.bat` (istruzioni in LEGGIMI.txt dentro lo zip).")
         if nuovi and prima:
             corpo += "\n\n" + "\n".join(f"- `{r}`" for r in nuovi[:30])
         rel = _gh_ensure_release(repo, tag, f"SpikeLabs {v}", corpo, token)
@@ -521,6 +523,13 @@ def crea_github(repo, nota="", verifica_prima=True, log=print):
         _gh_upload_asset(rel["upload_url"], "codice.zip", zpath, token)
         _gh_upload_asset(rel["upload_url"], "manifest.json", mpath, token)
         caricati += os.path.getsize(zpath) + os.path.getsize(mpath)
+        # pacchetto completo da scaricare a mano per un'installazione pulita (l'utente 2026-11-28: "nella release ci
+        # deve essere un pacchetto di questo, se lo voglio scaricare")
+        ppath = os.path.join(tmp, nome_pacchetto(v))
+        pacchetto_completo(el, man, ppath)
+        log(f"Caricamento pacchetto completo {nome_pacchetto(v)} ({mb(os.path.getsize(ppath))})…")
+        _gh_upload_asset(rel["upload_url"], nome_pacchetto(v), ppath, token)
+        caricati += os.path.getsize(ppath)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -530,6 +539,43 @@ def crea_github(repo, nota="", verifica_prima=True, log=print):
         f"{len(tolti)} tolti, {mb(caricati)} caricati.")
     return {"ok": True, "invariata": False, "versione": v, "tag": tag, "url": rel.get("html_url", ""),
             "cambiati": nuovi, "tolti": tolti, "caricati": caricati, "verifica": ver}
+
+
+LEGGIMI = """SpikeLabs {v} - installazione pulita
+
+1. Chiudere SpikeLabs se e' aperto (pulsante Esci in alto a destra).
+2. Se SpikeLabs era gia' installato: mettere da parte le partite della vecchia cartella
+   (dv4-studio\\stagioni\\<stagione>\\scout) e, se si vogliono tenere le analisi video, dv4-vision-tracker\\dati.
+   Per rifare le librerie Python da zero cancellare %LOCALAPPDATA%\\SpikeLabs\\venv.
+3. Estrarre questo zip in una cartella NUOVA (es. Documenti\\SpikeLabs), non sopra quella vecchia.
+4. Eseguire strumenti\\Installa SpikeLabs.bat (serve Python 3.14 e internet; crea anche il collegamento sul Desktop).
+5. Rimettere le cartelle scout nelle stagioni corrispondenti, poi aprire SpikeLabs dal collegamento.
+6. In Partite -> Cartelle dei video indicare dove stanno i video su questo PC.
+
+Gli aggiornamenti successivi arrivano da soli all'avvio (token GitHub chiesto la prima volta).
+"""
+
+
+def nome_pacchetto(v):
+    return f"SpikeLabs-{v}-installazione.zip"
+
+
+def pacchetto_completo(el, man, zpath):
+    """Zip completo (programma + binari + modelli + APK + versione.json) per installare da zero su un altro PC.
+    Stessi file della release, quindi dopo l'installazione l'aggiornamento non trova niente da scaricare."""
+    with zipfile.ZipFile(zpath, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
+        for rel in sorted(man["file"]):
+            zf.write(el[rel], arcname=rel)
+        inst_man = {k: v for k, v in man.items() if k != "_cartella"}
+        zf.writestr("versione.json", json.dumps(inst_man, ensure_ascii=False, indent=1))
+        zf.writestr("LEGGIMI.txt", LEGGIMI.format(v=man["versione"]).replace("\n", "\r\n"))
+        zf.writestr("dv4-vision-tracker/dati/partite.json", json.dumps(
+            {"_nota": {"testo": "Partite del motore di questa installazione: le aggiunge SpikeLabs (Partite → Analisi video)."}},
+            ensure_ascii=False, indent=2))
+        zf.writestr("dv4-vision-tracker/dati/calibrazioni/", "")
+        for rel in man["file"]:
+            if _e_stagione(rel):
+                zf.writestr(rel.rsplit("/", 1)[0] + "/scout/", "")
 
 
 # ---------- pubblica: cartella locale / Google Drive ----------
