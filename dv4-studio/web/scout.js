@@ -176,7 +176,7 @@ window.primaDiUscire = async () => { salvaSessione(); if (R.P && R.dirty) await 
 function recQui() { return REC.on && (REC.partita === R.path || !(R.dati && R.dati.video)); }
 function syncOn() { return recQui() || !!(R.dati && R.dati.video && R.dati.video_ok && $("#sync").checked && video.readyState >= 1); }
 // con «Timecode dal video visualizzato» (visione in differita) il tempo è quello del video in diretta mostrato
-function tOra() { return recQui() ? (LIVE.tc && liveVisibile() ? live.currentTime : REC.secondi()) : video.currentTime; }
+function tOra() { return recQui() ? (LIVE.tc && liveVisibile() ? live.currentTime + (REC.liveOff || 0) : REC.secondi()) : video.currentTime; }
 // istante del video per F12: durante la registrazione quello di tOra(), se no il video aperto
 function tVideo() { return recQui() ? tOra() : video.currentTime; }
 // i tempi nel file sono secondi interi: si tronca come DV4 (2026-11-09), così il codice non cade mai dopo il
@@ -2457,6 +2457,7 @@ async function leggiRec() {
   REC.on = !!st.in_corso;
   REC.programmata = !!st.programmata;
   REC.live = !!st.live;
+  REC.liveOff = Number(st.live_offset) || 0;     // secondi del file in cui comincia la diretta (ricodifica partita dopo)
   if (REC.on || REC.programmata) { REC.file = st.file; REC.partita = st.partita || ""; }
   if (REC.on) REC.t0ms = Date.now() - st.secondi * 1000;
   // il PC non regge la codifica e il video si accoda: allo stop la coda andrebbe persa
@@ -2559,7 +2560,8 @@ setInterval(() => {
   $("#live-play").textContent = live.paused ? "▶" : "⏸";
   if (live.readyState < 2) return;
   $("#live-msg").classList.add("hidden");
-  const reg = REC.secondi(), n = live.seekable.length, fine = n ? live.seekable.end(n - 1) : 0;
+  // posizioni del lettore + liveOff = secondi della registrazione
+  const off = REC.liveOff || 0, reg = REC.secondi() - off, n = live.seekable.length, fine = n ? live.seekable.end(n - 1) : 0;
   if (LIVE.segui) {
     // si salta solo se si è lontani; le piccole differenze si recuperano con la velocità (±10%),
     // senza seek: ogni seek svuota il buffer e ferma il video

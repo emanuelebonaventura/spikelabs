@@ -423,6 +423,8 @@ class Cattura:
         # HLS locale per la visione in diretta (anche in differita) nella Rilevazione: lo imposta studio.py.
         # Se la panchina è accesa si usa il suo (stesso flusso, una codifica sola in più).
         self.hls_def = None
+        self.hls_t0 = None            # tempi del telefono del primo pezzo della diretta ricodificata
+        self.hls_in0 = None           # tempi del telefono del primo pacchetto letto dalla ricodifica
         self.hls_dir_on = ""          # cartella dell'HLS della registrazione in corso
         # anteprima senza registrare (per sistemare l'inquadratura): un ffmpeg a parte che apre la webcam e dà solo
         # immagini; si spegne da solo se nessuno la guarda per 15 s, e la registrazione la ferma prima di partire
@@ -486,6 +488,9 @@ class Cattura:
                     "errore": self.errore, "partita": self.partita, "anteprima": bool(self.fotogramma or (on and self.sorgente == telefono.ID and telefono.TELEFONO.fotogramma)),
                     "live": bool(on and self.hls_on and self.hls_dir_on
                                  and os.path.exists(os.path.join(self.hls_dir_on, "live.m3u8"))),
+                    # secondi del file in cui comincia la diretta (dal telefono la ricodifica parte dopo il file)
+                    "live_offset": round(self.hls_t0 - self.start_flusso, 2)
+                                   if on and self.proc2 is not None and self.hls_t0 is not None and self.start_flusso is not None else 0,
                     "hls": {"attivo": hls_vivo, "encoder": self.hls_encoder, "altezza": self.hls_alt, "fps": self.hls_fps,
                             "speed": self.hls_speed, "lento": hls_lento, "errore": self.hls_errore} if (on and self.hls_on) else None,
                     # programmazione: manca = secondi all'avvio, resta = secondi allo stop automatico
@@ -599,6 +604,7 @@ class Cattura:
             threading.Thread(target=self._inizio_file, args=(p, ff, tmp), daemon=True).start()
         if p2 is not None:
             threading.Thread(target=self._leggi_hls, args=(p2,), daemon=True).start()
+            threading.Thread(target=self._inizio_hls, args=(p2, hls["dir"], ff), daemon=True).start()
         threading.Thread(target=self._leggi_anteprima, args=(p,), daemon=True).start()
         threading.Thread(target=self._leggi_stato, args=(p,), daemon=True).start()
         time.sleep(1.2)                       # il tempo di accorgersi se la periferica non si apre
@@ -617,6 +623,40 @@ class Cattura:
         if tel:
             telefono.TELEFONO.riserva_avvia()      # copia di riserva sul telefono (se attiva nel pannello)
         return {"ok": True, "file": out}
+
+    def _inizio_hls(self, p2, d, ff):
+        """Istante (tempi del telefono) da cui parte la diretta ricodificata: il lettore conta da lì, il file dal
+        primo pacchetto della registrazione. La differenza va al riquadro della diretta (`live_offset`): prima il
+        ritardo mostrato era gonfiato di quanto la ricodifica partiva dopo la registrazione (l'utente 2026-11-28:
+        "il ritardo che misuro è di 10 s, nella schermata 28 s")."""
+        with self.lock:
+            if self.proc2 is p2:
+                self.hls_t0 = None
+                self.hls_in0 = None
+        for _ in range(60):
+            if p2.poll() is not None:
+                return
+            time.sleep(1)
+            try:
+                with open(os.path.join(d, "live.m3u8"), encoding="utf-8") as f:
+                    seg = next((x.strip() for x in f if x.strip().endswith(".ts")), "")
+            except OSError:
+                continue
+            if not seg:
+                continue
+            m = re.search(r"start: (-?[\d.]+)", _esegui([ff, "-hide_banner", "-i", os.path.join(d, seg)]).stderr or "")
+            if m:
+                # ffmpeg fa partire i tempi della diretta dal primo pacchetto letto (hls_in0, tempi del telefono):
+                # il primo pezzo comincia `start` secondi dopo (il primo fotogramma chiave)
+                for _ in range(10):
+                    with self.lock:
+                        if self.proc2 is not p2:
+                            return
+                        if self.hls_in0 is not None:
+                            self.hls_t0 = self.hls_in0 + float(m.group(1))
+                            return
+                    time.sleep(0.5)
+                return
 
     def _inizio_file(self, p, ff, tmp):
         """Dal telefono il flusso si copia, e il file comincia dal primo fotogramma chiave: i fotogrammi prima
@@ -712,6 +752,7 @@ class Cattura:
             nuovo.kill()
             return
         threading.Thread(target=self._leggi_hls, args=(nuovo,), daemon=True).start()
+        threading.Thread(target=self._inizio_hls, args=(nuovo, hls["dir"], ff), daemon=True).start()
         _diario("panchina-hls-avviato", durante_registrazione=True, encoder=enc, altezza=alt)
 
     @staticmethod
@@ -756,7 +797,8 @@ class Cattura:
         # del ricevitore; se il PC non ce la fa resta indietro solo la diretta, mai il file
         return [ff, "-hide_banner", "-stats_period", "2", "-dts_delta_threshold", str(telefono.BUCO_MAX),
                 "-analyzeduration", "1000000", "-f", "mpegts",
-                "-i", f"udp://127.0.0.1:{telefono.PORTA_RELAY2}?fifo_size=250000&overrun_nonfatal=1"] + codifica
+                "-i", f"udp://127.0.0.1:{telefono.PORTA_RELAY2}?fifo_size=250000&overrun_nonfatal=1",
+                "-muxdelay", "0", "-muxpreload", "0"] + codifica
 
     def _leggi_hls(self, p2):
         """Controlla la ricodifica HLS della Panchina (proc2): misura la velocità (speed=Nx)
@@ -772,6 +814,11 @@ class Cattura:
                 for r in (x.strip() for x in righe):
                     if not r:
                         continue
+                    st = re.search(r"Duration: .*?start: (-?[\d.]+)", r)
+                    if st:
+                        with self.lock:
+                            if self.proc2 is p2 and self.hls_in0 is None:
+                                self.hls_in0 = float(st.group(1))
                     sp = re.search(r"speed=\s*([\d.]+)x", r)
                     if sp:
                         v = round(float(sp.group(1)), 2)
