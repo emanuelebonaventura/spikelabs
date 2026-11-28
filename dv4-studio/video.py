@@ -424,6 +424,7 @@ class Cattura:
         # Se la panchina è accesa si usa il suo (stesso flusso, una codifica sola in più).
         self.hls_def = None
         self.hls_t0 = None            # tempi del telefono del primo pezzo della diretta ricodificata
+        self.hls_gen = 0              # cambia a ogni nuova diretta (registrazione o ricodifica riavviata)
         self.hls_in0 = None           # tempi del telefono del primo pacchetto letto dalla ricodifica
         self.hls_dir_on = ""          # cartella dell'HLS della registrazione in corso
         # anteprima senza registrare (per sistemare l'inquadratura): un ffmpeg a parte che apre la webcam e dà solo
@@ -489,9 +490,12 @@ class Cattura:
                     "live": bool(on and self.hls_on and self.hls_dir_on
                                  and os.path.exists(os.path.join(self.hls_dir_on, "live.m3u8"))),
                     # secondi del file in cui comincia la diretta (dal telefono la ricodifica parte dopo il file)
+                    "live_id": self.hls_gen,
                     "live_seg": int((self._hls or self.hls_def or {}).get("seg") or 2) if on else 2,
-                    "live_offset": round(self.hls_t0 - self.start_flusso, 2)
-                                   if on and self.proc2 is not None and self.hls_t0 is not None and self.start_flusso is not None else 0,
+                    # None = ricodifica appena (ri)partita, inizio non ancora misurato: il lettore aspetta
+                    "live_offset": (round(self.hls_t0 - self.start_flusso, 2)
+                                    if self.hls_t0 is not None and self.start_flusso is not None else None)
+                                   if on and self.proc2 is not None else 0,
                     "hls": {"attivo": hls_vivo, "encoder": self.hls_encoder, "altezza": self.hls_alt, "fps": self.hls_fps,
                             "speed": self.hls_speed, "lento": hls_lento, "errore": self.hls_errore} if (on and self.hls_on) else None,
                     # programmazione: manca = secondi all'avvio, resta = secondi allo stop automatico
@@ -585,6 +589,7 @@ class Cattura:
                               creationflags=NO_WINDOW) if extra else None
         with self.lock:
             self.proc, self.proc2, self.file, self.tmp = p, p2, out, tmp
+            self.hls_gen += 1         # diretta nuova: il lettore della Rilevazione si ricarica
             self.t0, self.t0_video, self.risinc, self.fine = time.time(), 0.0, 0, 0.0
             self.fotogramma, self.messaggio, self.persi, self.errore = b"", "avvio…", 0, ""
             self.ripetuti, self.dentro, self.start_flusso, self.start_file = 0, None, None, None
@@ -745,6 +750,7 @@ class Cattura:
             else:
                 altro = False
                 self.proc2 = nuovo
+                self.hls_gen += 1     # la diretta cambia cartella (Panchina accesa/spenta): il lettore si ricarica
                 self.hls_on, self.hls_dir_on = True, hls["dir"]
                 self.hls_speed, self.hls_encoder, self.hls_errore = None, enc, ""
                 self.hls_alt, self.hls_fps, self.hls_lento_da = alt, fps, 0.0

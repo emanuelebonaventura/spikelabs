@@ -176,7 +176,7 @@ window.primaDiUscire = async () => { salvaSessione(); if (R.P && R.dirty) await 
 function recQui() { return REC.on && (REC.partita === R.path || !(R.dati && R.dati.video)); }
 function syncOn() { return recQui() || !!(R.dati && R.dati.video && R.dati.video_ok && $("#sync").checked && video.readyState >= 1); }
 // con «Timecode dal video visualizzato» (visione in differita) il tempo è quello del video in diretta mostrato
-function tOra() { return recQui() ? (LIVE.tc && liveVisibile() ? live.currentTime + (REC.liveOff || 0) : REC.secondi()) : video.currentTime; }
+function tOra() { return recQui() ? (LIVE.tc && liveVisibile() && REC.liveOff !== null ? live.currentTime + (REC.liveOff || 0) : REC.secondi()) : video.currentTime; }
 // istante del video per F12: durante la registrazione quello di tOra(), se no il video aperto
 function tVideo() { return recQui() ? tOra() : video.currentTime; }
 // i tempi nel file sono secondi interi: si tronca come DV4 (2026-11-09), così il codice non cade mai dopo il
@@ -2457,8 +2457,12 @@ async function leggiRec() {
   REC.on = !!st.in_corso;
   REC.programmata = !!st.programmata;
   REC.live = !!st.live;
-  REC.liveOff = Number(st.live_offset) || 0;
-  MARGINE_LIVE = 1.5 * (Number(st.live_seg) || 2);     // secondi del file in cui comincia la diretta (ricodifica partita dopo)
+  // secondi del file in cui comincia la diretta (ricodifica partita dopo); null = non ancora misurato
+  REC.liveOff = st.live_offset === null || st.live_offset === undefined ? null : Number(st.live_offset) || 0;
+  MARGINE_LIVE = 1.5 * (Number(st.live_seg) || 2);
+  // diretta cambiata (Panchina accesa o spenta: altra cartella, pezzi da capo): il lettore si ricarica
+  const idPrima = REC.liveId; REC.liveId = st.live_id;
+  if (LIVE.attivo && idPrima !== undefined && st.live_id !== idPrima) riavviaLive("Flusso video cambiato: ricaricamento…");
   if (REC.on || REC.programmata) { REC.file = st.file; REC.partita = st.partita || ""; }
   if (REC.on) REC.t0ms = Date.now() - st.secondi * 1000;
   // il PC non regge la codifica e il video si accoda: allo stop la coda andrebbe persa
@@ -2537,6 +2541,7 @@ async function liveOn(on) {
   $("#live-msg").classList.toggle("hidden", REC.live && LIVE.attivo);
   if (!REC.live || LIVE.attivo) return;             // la playlist compare dopo il primo segmento (2-4 s)
   LIVE.attivo = true; LIVE.segui = true;
+  LIVE.posPrec = -1; LIVE.tFermo = Date.now() + 6000;   // 6 s in più all'avvio: la playlist arriva dopo il primo pezzo
   $("#live-msg").textContent = "Flusso video in preparazione…";
   const src = "/live/live.m3u8";
   if ((await caricaHls()) && window.Hls && Hls.isSupported()) {
@@ -2555,13 +2560,28 @@ async function liveOn(on) {
     $("#live-msg").classList.remove("hidden");
   }
 }
+function riavviaLive(msg) {
+  if (LIVE.hls) { LIVE.hls.destroy(); LIVE.hls = null; }
+  LIVE.attivo = false; LIVE.tFermo = 0;
+  live.removeAttribute("src"); live.load();
+  $("#live-msg").textContent = msg || "Ricaricamento del video…"; $("#live-msg").classList.remove("hidden");
+  clearTimeout(LIVE.tRiavvio);
+  LIVE.tRiavvio = setTimeout(() => liveOn(REC.on && recQui()), 1500);
+}
 function liveVai(t) { LIVE.mio = true; live.currentTime = Math.max(0, t); setTimeout(() => { LIVE.mio = false; }, 400); }
 function liveLibera() { LIVE.segui = false; }
 setInterval(() => {
   if (!LIVE.attivo) return;
   $("#live-play").textContent = live.paused ? "▶" : "⏸";
+  // video fermo per 4 s mentre dovrebbe scorrere (l'utente 2026-11-28: "il video in rilevazione si è bloccato"):
+  // il lettore si riavvia e riparte dalla diretta
+  if (!live.paused && LIVE.vede) {
+    if (live.currentTime !== LIVE.posPrec) { LIVE.posPrec = live.currentTime; LIVE.tFermo = Date.now(); }
+    else if (LIVE.tFermo && Date.now() - LIVE.tFermo > 4000) { riavviaLive("Video fermo: ricaricamento…"); return; }
+  }
   if (live.readyState < 2) return;
   $("#live-msg").classList.add("hidden");
+  if (REC.liveOff === null) { $("#live-stato").textContent = "Diretta · allineamento…"; return; }
   // posizioni del lettore + liveOff = secondi della registrazione
   const off = REC.liveOff || 0, reg = REC.secondi() - off, n = live.seekable.length, fine = n ? live.seekable.end(n - 1) : 0;
   if (LIVE.segui) {
