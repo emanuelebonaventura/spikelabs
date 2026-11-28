@@ -520,11 +520,14 @@ class Panchina:
                         with pan.lock:
                             v = pan.vista
                         vid = pan.stato()["video"]
+                        # secondi della registrazione da cui comincia il video del tablet: i replay usano i tempi
+                        # della registrazione, il video conta da quando è partita la sua ricodifica
+                        voff = (pan.cattura.stato() or {}).get("live_offset") or 0
                         if v is None:
-                            return self._json({"vuota": True, "video": vid})
+                            return self._json({"vuota": True, "video": vid, "video_off": voff})
                         if m and int(m.group(1)) == v.get("versione"):
-                            return self._json({"uguale": True, "video": vid})
-                        return self._json({**v, "video": vid}, compress=True)
+                            return self._json({"uguale": True, "video": vid, "video_off": voff})
+                        return self._json({**v, "video": vid, "video_off": voff}, compress=True)
                     if u == "/api/tabellino":
                         with pan.lock:
                             t = pan.tabellino

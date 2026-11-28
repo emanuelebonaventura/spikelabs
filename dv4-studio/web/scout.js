@@ -2457,7 +2457,8 @@ async function leggiRec() {
   REC.on = !!st.in_corso;
   REC.programmata = !!st.programmata;
   REC.live = !!st.live;
-  REC.liveOff = Number(st.live_offset) || 0;     // secondi del file in cui comincia la diretta (ricodifica partita dopo)
+  REC.liveOff = Number(st.live_offset) || 0;
+  MARGINE_LIVE = 1.5 * (Number(st.live_seg) || 2);     // secondi del file in cui comincia la diretta (ricodifica partita dopo)
   if (REC.on || REC.programmata) { REC.file = st.file; REC.partita = st.partita || ""; }
   if (REC.on) REC.t0ms = Date.now() - st.secondi * 1000;
   // il PC non regge la codifica e il video si accoda: allo stop la coda andrebbe persa
@@ -2497,7 +2498,8 @@ LIVE.rit = Number(store.get("scout.liveRitardo", 0)) || 0; LIVE.tc = !!store.get
 LIVE.vede = !!store.get("scout.liveVideo", false);
 // distanza minima dalla fine della playlist: i segmenti sono da 2 s e arrivano ogni 2 s; con meno di ~2 s di
 // margine il video arriva in fondo al buffer e si ferma a ogni segmento (misurato: 34 s fermo su 60 a 0,5 s)
-const MARGINE_LIVE = 3;
+// pezzi da 1 s (diretta della Rilevazione) o da 2 s (con la Panchina accesa): margine 1,5 pezzi
+let MARGINE_LIVE = 3;
 $("#live-rit").value = String(LIVE.rit);
 if (!$("#live-rit").value) $("#live-rit").value = "0";
 $("#live-tc").checked = LIVE.tc;

@@ -489,6 +489,7 @@ class Cattura:
                     "live": bool(on and self.hls_on and self.hls_dir_on
                                  and os.path.exists(os.path.join(self.hls_dir_on, "live.m3u8"))),
                     # secondi del file in cui comincia la diretta (dal telefono la ricodifica parte dopo il file)
+                    "live_seg": int((self._hls or self.hls_def or {}).get("seg") or 2) if on else 2,
                     "live_offset": round(self.hls_t0 - self.start_flusso, 2)
                                    if on and self.proc2 is not None and self.hls_t0 is not None and self.start_flusso is not None else 0,
                     "hls": {"attivo": hls_vivo, "encoder": self.hls_encoder, "altezza": self.hls_alt, "fps": self.hls_fps,
@@ -767,11 +768,11 @@ class Cattura:
             p2.kill()
 
     @staticmethod
-    def _uscita_hls(d):
+    def _uscita_hls(d, seg=2):
         # nome dei pezzi diverso a ogni avvio (live<id>_00000.ts): il tablet li tiene in cache come "immutabili" e,
         # con gli stessi nomi, dopo un cambio di qualità o una registrazione nuova mostrava i pezzi vecchi (2026-11-27)
         sid = f"{int(time.time() * 10) % 0xFFFFFF:06x}"
-        return ["-f", "hls", "-hls_time", "2", "-hls_list_size", "0", "-hls_playlist_type", "event",
+        return ["-f", "hls", "-hls_time", str(seg), "-hls_list_size", "0", "-hls_playlist_type", "event",
                 "-hls_flags", "independent_segments+temp_file",
                 "-hls_segment_filename", os.path.join(d, f"live{sid}_%05d.ts"), os.path.join(d, "live.m3u8")]
 
@@ -783,13 +784,15 @@ class Cattura:
         maxr = prof["maxrate"] if not hls.get("br") else br
         bufs = prof["bufsize"] if not hls.get("br") else br
         enc, enc_arg = _hw_encoder(ff)
+        # pezzi da 1 s per la diretta della Rilevazione (hls_def, ritardo ~3 s), da 2 s per la Panchina (Internet)
+        seg = int(hls.get("seg") or 2)
         # fps prima di scale: scarta i fotogrammi in eccesso (60 → 25/30) prima del ridimensionamento
         return enc, alt, fps, (["-map", "0:v:0", "-an", "-vf", f"fps={fps},scale=-2:{alt},format=yuv420p"]
                                + enc_arg
                                + ["-b:v", br, "-maxrate", maxr, "-bufsize", bufs,
-                                  "-fps_mode", "cfr", "-g", str(fps * 2),
-                                  "-force_key_frames", "expr:gte(t,n_forced*2)"]
-                               + self._uscita_hls(hls["dir"]))
+                                  "-fps_mode", "cfr", "-g", str(fps * seg),
+                                  "-force_key_frames", f"expr:gte(t,n_forced*{seg})"]
+                               + self._uscita_hls(hls["dir"], seg))
 
     @staticmethod
     def _cmd_hls_telefono(ff, codifica):

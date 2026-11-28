@@ -60,6 +60,7 @@ async function giro() {
     return;
   }
   try {
+    S.voff = Number(j.video_off) || 0;
     const ripreso = eraOffline;
     eraOffline = false;
     if (j.vuota) {
@@ -290,7 +291,8 @@ async function videoOn(on) {
   if ((await caricaHls()) && window.Hls && Hls.isSupported()) {
     S.hls = new Hls({
       liveSyncDurationCount: 3,
-      liveMaxLatencyDurationCount: 8,
+      // niente liveMaxLatencyDurationCount: con 8 pezzi (16 s) hls.js riportava al live ogni replay più vecchio
+      // dopo un istante (l'utente 2026-11-28); il rientro al live lo fa la pagina solo durante la diretta
       maxBufferLength: 12,
       maxMaxBufferLength: 24,
       backBufferLength: 300,
@@ -378,7 +380,10 @@ function replay(r) {
   // fino al fine azione (il tempo della riga del punto) più un secondo; senza, fino all'ultimo codice + 3 s
   const ultimo = Math.max(r.t, ...r.codici.map((c) => c.t).filter((x) => x !== null && x !== undefined));
   const fine = r.fine !== null && r.fine !== undefined && r.fine >= r.t ? r.fine + 1 : ultimo + 3;
-  video.currentTime = Math.max(0, r.t - 3); fineReplay = fine;
+  // tempi della registrazione → tempi del video del tablet (che comincia dopo, se la Panchina è stata accesa dopo)
+  const off = S.voff || 0;
+  if (r.t - off < -1) { torna(); $("#v-stato").textContent = "Replay non disponibile: azione precedente all'avvio del video della Panchina"; return; }
+  video.currentTime = Math.max(0, r.t - 3 - off); fineReplay = fine - off;
   video.play().catch(() => {});
   $("#video-box").scrollIntoView({ behavior: "smooth", block: "start" });
 }
@@ -409,6 +414,8 @@ video.addEventListener("timeupdate", () => {
     $("#v-stato").textContent = "Dal vivo";
   }
   if (fineReplay !== null && video.currentTime >= fineReplay) torna();
+  // in diretta, se il video resta indietro di molto (rete lenta), si rientra al live; mai durante un replay
+  if (S.live && S.hls && S.hls.liveSyncPosition && video.currentTime < S.hls.liveSyncPosition - 20) video.currentTime = S.hls.liveSyncPosition;
 });
 
 avvio();

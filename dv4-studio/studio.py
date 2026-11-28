@@ -57,7 +57,7 @@ import tabellino  # noqa: E402
 import video  # noqa: E402
 import telefono  # noqa: E402
 # HLS locale della registrazione dalla telecamera: diretta e differita nella Rilevazione (720p, poco peso)
-video.CATTURA.hls_def = {"dir": os.path.join(CACHE, "live", "hls"), "altezza": 720, "br": "1800k"}
+video.CATTURA.hls_def = {"dir": os.path.join(CACHE, "live", "hls"), "altezza": 720, "br": "1800k", "seg": 1}
 import panchina  # noqa: E402
 import posizioni  # noqa: E402
 import diario  # noqa: E402
