@@ -1284,7 +1284,7 @@ async function panchina() {
   const badgeTunnel = (s) => {
     const st = s.tunnel || "in avvio";
     const cls = (st === "non raggiungibile" || st === "fermo" || st.startsWith("errore")) ? "err"
-      : (st === "riconnessione" || st === "lento" || st === "in avvio" || st.startsWith("download")) ? "warn" : "ok";
+      : (st === "riconnessione" || st === "lento" || st === "in avvio" || st === "in pubblicazione" || st.startsWith("download")) ? "warn" : "ok";
     const ms = s.ping_ms != null ? ` · ${s.ping_ms} ms` : "";
     const proto = s.protocollo ? ` · ${s.protocollo.toUpperCase()}` : "";
     const err = s.tunnel_errore && cls !== "ok" ? `<div class="small err">${esc(s.tunnel_errore)}</div>` : "";

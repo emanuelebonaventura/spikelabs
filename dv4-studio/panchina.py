@@ -113,6 +113,7 @@ class Panchina:
         self.tunnel_stato = ""            # in avvio / attivo / lento / riconnessione / non raggiungibile / errore / fermo
         self.tunnel_conn = 0              # connessioni registrate al bordo Cloudflare (di solito 4)
         self.tunnel_errore = ""           # ultimo errore o disconnessione vista nei log o nel ping
+        self.pubblicato = False           # l'indirizzo del tunnel ha risposto almeno una volta
         self.tunnel_log = deque(maxlen=40)
         self.ping_ok = None               # esito dell'ultimo controllo reale da esterno (<url>/api/ping)
         self.ping_ms = None               # latenza (ms) dell'ultimo controllo reale
@@ -252,7 +253,8 @@ class Panchina:
             lan = self.lan
             res = {
                 "attiva": attiva, "pin": self.pin, "qualita": self.qualita, "lan": lan,
-                "url": self.url, "locale": f"http://127.0.0.1:{PORTA}",
+                # l'indirizzo (e il QR) solo quando risponde: un tablet che lo apre prima si ricorda "non esiste"
+                "url": self.url if self.pubblicato else "", "locale": f"http://127.0.0.1:{PORTA}",
                 "lan_urls": [f"http://{ip}:{PORTA}" for ip in _indirizzi_lan()] if (attiva and lan) else [],
                 "tunnel": self.tunnel_stato, "tunnel_conn": self.tunnel_conn,
                 "tunnel_errore": self.tunnel_errore, "protocollo": "http2",
@@ -263,7 +265,7 @@ class Panchina:
                 "hls": cat.get("hls"),
                 "registrazione": bool(cat["in_corso"]),
                 "partita": bool(self.payload), "versione": self.versione,
-                "overlay_url": f"{self.url}/overlay?k={self.chiave}" if self.url else "",
+                "overlay_url": f"{self.url}/overlay?k={self.chiave}" if self.url and self.pubblicato else "",
             }
         return res
 
@@ -350,7 +352,8 @@ class Panchina:
                 if m and not self.url:
                     with self.lock:
                         self.url = m.group(0)
-                        self.tunnel_stato = "attivo"
+                        self.tunnel_stato = "in pubblicazione"     # il QR si mostra quando l'indirizzo risponde
+                        self.pubblicato = False
                     if not salute_avviata:
                         salute_avviata = True
                         threading.Thread(target=self._salute_tunnel, args=(p, self.url, self._salute_stop), daemon=True).start()
@@ -358,7 +361,7 @@ class Panchina:
                     with self.lock:
                         self.tunnel_conn += 1
                         self.tunnel_errore = ""
-                        if self.url and self.tunnel_stato in ("in avvio", "riconnessione", "non raggiungibile"):
+                        if self.url and self.pubblicato and self.tunnel_stato in ("in avvio", "riconnessione", "non raggiungibile"):
                             self.tunnel_stato = "attivo"
                 elif ("Unregistered tunnel connection" in t or "Connection terminated" in t
                       or "Lost connection" in t or "Failed to dial" in t or "ERR " in t):
@@ -384,26 +387,22 @@ class Panchina:
     def _salute_tunnel(self, p, url, stop_ev):
         """Verifica periodica dall'esterno (<url>/api/ping): misura la latenza reale del tunnel
         e segnala subito quando Cloudflare risulta aperto sul PC ma i tablet non lo raggiungono."""
-        if stop_ev.wait(5.0):
+        if stop_ev.wait(3.0):
             return
         while not stop_ev.is_set() and self.tunnel is p and p.poll() is None:
             t0 = time.monotonic()
-            ok, ms, err = False, None, ""
-            try:
-                req = urllib.request.Request(url + "/api/ping", headers={"User-Agent": "SpikeLabs-Check"})
-                with urllib.request.urlopen(req, timeout=6) as r:
-                    ok = (r.status == 200)
-                    r.read(64)
-                ms = int(round((time.monotonic() - t0) * 1000))
-            except Exception as e:
-                err = str(e)[:160]
-            log_ev = None
+            ok, ms, err = _ping_tunnel(url)
+            log_ev, attesa = None, 15.0
             with self.lock:
                 if self.tunnel is not p:
                     return
                 self.ping_quando = time.time()
                 prec = self.tunnel_stato
-                if ok:
+                if not ok and err == NON_PUBBLICATO and not self.pubblicato:
+                    self.tunnel_stato, self.tunnel_errore = "in pubblicazione", ""
+                    attesa = 3.0
+                elif ok:
+                    self.pubblicato = True
                     self.ping_ok, self.ping_ms, self.ping_falliti = True, ms, 0
                     self.tunnel_errore = ""
                     self.tunnel_stato = "lento" if ms >= 1500 else "attivo"
@@ -418,7 +417,7 @@ class Panchina:
                         log_ev = ("panchina-tunnel-ko", {"errore": err})
             if log_ev:
                 _diario(log_ev[0], **log_ev[1])
-            if stop_ev.wait(15.0):
+            if stop_ev.wait(3.0 if not self.pubblicato else 15.0):
                 return
 
     # ------------------------------------------------------------ server HTTP
@@ -597,7 +596,66 @@ class Panchina:
         return H
 
 
-CLOUDFLARED_URL = "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe"
+NON_PUBBLICATO = "Indirizzo non ancora pubblicato da Cloudflare (di solito 10-60 s dopo l'avvio)"
+
+
+def _ping_tunnel(url):
+    """(ok, ms, errore) del controllo dall'esterno <url>/api/ping. Un indirizzo trycloudflare appena nato può non
+    essere ancora nel DNS quando il PC lo cerca, e Windows ricorda il "non esiste" per minuti: il controllo dava
+    "[Errno 11001] getaddrinfo failed" anche con i tablet collegati (l'utente 2026-11-28). In quel caso si passa
+    direttamente da Cloudflare: connessione a un suo indirizzo con il nome del tunnel (SNI e Host)."""
+    t0 = time.monotonic()
+    try:
+        req = urllib.request.Request(url + "/api/ping", headers={"User-Agent": "SpikeLabs-Check"})
+        with urllib.request.urlopen(req, timeout=6) as r:
+            ok = r.status == 200
+            r.read(64)
+        return ok, int(round((time.monotonic() - t0) * 1000)), ""
+    except urllib.error.URLError as e:
+        if not isinstance(getattr(e, "reason", None), socket.gaierror):
+            return False, None, _errore_leggibile(e)
+    except Exception as e:  # noqa: BLE001
+        return False, None, _errore_leggibile(e)
+    host = urllib.parse.urlparse(url).hostname or ""
+    # misurato 2026-11-28: indirizzo nuovo noto al DNS di Cloudflare dopo ~12 s, a quello di Windows dopo ~69 s
+    try:
+        r = urllib.request.Request(f"https://1.1.1.1/dns-query?name={host}&type=A",
+                                   headers={"accept": "application/dns-json", "User-Agent": "SpikeLabs-Check"})
+        with urllib.request.urlopen(r, timeout=5) as risp:
+            ips = [a["data"] for a in json.load(risp).get("Answer", []) if a.get("type") == 1]
+    except Exception:  # noqa: BLE001
+        return False, None, "Internet non raggiungibile da questo PC"
+    if not ips:
+        return False, None, NON_PUBBLICATO
+    ip = ips[0]
+    t0 = time.monotonic()
+    try:
+        import ssl
+        with socket.create_connection((ip, 443), timeout=6) as so:
+            with ssl.create_default_context().wrap_socket(so, server_hostname=host) as ss:
+                ss.settimeout(6)
+                ss.sendall(f"GET /api/ping HTTP/1.1\r\nHost: {host}\r\nUser-Agent: SpikeLabs-Check\r\n"
+                           "Connection: close\r\n\r\n".encode())
+                riga = ss.recv(64).split(b"\r\n", 1)[0].decode("ascii", "ignore")
+        if " 200 " in riga + " ":
+            return True, int(round((time.monotonic() - t0) * 1000)), ""
+        return False, None, f"Tunnel raggiungibile ma risposta inattesa ({riga[:40]})"
+    except Exception as e:  # noqa: BLE001
+        return False, None, _errore_leggibile(e)
+
+
+def _errore_leggibile(e):
+    t = str(getattr(e, "reason", e))
+    if "11001" in t or "getaddrinfo" in t:
+        return "Indirizzo del tunnel non trovato dal DNS (Internet assente o indirizzo appena creato)"
+    if "timed out" in t.lower():
+        return "Il tunnel non risponde (tempo scaduto): connessione lenta o assente"
+    if "10051" in t or "10065" in t or "unreachable" in t.lower():
+        return "Rete non raggiungibile: questo PC è senza Internet"
+    return t[:160]
+
+
+CLOUDFLARED_URL ="https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe"
 
 
 def scarica_cloudflared(stato=None):

@@ -1162,7 +1162,10 @@ async function pannelloTelefono(el, onStato) {
     const st = $("#tel-st", el);
     st.className = "tel-st " + (s.collegato ? "ok" : s.errore ? "err" : "");
     st.innerHTML = s.errore ? esc(s.errore)
-      : s.collegato ? `<b>Collegato · ${s.via === "usb" ? "Cavo USB" : "Wi-Fi"}</b> · ${f.larghezza}x${f.altezza} @${f.fps} fps · ${esc(f.codec || "")} · ${esc(s.bitrate || "")}`
+      : s.collegato ? `<b>Collegato · ${s.via === "usb" ? "Cavo USB" : "Wi-Fi"}</b> · `
+        // formato e fps arrivano 1-2 s dopo il primo fotogramma (e dopo ogni ricollegamento): prima "undefined"
+        + (f.larghezza ? `${f.larghezza}x${f.altezza} @${f.fps} fps · ${esc(f.codec || "")}` : "lettura del formato…")
+        + (s.bitrate ? ` · ${esc(s.bitrate)}` : "")
         + (s.ritardo != null ? ` · <span class="${s.ritardo > 1.5 ? "err" : ""}">ritardo d'arrivo ${s.ritardo.toFixed(2).replace(".", ",")} s</span>` : "")
         + (s.riagganci ? ` · riagganciato ${s.riagganci}×` : "")
         : `In attesa del telefono`;
