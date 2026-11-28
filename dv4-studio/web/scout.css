@@ -192,7 +192,10 @@
 .lineup-grid .roster b { color: var(--fg); }
 
 .no-video button { white-space: nowrap; }
-.no-video { display: flex; align-items: center; gap: 16px; justify-content: space-between; background: var(--panel-2); border: 1px dashed var(--line); border-radius: var(--r-l); padding: 16px 20px; }
+.no-video { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; justify-content: space-between; background: var(--panel-2); border: 1px dashed var(--line); border-radius: var(--r-l); padding: 16px 20px; }
+/* su schermi stretti i pulsanti vanno sotto il testo invece di uscire dal riquadro (2026-11-28) */
+.no-video > div:first-child { flex: 1 1 240px; min-width: 0; }
+.nv-az { display: flex; flex-wrap: wrap; gap: 8px; }
 .codes-tools { display: flex; gap: 6px; padding: 0 12px 8px; }
 .codes-tools button { font-size: 12px; padding: 4px 10px; }
 .codes .r { cursor: pointer; }

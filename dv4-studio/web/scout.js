@@ -118,7 +118,9 @@ async function apriPartita(path, ripresa = false) {
   P.videoTime = () => tCodice();
   R.P = P; R.dirty = false; R.nRighe = 0;
   $("#scelta").classList.add("hidden"); $("#rilev").classList.remove("hidden");
-  $("#match-title").textContent = `${R.dati.squadre["*"].nome} – ${R.dati.squadre.a.nome} · ${R.dati.meta.data || ""}`;
+  // data per prima: su schermi stretti il titolo si accorcia dalla fine (nomi delle squadre), la data resta
+  $("#match-title").textContent = [R.dati.meta.data, `${R.dati.squadre["*"].nome} – ${R.dati.squadre.a.nome}`].filter(Boolean).join(" · ");
+  $("#match-title").title = $("#match-title").textContent + " · " + path;
   // file aperto e altre versioni della partita: si salva prima di cambiare
   selettoreFile($("#file-ver"), path, async (p) => {
     if (R.dirty) await salva();
@@ -2430,6 +2432,9 @@ function aggiornaRec() {
     $("#no-video").classList.remove("hidden");
   } else {
     $("#nv-tit").textContent = "Nessun video collegato";
+    // durante la registrazione la diretta (liveOn) nasconde il riquadro: dopo lo stop senza collegare
+    // va rimesso, se no spariscono «Collega video» e «Registra da telecamera» (2026-11-28)
+    if (R.dati) $("#no-video").classList.toggle("hidden", !!R.dati.video && (!!R.dati.video_ok || !!R.dati.video_conversione));
     if (R.dati && !R.dati.video) {
       $("#nv-msg").textContent = "Rilevazione senza video: i codici non hanno timecode. Collegare il file video della partita "
         + "oppure avviare la registrazione da telecamera, immediata o programmata (F12 assegna il timecode al singolo codice).";

@@ -342,9 +342,24 @@ button.primary.pericolo { background: var(--bad); border-color: var(--bad); colo
 .sv-dlg-p { height: 70vh; display: flex; flex-direction: column; }
 
 /* file aperto e versioni della partita (selettoreFile) */
-.sel-file { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
-.sel-file .seg button { padding: 3px 9px; font-size: 12px; }
-.sel-file-nome { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* su schermi stretti si accorcia il nome del file, mai i pulsanti delle versioni (2026-11-28) */
+.sel-file { display: inline-flex; align-items: center; gap: 6px; min-width: min-content; flex: 0 1 auto; }
+.sel-file > .small:first-child { flex: none; }
+.sel-file .seg { flex: none; }
+.sel-file .seg button { padding: 3px 9px; font-size: 12px; white-space: nowrap; }
+.sel-file-nome { flex: 0 1 auto; min-width: 0; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 1500px) { .top .sel-file-nome, .top .top-lbl { display: none; } }
+.top button, .top .save-state { flex: none; }
+@media (max-width: 1280px) {
+  .top { gap: 6px; padding: 0 10px; }
+  .top .nav a { padding: 7px 8px; }
+  .top .save-state { min-width: 0; }
+  .top .sel-file > .small:first-child { display: none; }
+  .top select { min-width: 60px; flex: 0 1 auto; }
+  .top label select { max-width: 130px; }
+}
+/* titolo della partita nella barra in alto: una riga, si accorcia per primo */
+.top-partita { flex: 0 1 auto; min-width: 40px; max-width: 360px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* telefono come telecamera: pannello di abbinamento (comune.js, pannelloTelefono) */
 .tel-p { display: flex; gap: 16px; align-items: flex-start; margin: 4px 0 8px; }

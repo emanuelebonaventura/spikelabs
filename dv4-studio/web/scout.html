@@ -13,12 +13,12 @@
   <div id="nav"></div>
   <div class="grow"></div>
   <span id="rec-top" class="rec-top hidden" title="Registrazione in corso · timecode dei codici dalla registrazione"><span class="dot"></span><span id="rec-t">0:00:00</span></span>
-  <span id="match-title" class="small"></span>
+  <span id="match-title" class="small top-partita"></span>
   <span id="file-ver"></span>
   <div id="save-state" class="save-state"></div>
   <button id="btn-save" class="primary" title="Salva il .dvw (Ctrl+S). Si salva anche da solo a ogni punto.">Salva</button>
-  <button id="btn-tasti" class="ghost" title="Layout dei tasti">⌨ Tasti</button>
-  <button id="btn-imp" class="ghost" title="Automatismi della rilevazione: battuta proposta, timecode, codici automatici">⚙ Impostazioni</button>
+  <button id="btn-tasti" class="ghost" title="Layout dei tasti">⌨<span class="top-lbl"> Tasti</span></button>
+  <button id="btn-imp" class="ghost" title="Automatismi della rilevazione: battuta proposta, timecode, codici automatici">⚙<span class="top-lbl"> Impostazioni</span></button>
   <button id="btn-help" class="ghost icon" title="Codici e tasti (F1)">?</button>
 </header>
 
@@ -86,7 +86,7 @@
   </section>
 
   <section class="center">
-    <div class="no-video hidden" id="no-video"><div><b id="nv-tit">Nessun video collegato</b><div class="small" id="nv-msg">Rilevazione senza video: i codici non hanno timecode. Collegare il file video della partita oppure avviare la registrazione da telecamera (F12 assegna il timecode al singolo codice).</div></div><span style="display:flex;gap:8px"><button class="primary" id="nv-btn">🎥 Collega video…</button><button id="nv-ora" class="primary hidden">▶ Avvia ora</button><button id="nv-rec" class="rec">● Registra da telecamera…</button></span></div>
+    <div class="no-video hidden" id="no-video"><div><b id="nv-tit">Nessun video collegato</b><div class="small" id="nv-msg">Rilevazione senza video: i codici non hanno timecode. Collegare il file video della partita oppure avviare la registrazione da telecamera (F12 assegna il timecode al singolo codice).</div></div><span class="nv-az"><button class="primary" id="nv-btn">🎥 Collega video…</button><button id="nv-ora" class="primary hidden">▶ Avvia ora</button><button id="nv-rec" class="rec">● Registra da telecamera…</button></span></div>
     <div class="live-box hidden" id="live-box">
       <video id="live" muted playsinline></video>
       <div class="live-msg hidden" id="live-msg">Flusso video in preparazione…</div>
