@@ -560,16 +560,15 @@ class Cattura:
         if hls:
             shutil.rmtree(hls["dir"], ignore_errors=True)
             os.makedirs(hls["dir"], exist_ok=True)
-            if tel and not self.hls:
-                # diretta nella Rilevazione (solo su questo PC): copia anche lei, nessun peso
-                hls_enc, copia_dir = "copy", hls["dir"]
-                cmd += ["-map", "0:v:0", "-an", "-c:v", "copy"] + self._uscita_hls(hls["dir"])
+            # dal telefono anche la diretta della Rilevazione (senza Panchina) è ricodificata a 720p 30 fps in un
+            # processo a parte: prima era la copia del flusso, 1080p60 a 16 Mbit/s, pesante da guardare sul
+            # portatile (l'utente 2026-11-28: "i video li registro a 60 ma la panchina e il visualizzatore dentro la
+            # rilevazione dovrebbero ricevere 30"). Con la Panchina accesa la Rilevazione guarda la sua diretta.
+            hls_enc, hls_alt, hls_fps, codifica = self._codifica_hls(ff, hls)
+            if tel:
+                extra = self._cmd_hls_telefono(ff, codifica)
             else:
-                hls_enc, hls_alt, hls_fps, codifica = self._codifica_hls(ff, hls)
-                if tel:
-                    extra = self._cmd_hls_telefono(ff, codifica)
-                else:
-                    cmd += codifica
+                cmd += codifica
         # 3) l'anteprima: pochi fotogrammi al secondo, piccoli, su pipe (dal telefono la fa già il ricevitore)
         if not tel:
             cmd += ["-map", "0:v:0", "-an", "-vf", ANTEPRIMA_VF, "-q:v", "6", "-f", "mjpeg", "pipe:1"]
@@ -678,7 +677,7 @@ class Cattura:
         with self.lock:
             p, p2, ff = self.proc, self.proc2, self.ff
             attiva = p is not None and p.poll() is None and self.sorgente == telefono.ID
-            hls = self._hls
+            hls = self._hls or self.hls_def        # Panchina spenta: la diretta 720p30 della Rilevazione
             uguale = (hls and p2 is not None and p2.poll() is None and self.hls_dir_on == hls["dir"]
                       and self.hls_alt == hls_profilo(hls.get("altezza"))["altezza"])
         if not attiva or uguale or not ff:
