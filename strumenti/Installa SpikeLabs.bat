@@ -27,7 +27,7 @@ if not exist "%DEST%\Scripts\python.exe" (
 echo Installo i pacchetti ...
 "%DEST%\Scripts\python.exe" -m pip install --upgrade pip || goto errore
 "%DEST%\Scripts\python.exe" -m pip install -r "%~dp0requirements.txt" || goto errore
-"%DEST%\Scripts\python.exe" -c "import numpy, cv2, onnxruntime, lightgbm, scipy, PIL, imageio_ffmpeg, tkinter; print('Pacchetti a posto. Provider video:', onnxruntime.get_available_providers())" || goto errore
+"%DEST%\Scripts\python.exe" -c "import numpy, cv2, onnxruntime, lightgbm, scipy, PIL, imageio_ffmpeg, psutil, tkinter; print('Pacchetti a posto. Provider video:', onnxruntime.get_available_providers())" || goto errore
 echo.
 call "%~dp0Collegamento sul Desktop.bat"
 echo Fatto. Avvia SpikeLabs dal collegamento sul Desktop (o con SpikeLabs.bat), poi in Partite imposta "Cartelle dei video" di questo PC.

@@ -2763,7 +2763,7 @@ class Handler(BaseHTTPRequestHandler):
                 with _overlay_lock:
                     return self._json(dict(OVERLAY))
             if u.path == "/api/panchina":
-                return self._json({**PANCHINA.stato(), "cloudflared": bool(panchina.cloudflared_exe(HERE))})
+                return self._json({**PANCHINA.stato(), "cloudflared": bool(panchina.cloudflared_exe(HERE)) or not str(PANCHINA.tunnel_stato or "").startswith("cloudflared non trovato")})
             if u.path == "/api/correzione/apri":
                 return self._json(correzione_apri(q["path"]))
             if u.path == "/posizioni":

@@ -203,12 +203,12 @@ def sorgente(repo_arg=None, cartella_arg=None):
         return "github", repo_arg.strip()
     if cartella_arg:
         return "cartella", os.path.abspath(cartella_arg)
+    # 2026-11-28: GitHub è il canale di serie. Prima, su un PC con Google Drive installato e senza configurazione,
+    # si sceglieva la cartella di Drive (vuota dal passaggio a GitHub) e l'aggiornamento "non trovava mai la versione".
     c = config()
-    if c.get("tipo") == "cartella" and c.get("cartella"):
+    if c.get("tipo") == "cartella" and c.get("cartella") and os.path.isfile(os.path.join(c["cartella"], "ultima.json")):
         return "cartella", c["cartella"]
-    if c.get("tipo") == "github" or c.get("repo") or not trova_drive():
-        return "github", (c.get("repo") or REPO_DEF).strip()
-    return "cartella", os.path.join(trova_drive(), NOME_CARTELLA)
+    return "github", (c.get("repo") or REPO_DEF).strip()
 
 
 def server_acceso():
@@ -290,7 +290,7 @@ def _gh_api(path, token="", method="GET", data=None, ctype="application/json", a
         raise RuntimeError(f"Connessione a GitHub non riuscita: {e.reason}") from e
 
 
-def _gh_download_asset(repo, asset_id, token, dest_path, timeout=300, tentativi=3):
+def _gh_download_asset(repo, asset_id, token, dest_path, timeout=300, tentativi=3, prog=None):
     url = f"https://api.github.com/repos/{repo}/releases/assets/{asset_id}"
     hdr = {"User-Agent": "SpikeLabs-Updater", "Accept": "application/octet-stream", "X-GitHub-Api-Version": "2022-11-28"}
     if token:
@@ -300,7 +300,18 @@ def _gh_download_asset(repo, asset_id, token, dest_path, timeout=300, tentativi=
         try:
             req = urllib.request.Request(url, headers=hdr)
             with _OPENER.open(req, timeout=timeout) as r, open(dest_path, "wb") as f:
-                shutil.copyfileobj(r, f, 1 << 18)
+                if prog is None:
+                    shutil.copyfileobj(r, f, 1 << 18)
+                else:
+                    tot = int(r.headers.get("Content-Length") or 0)
+                    fatto = 0
+                    while True:
+                        b = r.read(1 << 18)
+                        if not b:
+                            break
+                        f.write(b)
+                        fatto += len(b)
+                        prog(fatto, tot)
             return
         except (urllib.error.URLError, http.client.HTTPException, OSError) as e:
             ultimo = e
@@ -602,8 +613,11 @@ def trova_installazione(arg=None):
 class Domande:
     """Finestre di Windows (tkinter) se ci sono, altrimenti console."""
 
-    def __init__(self, si=False):
-        self.si, self.tk = si, None
+    def __init__(self, si=False, finestra=True):
+        self.si, self.tk, self.root = si, None, None
+        self.finestra = finestra          # avanzamento visibile anche con --si (aggiorna-e-riavvia gira senza console)
+        self.win = self.lbl = self.bar = None
+        self._t_agg = 0.0
 
     def _tk(self):
         if self.tk is None:
@@ -613,10 +627,79 @@ class Domande:
                 r = tkinter.Tk()
                 r.withdraw()
                 r.attributes("-topmost", True)
+                self.root = r
                 self.tk = messagebox
             except Exception:
                 self.tk = False
         return self.tk
+
+    def progresso(self, testo, frazione=None):
+        """Finestra con barra: prima l'aggiornamento scaricava 100+ MB senza dire niente e sembrava bloccato."""
+        if sys.stdout:
+            print(testo, flush=True)
+        if not self.finestra or not self._tk():
+            return
+        try:
+            import tkinter
+            from tkinter import ttk
+            if self.win is None:
+                w = tkinter.Toplevel(self.root)
+                w.title("SpikeLabs")
+                w.attributes("-topmost", True)
+                w.resizable(False, False)
+                w.protocol("WM_DELETE_WINDOW", lambda: None)
+                tkinter.Label(w, text="Aggiornamento di SpikeLabs", font=("Segoe UI", 11, "bold")).pack(padx=22, pady=(16, 4), anchor="w")
+                self.lbl = tkinter.Label(w, text="", font=("Segoe UI", 9), justify="left", width=62, anchor="w")
+                self.lbl.pack(padx=22, anchor="w")
+                self.bar = ttk.Progressbar(w, length=440, mode="determinate", maximum=1000)
+                self.bar.pack(padx=22, pady=(8, 18))
+                w.update_idletasks()
+                x = (w.winfo_screenwidth() - w.winfo_width()) // 2
+                y = (w.winfo_screenheight() - w.winfo_height()) // 3
+                w.geometry(f"+{x}+{y}")
+                self.win = w
+            self.lbl.config(text=testo)
+            if frazione is None:
+                if str(self.bar.cget("mode")) != "indeterminate":
+                    self.bar.config(mode="indeterminate")
+                    self.bar.start(15)
+            else:
+                if str(self.bar.cget("mode")) != "determinate":
+                    self.bar.stop()
+                    self.bar.config(mode="determinate")
+                self.bar["value"] = max(0, min(1000, int(frazione * 1000)))
+            self.win.update()
+        except Exception:
+            self.finestra = False
+
+    def tieni_vivo(self):
+        if self.win is not None and time.monotonic() - self._t_agg > 0.1:
+            self._t_agg = time.monotonic()
+            try:
+                self.win.update()
+            except Exception:
+                pass
+
+    def chiudi_progresso(self):
+        if self.win is not None:
+            try:
+                self.win.destroy()
+            except Exception:
+                pass
+            self.win = None
+
+    def chiedi_token(self, repo):
+        """Repository privato senza token: lo si chiede una volta e si salva in aggiornamenti.json di questo PC."""
+        if self.si or not self._tk():
+            return ""
+        from tkinter import simpledialog
+        t = simpledialog.askstring(
+            "Aggiornamenti SpikeLabs",
+            f"Gli aggiornamenti arrivano dal repository privato GitHub {repo}.\n"
+            "Su questo PC manca il token di accesso: incollarlo qui (Fine-grained PAT, Contents: Read).\n"
+            "Si salva solo su questo PC. Annulla = avvia senza controllare gli aggiornamenti.",
+            parent=self.root, show="•")
+        return (t or "").strip()
 
     def chiedi(self, titolo, testo, predef=True):
         if self.si:
@@ -628,10 +711,102 @@ class Domande:
         return predef if not r else r.startswith("s")
 
     def avvisa(self, titolo, testo, errore=False):
+        self.chiudi_progresso()
         if sys.stdout:
             print(testo)
         if not self.si and self._tk():
             (self.tk.showerror if errore else self.tk.showinfo)(titolo, testo)
+
+
+def file_mancanti(inst, man):
+    """File della versione che su questo PC non ci sono o hanno un'altra dimensione (es. cloudflared.exe mai
+    arrivato): controllo veloce senza impronte, così anche una versione "già installata" si ripara all'avvio."""
+    out = []
+    for rel, x in man.get("file", {}).items():
+        if _e_dati_sync(rel) or rel in MODELLO:
+            continue
+        p = os.path.join(inst, *rel.split("/"))
+        if rel.startswith("App telefono/") and not os.path.isfile(p):
+            p = os.path.join(inst, "spikelabs-camera", os.path.basename(rel))
+        if not (os.path.isfile(p) and os.path.getsize(p) == x["n"]):
+            out.append(rel)
+    return out
+
+
+def _moduli_richiesti(inst):
+    """Nomi da importare per i pacchetti di requirements.txt."""
+    alias = {"opencv-python": "cv2", "onnxruntime-directml": "onnxruntime", "onnxruntime": "onnxruntime",
+             "scikit-learn": "sklearn", "pillow": "PIL", "imageio-ffmpeg": "imageio_ffmpeg"}
+    out = []
+    try:
+        with open(os.path.join(inst, "strumenti", "requirements.txt"), encoding="utf-8") as f:
+            for r in f:
+                r = r.split("#", 1)[0].strip()
+                if not r:
+                    continue
+                n = re.split(r"[=<>!~ \[;]", r, 1)[0].strip().lower()
+                out.append(alias.get(n, n.replace("-", "_")))
+    except OSError:
+        pass
+    return out
+
+
+def pacchetti_mancanti(inst, py=None):
+    """Pacchetti di requirements.txt che il Python di SpikeLabs non trova."""
+    py = py or python_venv(inst, completo=False) or sys.executable
+    mods = _moduli_richiesti(inst)
+    if not mods or not py or not os.path.isfile(py):
+        return []
+    if os.path.normcase(os.path.dirname(os.path.abspath(py))) == \
+            os.path.normcase(os.path.dirname(os.path.abspath(sys.executable))):
+        import importlib.util
+        return [m for m in mods if importlib.util.find_spec(m) is None]
+    try:
+        r = subprocess.run([py, "-c", "import importlib.util,sys;print(' '.join(m for m in sys.argv[1:] "
+                            "if importlib.util.find_spec(m) is None))"] + mods,
+                           capture_output=True, text=True, timeout=30, creationflags=NO_WINDOW)
+        return r.stdout.split()
+    except (OSError, subprocess.SubprocessError):
+        return []
+
+
+def installa_pacchetti(inst, dom=None):
+    """pip install -r requirements.txt nel Python di SpikeLabs, con l'avanzamento nella finestra."""
+    py = python_venv(inst, completo=False) or sys.executable
+    exe = os.path.join(os.path.dirname(py), "python.exe")
+    py = exe if os.path.isfile(exe) else py
+    req = os.path.join(inst, "strumenti", "requirements.txt")
+    if dom:
+        dom.progresso("Installazione delle librerie Python mancanti (qualche minuto, serve internet)…")
+    try:
+        p = subprocess.Popen([py, "-m", "pip", "install", "--disable-pip-version-check", "-r", req],
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace",
+                             creationflags=NO_WINDOW)
+    except OSError as e:
+        return False, str(e)
+    righe = []
+    for riga in p.stdout:
+        riga = riga.strip()
+        if riga:
+            righe.append(riga)
+            if dom and riga.startswith(("Collecting", "Downloading", "Installing", "Successfully")):
+                dom.progresso("Librerie Python: " + riga[:90])
+    p.wait()
+    return p.returncode == 0, ("\n".join(righe[-4:]))[-400:]
+
+
+def ripara_pacchetti(inst, dom):
+    """All'avvio: se al Python di SpikeLabs mancano librerie (es. installazione a metà) le installa subito."""
+    manca = pacchetti_mancanti(inst)
+    if not manca:
+        return True
+    ok, det = installa_pacchetti(inst, dom)
+    dom.chiudi_progresso()
+    resto = pacchetti_mancanti(inst)
+    if resto:
+        dom.avvisa("SpikeLabs", "Librerie Python ancora mancanti: " + ", ".join(resto) + "\n\n" + det, True)
+        return False
+    return ok
 
 
 def da_installare(inst, man, installato, cartella_file=None):
@@ -667,15 +842,15 @@ def da_installare(inst, man, installato, cartella_file=None):
     return copia, togli, modello_locale, assenti
 
 
-def python_venv(inst):
+def python_venv(inst, completo=True):
     p = os.path.join(LOCALE, "venv", "Scripts", "python.exe")
-    if os.path.isfile(p) and os.path.isdir(os.path.join(LOCALE, "venv", "Lib", "site-packages", "lightgbm")):
+    if os.path.isfile(p) and (not completo or os.path.isdir(os.path.join(LOCALE, "venv", "Lib", "site-packages", "lightgbm"))):
         return p
     p = os.path.join(inst, "dv4-vision-tracker", ".venv", "Scripts", "python.exe")
     return p if os.path.isfile(p) else None
 
 
-def _applica_piano(inst, man, installato, copia, togli, modello_locale, scrivi_file_fn):
+def _applica_piano(inst, man, installato, copia, togli, modello_locale, scrivi_file_fn, dom=None):
     """Salva backup, applica i file copiati/rimossi, aggiorna versione.json e pip se serve."""
     bk = os.path.join(BACKUP, "prima di " + man["versione"])
     shutil.rmtree(bk, ignore_errors=True)
@@ -732,12 +907,9 @@ def _applica_piano(inst, man, installato, copia, togli, modello_locale, scrivi_f
     if uniti:
         msg += " Modifiche di questo PC mantenute in: " + ", ".join(
             f"{r.split('/')[-2] if _e_stagione(r) else r.split('/')[-1]} (+{n} dalla release)" for r, n in uniti) + "."
-    if req_prima and req_prima != man["file"].get("strumenti/requirements.txt", {}).get("h"):
-        py = python_venv(inst)
-        if py:
-            r = subprocess.run([py, "-m", "pip", "install", "-r", os.path.join(inst, "strumenti", "requirements.txt")],
-                               capture_output=True, text=True, creationflags=NO_WINDOW)
-            msg += " Pacchetti Python aggiornati." if r.returncode == 0 else f" pip non riuscito: {(r.stderr or r.stdout)[-300:]}"
+    if (req_prima and req_prima != man["file"].get("strumenti/requirements.txt", {}).get("h")) or pacchetti_mancanti(inst):
+        ok, det = installa_pacchetti(inst, dom)
+        msg += " Pacchetti Python aggiornati." if ok else f" pip non riuscito: {det}"
     return msg
 
 
@@ -756,6 +928,11 @@ def aggiorna(repo=None, cartella=None, inst=None, si=False, avvio=False):
 
     if tipo == "github":
         token, _ = github_token()
+        if not token and avvio:
+            t_in = dom.chiedi_token(val)
+            if t_in:
+                salva_config(tipo="github", repo=val, token=t_in)
+                token = t_in
         if not token and not avvio and not si and sys.stdin and sys.stdin.isatty():
             print(f"Repository GitHub privato ({val}): nessun token configurato.")
             print("Accedi prima con `gh auth login`, oppure incolla un Fine-grained PAT (Contents: Read) e premi Invio:")
@@ -766,10 +943,15 @@ def aggiorna(repo=None, cartella=None, inst=None, si=False, avvio=False):
         try:
             rel, man, rel_pesanti = _gh_ultima_release(val, token)
         except Exception as e:
+            accesso = any(f"HTTP {c}" in str(e) for c in (401, 403, 404))
+            if accesso:      # token assente, scaduto o senza accesso al repository: va detto, non taciuto
+                return fallisci(f"Aggiornamenti non disponibili: GitHub rifiuta l'accesso a {val} ({e}).\n\n"
+                                "Inserire un token valido in SpikeLabs > Preferenze > Aggiornamenti.",
+                                silenzioso=avvio and not token)
             return fallisci(str(e), silenzioso=avvio)
         if not man:
             return fallisci(f"Nessuna versione pubblicata su {val}.", silenzioso=avvio)
-        if avvio and installato.get("versione", "") >= man["versione"]:
+        if avvio and installato.get("versione", "") >= man["versione"] and not file_mancanti(inst, man):
             return 0
         if server_acceso():
             return fallisci("SpikeLabs è in esecuzione: chiuderlo con ⏻ Esci e ripetere.", silenzioso=avvio)
@@ -802,6 +984,15 @@ def aggiorna(repo=None, cartella=None, inst=None, si=False, avvio=False):
                     "Sostituirlo con quello della nuova versione?", False):
                 copia = [r for r in copia if r not in MODELLO]
 
+        def barra(nome):
+            ultimo = [0.0]
+
+            def f(fatto, tot):
+                if tot and time.monotonic() - ultimo[0] > 0.25:
+                    ultimo[0] = time.monotonic()
+                    dom.progresso(f"Scaricamento {nome}: {mb(fatto)} di {mb(tot)}", fatto / tot)
+            return f
+
         def scarica_e_scrivi(lista):
             tmp = tempfile.mkdtemp(prefix="sl_dl_")
             try:
@@ -811,10 +1002,9 @@ def aggiorna(repo=None, cartella=None, inst=None, si=False, avvio=False):
                     a_cod = next((a for a in rel.get("assets", []) if a["name"] == "codice.zip"), None)
                     if not a_cod:
                         raise RuntimeError("Asset codice.zip mancante nella release")
-                    if sys.stdout:
-                        print(f"Scaricamento codice.zip ({mb(a_cod.get('size', 0))})…", flush=True)
                     zpath = os.path.join(tmp, "codice.zip")
-                    _gh_download_asset(val, a_cod["id"], token, zpath)
+                    dom.progresso(f"Scaricamento programma ({mb(a_cod.get('size', 0))})…", 0)
+                    _gh_download_asset(val, a_cod["id"], token, zpath, prog=barra("programma"))
                     zf = zipfile.ZipFile(zpath, "r")
                 pesanti_assets = {a["name"]: a["id"] for a in (rel_pesanti or {}).get("assets", [])}
                 scaricati_pesanti = {}
@@ -833,10 +1023,9 @@ def aggiorna(repo=None, cartella=None, inst=None, si=False, avvio=False):
                                 aid = pesanti_assets.get(pack)
                                 if not aid:
                                     raise RuntimeError(f"Asset pesante mancante: {pack} ({r})")
-                                if sys.stdout:
-                                    print(f"Scaricamento {os.path.basename(r)} ({mb(meta['n'])})…", flush=True)
                                 bpath = os.path.join(tmp, pack)
-                                _gh_download_asset(val, aid, token, bpath)
+                                dom.progresso(f"Scaricamento {os.path.basename(r)} ({mb(meta['n'])})…", 0)
+                                _gh_download_asset(val, aid, token, bpath, prog=barra(os.path.basename(r)))
                                 scaricati_pesanti[pack] = bpath
                             shutil.copyfile(scaricati_pesanti[pack], ptmp)
                         if impronta(ptmp) != meta["h"]:
@@ -850,9 +1039,11 @@ def aggiorna(repo=None, cartella=None, inst=None, si=False, avvio=False):
                 shutil.rmtree(tmp, ignore_errors=True)
 
         try:
-            msg = _applica_piano(inst, man, installato, copia, togli, modello_locale, scarica_e_scrivi)
+            msg = _applica_piano(inst, man, installato, copia, togli, modello_locale, scarica_e_scrivi, dom=dom)
         except Exception as e:
+            dom.chiudi_progresso()
             return fallisci(f"Aggiornamento non riuscito: {e}", silenzioso=False)
+        dom.chiudi_progresso()
         salva_config(tipo="github", repo=val, installazione=inst)
         scrivi_json(ESITO_FILE, {"ok": True, "quando": time.strftime("%H:%M:%S"), "msg": msg})
         dom.avvisa("Aggiornamento SpikeLabs", msg)
@@ -1046,6 +1237,12 @@ def main(argv):
     if cmd == "aggiorna":
         return aggiorna(opz("--repo"), opz("--cartella"), opz("--installazione"), "--si" in argv)
     if cmd == "avvio":
+        try:
+            inst = trova_installazione()
+            if inst:
+                ripara_pacchetti(inst, Domande())
+        except Exception as e:                       # noqa: BLE001
+            print("Controllo librerie non riuscito:", e)
         try:
             return aggiorna(None, None, None, False, avvio=True)
         except Exception as e:                       # all'avvio non deve mai impedire di aprire SpikeLabs

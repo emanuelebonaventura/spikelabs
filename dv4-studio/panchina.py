@@ -296,7 +296,27 @@ class Panchina:
     # ------------------------------------------------------------ tunnel e controllo reale
     def _tunnel(self, exe):
         if not exe:
-            self.tunnel_stato = "cloudflared non trovato"
+            # 2026-11-28: sul portatile cloudflared.exe non era mai arrivato (aggiornamento bloccato) e la Panchina
+            # restava senza tunnel. Ora si scarica da solo dalla release ufficiale di Cloudflare, firma verificata.
+            if getattr(self, "_scarico_cf", False):
+                return
+            self._scarico_cf = True
+            self.tunnel_stato = "download di cloudflared…"
+
+            def scarica():
+                try:
+                    nuovo = scarica_cloudflared(lambda msg: setattr(self, "tunnel_stato", msg))
+                    with self.lock:
+                        self.tunnel_exe = nuovo
+                        acceso = self.server is not None
+                    if acceso:
+                        self._tunnel(nuovo)
+                except Exception as e:  # noqa: BLE001
+                    self.tunnel_stato = f"cloudflared non trovato ({e})"
+                    _diario("panchina-cloudflared-download", errore=str(e)[:200])
+                finally:
+                    self._scarico_cf = False
+            threading.Thread(target=scarica, daemon=True).start()
             return
         self._salute_stop = threading.Event()
         with self.lock:
@@ -572,6 +592,42 @@ class Panchina:
                 return self._json({"ok": True}, 200, {"Set-Cookie": cookie})
 
         return H
+
+
+CLOUDFLARED_URL = "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe"
+
+
+def scarica_cloudflared(stato=None):
+    """Scarica cloudflared.exe in dv4-studio/bin dalla release ufficiale e controlla la firma Authenticode di
+    Cloudflare prima di usarlo. Restituisce il percorso."""
+    dest_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "bin")
+    os.makedirs(dest_dir, exist_ok=True)
+    dest = os.path.join(dest_dir, "cloudflared.exe")
+    tmp = dest + ".download"
+    req = urllib.request.Request(CLOUDFLARED_URL, headers={"User-Agent": "SpikeLabs"})
+    with urllib.request.urlopen(req, timeout=60) as r, open(tmp, "wb") as f:
+        tot = int(r.headers.get("Content-Length") or 0)
+        fatto, t0 = 0, 0.0
+        while True:
+            b = r.read(1 << 18)
+            if not b:
+                break
+            f.write(b)
+            fatto += len(b)
+            if stato and tot and time.monotonic() - t0 > 0.5:
+                t0 = time.monotonic()
+                stato(f"download di cloudflared {fatto * 100 // tot}%")
+    if os.name == "nt":
+        ps = (f"$s = Get-AuthenticodeSignature -LiteralPath '{tmp}'; "
+              "\"$($s.Status)|$($s.SignerCertificate.Subject)\"")
+        out = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps], capture_output=True,
+                             text=True, timeout=60, creationflags=NO_WINDOW).stdout.strip()
+        if not (out.startswith("Valid|") and "Cloudflare" in out):
+            os.remove(tmp)
+            raise RuntimeError(f"firma di cloudflared non valida: {out[:120]}")
+    os.replace(tmp, dest)
+    _diario("panchina-cloudflared-scaricato", byte=os.path.getsize(dest))
+    return dest
 
 
 def cloudflared_exe(here):
