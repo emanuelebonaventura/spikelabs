@@ -186,7 +186,7 @@ class Panchina:
             if self.server is None:
                 return self.stato()
             tun = self.tunnel
-            exe = cloudflared or self.tunnel_exe
+            exe = cloudflared or self.tunnel_exe or None
             self.tunnel = None
             self.url = ""
             self.tunnel_conn = 0
@@ -295,6 +295,9 @@ class Panchina:
 
     # ------------------------------------------------------------ tunnel e controllo reale
     def _tunnel(self, exe):
+        if exe == "":                       # "" = tunnel non voluto (prove); None = non trovato, si scarica
+            self.tunnel_stato = "cloudflared non trovato"
+            return
         if not exe:
             # 2026-11-28: sul portatile cloudflared.exe non era mai arrivato (aggiornamento bloccato) e la Panchina
             # restava senza tunnel. Ora si scarica da solo dalla release ufficiale di Cloudflare, firma verificata.
@@ -605,6 +608,21 @@ def scarica_cloudflared(stato=None):
     dest = os.path.join(dest_dir, "cloudflared.exe")
     tmp = dest + ".download"
     req = urllib.request.Request(CLOUDFLARED_URL, headers={"User-Agent": "SpikeLabs"})
+    try:
+        _scarica_in(req, tmp, stato)
+    except BaseException:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise
+    _verifica_firma_cf(tmp)
+    os.replace(tmp, dest)
+    _diario("panchina-cloudflared-scaricato", byte=os.path.getsize(dest))
+    return dest
+
+
+def _scarica_in(req, tmp, stato):
     with urllib.request.urlopen(req, timeout=60) as r, open(tmp, "wb") as f:
         tot = int(r.headers.get("Content-Length") or 0)
         fatto, t0 = 0, 0.0
@@ -617,6 +635,9 @@ def scarica_cloudflared(stato=None):
             if stato and tot and time.monotonic() - t0 > 0.5:
                 t0 = time.monotonic()
                 stato(f"download di cloudflared {fatto * 100 // tot}%")
+
+
+def _verifica_firma_cf(tmp):
     if os.name == "nt":
         ps = (f"$s = Get-AuthenticodeSignature -LiteralPath '{tmp}'; "
               "\"$($s.Status)|$($s.SignerCertificate.Subject)\"")
@@ -625,9 +646,6 @@ def scarica_cloudflared(stato=None):
         if not (out.startswith("Valid|") and "Cloudflare" in out):
             os.remove(tmp)
             raise RuntimeError(f"firma di cloudflared non valida: {out[:120]}")
-    os.replace(tmp, dest)
-    _diario("panchina-cloudflared-scaricato", byte=os.path.getsize(dest))
-    return dest
 
 
 def cloudflared_exe(here):

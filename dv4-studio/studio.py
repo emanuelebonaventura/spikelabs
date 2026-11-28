@@ -1921,12 +1921,12 @@ def panchina_vista(p):
 def panchina_comando(body):
     a = body.get("azione")
     if a == "avvia":
-        st = PANCHINA.avvia(body.get("pin"), body.get("qualita", 720), panchina.cloudflared_exe(HERE),
+        st = PANCHINA.avvia(body.get("pin"), body.get("qualita", 720), panchina.cloudflared_exe(HERE) or None,
                             lan=bool(body.get("lan", False)))
     elif a == "ferma":
         st = PANCHINA.ferma()
     elif a == "riavvia-tunnel":
-        st = PANCHINA.riavvia_tunnel(panchina.cloudflared_exe(HERE))
+        st = PANCHINA.riavvia_tunnel(panchina.cloudflared_exe(HERE) or None)
     elif a == "overlay-chiave":
         PANCHINA.nuova_chiave()
         st = PANCHINA.stato()
