@@ -1162,10 +1162,16 @@ async function pannelloTelefono(el, onStato) {
     const st = $("#tel-st", el);
     st.className = "tel-st " + (s.collegato ? "ok" : s.errore ? "err" : "");
     st.innerHTML = s.errore ? esc(s.errore)
-      : s.collegato ? `<b>Collegato</b> · ${f.larghezza}x${f.altezza} @${f.fps} fps · ${esc(f.codec || "")} · ${esc(s.bitrate || "")}`
-        : `In attesa del telefono · porta UDP ${s.porta}`;
-    $("#tel-rete", el).textContent = "Indirizzi del PC: " + ((s.indirizzi || []).join(" · ") || "nessuna rete")
-      + " · cavo USB con «Tethering USB» attivo sul telefono, oppure stessa rete Wi-Fi";
+      : s.collegato ? `<b>Collegato · ${s.via === "usb" ? "Cavo USB" : "Wi-Fi"}</b> · ${f.larghezza}x${f.altezza} @${f.fps} fps · ${esc(f.codec || "")} · ${esc(s.bitrate || "")}`
+        : `In attesa del telefono`;
+    // cavo USB con il Debug USB (adb): il collegamento principale; il Wi-Fi subentra se il cavo si stacca
+    const a = (s.adb || {}).stato || "";
+    const cavo = a === "collegato" ? `<span class="ok">Cavo USB: pronto</span>`
+      : a === "non autorizzato" ? `<span class="err">Cavo USB: confermare «Consenti debug USB» sul telefono</span>`
+        : a === "assente" ? `<span class="err">Cavo USB: adb mancante nell'installazione</span>`
+          : a === "nessun telefono" ? `Cavo USB: nessun telefono con Debug USB collegato`
+            : a ? `Cavo USB: ${esc(a)}` : "Cavo USB: controllo in corso";
+    $("#tel-rete", el).innerHTML = `${cavo}<br>Wi-Fi di riserva: stessa rete del PC (${esc((s.indirizzi || []).join(" · ") || "nessuna rete")})`;
     const o = s.orologio || {};
     $("#tel-oro", el).textContent = !s.collegato ? ""
       : o.ok ? `Timecode dall'orologio del telefono · allineamento ±${Math.max(1, Math.round(o.rtt_ms / 2))} ms`
@@ -1323,6 +1329,8 @@ async function pannelloTelefono(el, onStato) {
     const box = $("#tel-prio", el);
     if (!r || r.errore) { metti($("#tel-fw", el), ""); return metti(box, ""); }
     firewall(r.firewall);
+    // dal 28/11 il cavo usa il Debug USB, non il tethering: la riga serve solo se un tethering è acceso
+    if (!r.tether && !r.cavo_prioritario && !r.installata) return metti(box, "");
     const testo = r.cavo_prioritario ? `<span class="small" style="color:var(--bad)">Internet instradato sul cavo USB: Panchina e overlay remoto non raggiungibili</span>`
       : r.tether && !r.altra_rete ? `<span class="small" style="color:var(--bad)">Tethering USB attivo · Wi-Fi non connesso</span>`
         : r.installata ? `<span class="small">Priorità di rete configurata: con il Tethering USB Internet resta sul Wi-Fi</span>`

@@ -36,6 +36,7 @@ dv4-studio/stagioni/
 dv4-studio/cache/
 dv4-studio/Doc/
 dv4-studio/bin/*.exe
+dv4-studio/bin/*.dll
 dv4-studio/tasti.json
 dv4-studio/impostazioni.json
 dv4-studio/preferenze.json

@@ -286,7 +286,7 @@ class ServizioRipresa : Service() {
         val fps = ripresa?.fps ?: fpsScelti()
         val rec = if (registratore.attivo) "REC ${durata(registratore.secondi)} · " else ""
         return rec + when {
-            tx.collegato -> "Live · " + (when (tx.rete) { Trasmettitore.Rete.USB -> "Cavo USB"; Trasmettitore.Rete.WIFI -> "Wi-Fi"; else -> "Rete" }) + " · $fps fps" + ottica()
+            tx.collegato -> "Live · " + (when (tx.rete) { Trasmettitore.Rete.USB, Trasmettitore.Rete.ADB -> "Cavo USB"; Trasmettitore.Rete.WIFI -> "Wi-Fi"; else -> "Rete" }) + " · $fps fps" + ottica()
             tx.destinazione.isNotEmpty() -> "Collegamento a ${abbinamento?.nomePc}"
             else -> "Ricerca di ${abbinamento?.nomePc}"
         }

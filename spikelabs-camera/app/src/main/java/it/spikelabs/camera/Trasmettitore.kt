@@ -1,6 +1,11 @@
 package it.spikelabs.camera
 
 import android.util.Log
+import java.io.BufferedOutputStream
+import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
+import java.net.Socket
 import io.github.thibaultbee.srtdroid.core.enums.SockOpt
 import io.github.thibaultbee.srtdroid.core.enums.Transtype
 import io.github.thibaultbee.srtdroid.core.models.SrtSocket
@@ -37,7 +42,8 @@ class Trasmettitore(
     private val suComando: (Map<String, String>) -> Unit = {},
     private val statoApp: () -> String = { "" },
 ) {
-    enum class Rete { USB, WIFI, ALTRA }
+    /** ADB = cavo USB con il Debug USB (adb reverse, nessuna rete); USB = rete del tethering. */
+    enum class Rete { USB, WIFI, ALTRA, ADB }
 
     data class Stato(
         val collegato: Boolean,
@@ -59,18 +65,26 @@ class Trasmettitore(
     private var ricerca: DatagramSocket? = null
     private var byteInviati = 0L
     private val versioni = HashMap<String, String>()     // comando → ultima versione applicata
+    // cavo USB con il Debug USB (2026-11-28): il PC tiene `adb reverse` di 9715 (flusso) e 9716 (controllo)
+    private var tcp: Socket? = null
+    private var tcpOut: OutputStream? = null
+    @Volatile private var ctlCollegato = false
+    private var ctlSocket: Socket? = null
 
     fun avvia() {
         if (attivo) return
         attivo = true
         thread(name = "srt-invio", isDaemon = true) { giroInvio() }
         thread(name = "ricerca-pc", isDaemon = true) { giroRicerca() }
+        thread(name = "controllo-cavo", isDaemon = true) { giroControlloCavo() }
     }
 
     fun ferma() {
         attivo = false
         runCatching { ricerca?.close() }
         runCatching { socket?.close() }
+        runCatching { tcp?.close() }
+        runCatching { ctlSocket?.close() }
         coda.clear()
     }
 
@@ -108,16 +122,18 @@ class Trasmettitore(
                 t0 = System.currentTimeMillis(); byteInviati = 0
             }
             val adesso = System.currentTimeMillis()
-            if (stato.rete != Rete.USB && adesso - controlloCavo > 2000) {
+            if (stato.rete != Rete.ADB && adesso - controlloCavo > 2000) {
                 controlloCavo = adesso
-                if (destinazione()?.second == Rete.USB) {
+                // cavo con Debug USB ricomparso (canale di controllo collegato) o rete del tethering: si torna al cavo
+                if (ctlCollegato || (stato.rete != Rete.USB && destinazione()?.second == Rete.USB)) {
                     scollega("Passaggio al cavo USB…")
                     continue
                 }
             }
             val pezzo = coda.poll(500, TimeUnit.MILLISECONDS) ?: continue
             try {
-                socket?.send(pezzo)
+                val o = tcpOut
+                if (o != null) o.write(pezzo) else socket?.send(pezzo)
                 byteInviati += pezzo.size
             } catch (e: Exception) {
                 Log.w(TAG, "invio interrotto: ${e.message}")
@@ -133,9 +149,39 @@ class Trasmettitore(
         scollega("Trasmissione ferma")
     }
 
+    /** Cavo con il Debug USB: 127.0.0.1:9715 arriva al PC attraverso `adb reverse`. Senza cavo o senza
+     *  SpikeLabs dall'altra parte (manca l'"OK" entro 1,5 s) si passa subito al Wi-Fi. */
+    private fun collegaCavo(): Boolean {
+        val s = Socket()
+        try {
+            s.tcpNoDelay = true
+            s.connect(InetSocketAddress("127.0.0.1", PORTA_CAVO), 400)
+            s.soTimeout = 1500
+            val o = BufferedOutputStream(s.getOutputStream(), 1 shl 16)
+            o.write("SPIKELABS-USB ${ab.chiave}\n".toByteArray()); o.flush()
+            if (leggiRiga(s.getInputStream()) != "OK") throw IOException("nessuna risposta dal PC")
+            s.soTimeout = 0
+            tcp = s
+            tcpOut = object : OutputStream() {             // ogni pezzo va subito sul cavo
+                override fun write(b: Int) { o.write(b) }
+                override fun write(b: ByteArray, off: Int, len: Int) { o.write(b, off, len); o.flush() }
+            }
+            coda.clear()
+            attendiChiave = true
+            collegato = true
+            richiediChiave()
+            stato = Stato(true, "cavo USB", Rete.ADB, 0, "Collegato")
+            return true
+        } catch (e: Exception) {
+            runCatching { s.close() }
+            return false
+        }
+    }
+
     private fun collega() {
+        if (collegaCavo()) return
         val (dest, rete) = destinazione() ?: run {
-            stato = Stato(false, "", null, 0, "Ricerca del PC ${ab.nomePc}… (cavo USB con tethering attivo, oppure stessa rete Wi-Fi)")
+            stato = Stato(false, "", null, 0, "Ricerca del PC ${ab.nomePc}… (cavo USB con Debug USB attivo, oppure stessa rete Wi-Fi)")
             return
         }
         stato = Stato(false, dest, rete, 0, "Collegamento a $dest…")
@@ -165,8 +211,74 @@ class Trasmettitore(
         collegato = false
         runCatching { socket?.close() }
         socket = null
+        runCatching { tcp?.close() }
+        tcp = null
+        tcpOut = null
         coda.clear()
         stato = Stato(false, "", null, 0, msg)
+    }
+
+    // ---- canale di controllo via cavo: stessi annunci e risposte del broadcast UDP, una riga per messaggio
+    private fun giroControlloCavo() {
+        while (attivo) {
+            try {
+                Socket().use { s ->
+                    s.tcpNoDelay = true
+                    s.connect(InetSocketAddress("127.0.0.1", PORTA_CAVO_CTL), 400)
+                    s.soTimeout = 3000                       // annunci ogni mezzo secondo: 3 s di silenzio = cavo perso
+                    ctlSocket = s
+                    val o = s.getOutputStream()
+                    o.write("SPIKELABS-CTL ${ab.chiave}\n".toByteArray()); o.flush()
+                    val inp = s.getInputStream()
+                    if (leggiRiga(inp) != "OK") return@use
+                    ctlCollegato = true
+                    while (attivo) {
+                        val riga = leggiRiga(inp) ?: break
+                        val parti = riga.split(" ")
+                        if (parti.size >= 3 && parti[0] == "SPIKELABS1") {
+                            gestisciAnnuncio(parti)?.let { o.write("$it\n".toByteArray()); o.flush() }
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+            }
+            ctlCollegato = false
+            ctlSocket = null
+            if (attivo) Thread.sleep(1000)
+        }
+    }
+
+    /** Comandi dell'annuncio (una volta per versione) e risposta con l'orologio dei fotogrammi, o null. */
+    private fun gestisciAnnuncio(parti: List<String>): String? {
+        val kv = parti.drop(4).mapNotNull { p -> p.split("=", limit = 2).takeIf { it.size == 2 } }
+            .associate { it[0] to it[1] }
+        val nuovi = HashMap<String, String>()
+        synchronized(versioni) {
+            for ((chiave, valore) in kv) {
+                val (v, ver) = valore.split("/", limit = 2).let { it[0] to it.getOrNull(1) }
+                if (ver != null && versioni[chiave] != ver) {
+                    versioni[chiave] = ver
+                    nuovi[chiave] = v
+                }
+            }
+        }
+        if (nuovi.isNotEmpty()) suComando(nuovi)
+        // PC dalla versione del 25/10: annuncio numerato, si risponde subito con l'ora dell'orologio dei
+        // fotogrammi, così il PC sa quando è stato ripreso ogni fotogramma
+        val ts = Orologio.adessoFlussoUs() ?: return null
+        if (parti.size < 4) return null
+        return "SPIKELABS-T ${parti[3]} ${Orologio.baseId} $ts ${statoApp()}".trim()
+    }
+
+    private fun leggiRiga(inp: InputStream): String? {
+        val sb = StringBuilder()
+        while (sb.length < 400) {
+            val c = inp.read()
+            if (c < 0) return if (sb.isEmpty()) null else sb.toString()
+            if (c == '\n'.code) return sb.toString().trim()
+            sb.append(c.toChar())
+        }
+        return sb.toString()
     }
 
     // ---- ricerca del PC
@@ -186,22 +298,8 @@ class Trasmettitore(
                         val da = pk.address.hostAddress
                         if (da != null && parti.size >= 3 && parti[0] == "SPIKELABS1" && parti[1] == ab.nomePc) {
                             annunci[da] = System.currentTimeMillis()
-                            val kv = parti.drop(4).mapNotNull { p -> p.split("=", limit = 2).takeIf { it.size == 2 } }
-                                .associate { it[0] to it[1] }
-                            val nuovi = HashMap<String, String>()
-                            for ((chiave, valore) in kv) {
-                                val (v, ver) = valore.split("/", limit = 2).let { it[0] to it.getOrNull(1) }
-                                if (ver != null && versioni[chiave] != ver) {
-                                    versioni[chiave] = ver
-                                    nuovi[chiave] = v
-                                }
-                            }
-                            if (nuovi.isNotEmpty()) suComando(nuovi)
-                            // PC dalla versione del 25/10: annuncio numerato, si risponde subito con l'ora
-                            // dell'orologio dei fotogrammi, così il PC sa quando è stato ripreso ogni fotogramma
-                            val ts = Orologio.adessoFlussoUs()
-                            if (parti.size >= 4 && ts != null) {
-                                val r = "SPIKELABS-T ${parti[3]} ${Orologio.baseId} $ts ${statoApp()}".trim().toByteArray()
+                            gestisciAnnuncio(parti)?.let {
+                                val r = it.toByteArray()
                                 runCatching { so.send(DatagramPacket(r, r.size, pk.address, pk.port)) }
                             }
                         }
@@ -227,6 +325,8 @@ class Trasmettitore(
     companion object {
         private const val TAG = "SpikeLabsCamera"
         const val PORTA_ANNUNCIO = 9712
+        const val PORTA_CAVO = 9715          // flusso via cavo (adb reverse)
+        const val PORTA_CAVO_CTL = 9716      // orologio e comandi via cavo (adb reverse)
 
         /** Rete del telefono che contiene l'indirizzo: USB (rndis/ncm/usb), Wi-Fi (wlan) o altra. */
         fun reteDi(ip: String): Rete {

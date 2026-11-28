@@ -858,6 +858,8 @@ class Cattura:
                     self.risinc += 1
             if r.startswith(("frame=", "size=")):
                 self.messaggio = r[:120]
+            elif r.startswith("[h264 @") or any(k in r for k in ("decode_slice_header", "no frame!", "non-existing PPS")):
+                pass        # aggancio a metà flusso (telefono): il decodificatore si rimette al primo fotogramma chiave
             elif "Error" in r or "error" in r or "Could not" in r or "No such" in r:
                 self.errore = r[:200]
 

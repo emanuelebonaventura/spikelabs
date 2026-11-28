@@ -159,7 +159,7 @@ class MainActivity : ComponentActivity() {
                 ab == null -> "Non abbinato" to COL_WARN
                 tx == null -> "Avvio" to COL_TENUE
                 tx.collegato -> {
-                    val rete = when (tx.rete) { Trasmettitore.Rete.USB -> "Cavo USB"; Trasmettitore.Rete.WIFI -> "Wi-Fi"; else -> "Rete" }
+                    val rete = when (tx.rete) { Trasmettitore.Rete.USB, Trasmettitore.Rete.ADB -> "Cavo USB"; Trasmettitore.Rete.WIFI -> "Wi-Fi"; else -> "Rete" }
                     "Live · $rete · $fps fps${servizio?.ottica() ?: ""}" to COL_OK
                 }
                 tx.destinazione.isNotEmpty() -> "Collegamento a ${ab.nomePc}" to COL_WARN

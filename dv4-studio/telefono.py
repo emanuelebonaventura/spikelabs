@@ -31,6 +31,17 @@ calcolati dall'arrivo dei fotogrammi più una latenza fissa di 0,7 s). Dall'app 
 l'app risponde agli annunci con l'ora del suo orologio dei fotogrammi (lo stesso dei PTS), il PC misura
 l'andata e ritorno e sa a che ora del PC è stato ripreso ogni fotogramma (`ora_flusso`); la registrazione
 legge il PTS del primo fotogramma del file e il timecode di un codice è `ora_flusso() − PTS iniziale`.
+
+Cavo USB senza rete (2026-11-28; l'utente non voleva il tethering, che sul portatile Windows stacca il telefono
+appena diventa scheda di rete): con il Debug USB acceso il PC tiene `adb reverse` di due porte, così l'app dal
+telefono si collega a 127.0.0.1 e arriva al PC attraverso il cavo, come Android Studio o DroidCam.
+- 9715 (`PORTA_USB`): flusso. Prima riga `SPIKELABS-USB <password>`, poi l'MPEG-TS così com'è; Python lo passa a
+  un secondo ffmpeg (stdin) con le stesse uscite del ricevitore SRT (relay UDP, anteprima).
+- 9716 (`PORTA_USB_CTL`): orologio e comandi. Prima riga `SPIKELABS-CTL <password>`, poi gli stessi annunci e
+  risposte del broadcast UDP, una riga per messaggio.
+- 9714 (`adb forward`): il server delle registrazioni dell'app, su 127.0.0.1.
+Il ricevitore SRT resta acceso: se il cavo si stacca l'app passa da sola al Wi-Fi e la registrazione sul PC
+continua (il buco resta come tempo nel file); la copia di riserva sul telefono non dipende dal collegamento.
 """
 import collections
 import json
@@ -38,6 +49,7 @@ import os
 import re
 import secrets
 import select
+import shutil
 import socket
 import string
 import subprocess
@@ -59,6 +71,9 @@ DEF = {"porta": 9710, "chiave": "", "latenza_ms": 200, "riserva": True}
 COMANDO_VALIDITA = 60.0             # secondi in cui un comando resta negli annunci (un'app riaperta non lo riprende)
 # app prima della 1.2 (senza orologio): latenza fissa misurata col moto g86, cavo e Wi-Fi
 COMPENSO_VECCHIA_APP = 0.7
+PORTA_USB = 9715                     # flusso via cavo (adb reverse), solo 127.0.0.1
+PORTA_USB_CTL = 9716                 # orologio e comandi via cavo (adb reverse), solo 127.0.0.1
+PORTA_HTTP_APP = 9714                # server delle registrazioni dell'app (adb forward sul PC)
 
 
 def _chiave():
@@ -166,6 +181,26 @@ def firewall_configura(ff):
     return _come_admin(f'-Azione firewall -Ffmpeg "{os.path.abspath(ff)}"')
 
 
+def adb_exe():
+    """adb incluso in SpikeLabs (dv4-studio/bin), altrimenti quello dell'Android SDK o nel PATH."""
+    qui = os.path.dirname(os.path.abspath(__file__))
+    for p in (os.path.join(qui, "bin", "adb.exe"),
+              os.path.join(os.environ.get("LOCALAPPDATA") or "", "Android", "Sdk", "platform-tools", "adb.exe")):
+        if os.path.isfile(p):
+            return p
+    return shutil.which("adb") or ""
+
+
+def _adb(*arg, timeout=10):
+    exe = adb_exe()
+    if not exe:
+        return None
+    try:
+        return subprocess.run([exe, *arg], capture_output=True, text=True, timeout=timeout, creationflags=NO_WINDOW)
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
 def vicini(ips):
     """Dispositivi nella stessa rete del PC (tabella ARP di Windows, voci dinamiche). In molte reti Wi-Fi il
     broadcast non arriva al telefono (misurato 2026-10-29: 255.255.255.255 e 192.168.1.255 no, invio diretto sì):
@@ -206,6 +241,14 @@ class Telefono:
         self.app = {}                # stato riferito dall'app nelle risposte: fps, scuro, disp, rec, recs, libero, http
         self.t_app = 0.0
         self.ip_app = ""             # indirizzo del telefono da cui arrivano le risposte (server delle registrazioni)
+        # cavo USB con adb (2026-11-28)
+        self.proc_usb = None
+        self.sock_usb = None         # collegamento del flusso via cavo in corso
+        self.ctl = []                # canali di controllo via cavo collegati
+        self.inviati = {}            # numero dell'annuncio → ora d'invio (UDP e cavo)
+        self.via = ""                # "usb" o "wifi": da dove arrivano i fotogrammi
+        self.t_ctl = 0.0             # ultima risposta dell'app sul canale del cavo
+        self.adb = {"stato": "", "seriale": ""}
         self.conf = self._leggi()
 
     # ---- configurazione (di questo PC: il telefono ricorda la password, quindi resta la stessa)
@@ -264,7 +307,9 @@ class Telefono:
                     "da": round(time.time() - self.t_coll) if self.collegato() and self.t_coll else 0,
                     "porta": self.conf["porta"], "indirizzi": indirizzi(), "qr": self.qr(),
                     "latenza_ms": self.conf["latenza_ms"], "riserva": self.conf.get("riserva", True),
-                    "anteprima": bool(self.fotogramma) and time.time() - self.t_foto < 5}
+                    "anteprima": bool(self.fotogramma) and time.time() - self.t_foto < 5,
+                    "via": self.via if self.collegato() else "", "adb": dict(self.adb),
+                    "cavo_ctl": time.time() - self.t_ctl < 5}
 
     def fps(self):
         return self.formato.get("fps") or 0
@@ -349,11 +394,21 @@ class Telefono:
                 self.giro = threading.Thread(target=self._giro, daemon=True)
                 self.giro.start()
                 threading.Thread(target=self._annuncia, daemon=True).start()
+                threading.Thread(target=self._server_usb, args=(PORTA_USB, self._flusso_usb), daemon=True).start()
+                threading.Thread(target=self._server_usb, args=(PORTA_USB_CTL, self._controllo_usb), daemon=True).start()
+                threading.Thread(target=self._giro_adb, daemon=True).start()
         return self.stato()
 
     def disattiva(self):
         with self.lock:
             self.attivo = False
+            conns = [self.sock_usb] + list(self.ctl)
+        for c in conns:
+            if c is not None:
+                try:
+                    c.close()
+                except OSError:
+                    pass
         self._chiudi_proc()
         with self.lock:
             self.fotogramma, self.formato, self.bitrate = b"", {}, ""
@@ -379,16 +434,7 @@ class Telefono:
                    f"&passphrase={c['chiave']}&latency={int(c['latenza_ms']) * 1000}"
                    # telefono staccato riconosciuto in 1,5 s (di serie 5): prima il ricevitore non accetta il ricollegamento
                    "&peer_idle_timeout=1500000")
-            cmd = [ff, "-hide_banner", "-nostdin", "-stats_period", "0.5",
-                   # analisi breve del flusso: il collegamento risulta in circa 1 s invece di 5
-                   "-probesize", "500000", "-analyzeduration", "1000000", "-i", url,
-                   # -muxdelay 0: senza, il muxer MPEG-TS sposta tutti i tempi di 0,7 s (misurato 2026-10-25)
-                   # e il PTS iniziale letto dalla registrazione non sarebbe più quello del telefono
-                   "-map", "0:v:0", "-c", "copy", "-copyts", "-muxdelay", "0", "-muxpreload", "0",
-                   "-f", "mpegts", f"udp://127.0.0.1:{PORTA_RELAY}?pkt_size=1316",
-                   "-map", "0:v:0", "-c", "copy", "-copyts", "-muxdelay", "0", "-muxpreload", "0",
-                   "-f", "mpegts", f"udp://127.0.0.1:{PORTA_RELAY2}?pkt_size=1316",
-                   "-map", "0:v:0", "-vf", "fps=12,scale=960:-2", "-q:v", "6", "-f", "mjpeg", "pipe:1"]
+            cmd = _cmd_ricevitore(ff, ["-nostdin", "-i", url])
             try:
                 p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                      creationflags=NO_WINDOW, bufsize=0)
@@ -400,7 +446,7 @@ class Telefono:
                 self.proc = p
                 self.formato = {}            # si rilegge dal nuovo flusso (il telefono può aver cambiato fps)
                 self.conta = None
-            threading.Thread(target=self._leggi_foto, args=(p,), daemon=True).start()
+            threading.Thread(target=self._leggi_foto, args=(p, "wifi"), daemon=True).start()
             self._leggi_stato(p)
             p.wait()
             with self.lock:
@@ -412,7 +458,7 @@ class Telefono:
         """Ogni mezzo secondo, da ogni indirizzo del PC (anche la rete del cavo, appena compare). L'annuncio ha
         un numero progressivo: l'app 1.2 risponde subito, allo stesso socket, con l'ora del suo orologio dei
         fotogrammi (vedi `ora_flusso`). Le risposte a un broadcast passano il firewall di Windows senza regole."""
-        socks, seq, inviati = {}, 0, {}
+        socks, seq, inviati = {}, 0, self.inviati
         diretti, t_diretti = [], 0.0
         telefoni = {}            # indirizzo → ultima risposta: l'annuncio va anche lì direttamente
         try:
@@ -438,6 +484,15 @@ class Telefono:
                 msg = f"SPIKELABS1 {socket.gethostname()} {porta} {seq}" + "".join(
                     f" {k}={val}/{ver}" for k, (val, ver) in c.items())
                 msg = msg.encode()
+                inviati[seq] = time.time()
+                inviati.pop(seq - 20, None)
+                with self.lock:
+                    ctl = list(self.ctl)
+                for c in ctl:                       # stesso annuncio sul canale del cavo
+                    try:
+                        c.sendall(msg + b"\n")
+                    except OSError:
+                        self._togli_ctl(c)
                 for ip in ips:
                     try:
                         so = socks.get(ip)
@@ -454,8 +509,6 @@ class Telefono:
                                 so.sendto(msg, (d, PORTA_ANNUNCIO))
                     except OSError:
                         socks.pop(ip, None)
-                inviati[seq] = time.time()
-                inviati.pop(seq - 20, None)
                 fine = time.time() + 0.5
                 while socks and time.time() < fine:
                     pronti, _, _ = select.select(list(socks.values()), [], [], max(0.0, fine - time.time()))
@@ -467,7 +520,8 @@ class Telefono:
                         if self._risposta(dati, inviati, time.time()):
                             telefoni[da[0]] = time.time()
                             with self.lock:
-                                self.ip_app = da[0]
+                                if time.time() - self.t_ctl > 5:     # col cavo il server dell'app è su 127.0.0.1
+                                    self.ip_app = da[0]
                 if not socks:
                     time.sleep(0.5)
         finally:
@@ -514,6 +568,182 @@ class Telefono:
                 self.orologio.popleft()
         return True
 
+    # ---- cavo USB con adb
+    def _server_usb(self, porta, gestisci):
+        """Ascolto su 127.0.0.1:<porta> (ci arriva l'app attraverso `adb reverse`)."""
+        try:
+            srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            srv.bind(("127.0.0.1", porta))
+            srv.listen(4)
+            srv.settimeout(1.0)
+        except OSError as e:
+            with self.lock:
+                self.log.append(time.strftime("%H:%M:%S ") + f"porta {porta} del cavo non disponibile: {e}")
+            return
+        try:
+            while True:
+                with self.lock:
+                    if not self.attivo:
+                        return
+                try:
+                    c, _ = srv.accept()
+                except socket.timeout:
+                    continue
+                except OSError:
+                    return
+                threading.Thread(target=self._accetta_usb, args=(c, gestisci), daemon=True).start()
+        finally:
+            srv.close()
+
+    def _accetta_usb(self, c, gestisci):
+        """Prima riga = tipo e password; poi il canale passa a `gestisci`. La password del telefono può essere di
+        un altro PC (abbinato al portatile, collegato qui): sul cavo vale l'autorizzazione del Debug USB, che
+        il telefono chiede la prima volta per ogni PC; le porte ascoltano solo su 127.0.0.1."""
+        try:
+            c.settimeout(5)
+            riga = b""
+            while not riga.endswith(b"\n") and len(riga) < 200:
+                b = c.recv(1)
+                if not b:
+                    raise OSError("chiuso")
+                riga += b
+            parti = riga.decode("ascii", "ignore").split()
+            if len(parti) < 2 or parti[0] not in ("SPIKELABS-USB", "SPIKELABS-CTL"):
+                raise OSError("intestazione errata")
+            if not secrets.compare_digest(parti[1], self.conf["chiave"]):
+                with self.lock:
+                    self.log.append(time.strftime("%H:%M:%S ") + "telefono abbinato a un altro PC: via cavo va bene")
+            c.sendall(b"OK\n")                  # l'app sa che dall'altra parte del cavo c'è SpikeLabs
+            c.settimeout(None)
+            gestisci(c, parti[0])
+        except OSError:
+            try:
+                c.close()
+            except OSError:
+                pass
+
+    def _flusso_usb(self, c, tipo):
+        if tipo != "SPIKELABS-USB":
+            raise OSError("tipo errato")
+        with self.lock:
+            vecchio, self.sock_usb = self.sock_usb, c
+            ff = self.ff
+        if vecchio is not None:                 # un solo flusso via cavo alla volta: vince il più recente
+            try:
+                vecchio.close()
+            except OSError:
+                pass
+        c.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        p = subprocess.Popen(_cmd_ricevitore(ff, ["-f", "mpegts", "-i", "pipe:0"]), stdin=subprocess.PIPE,
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=NO_WINDOW, bufsize=0)
+        with self.lock:
+            self.proc_usb = p
+            self.formato = {}
+            self.conta = None
+            self.log.append(time.strftime("%H:%M:%S ") + "telefono collegato via cavo USB (adb)")
+        threading.Thread(target=self._leggi_foto, args=(p, "usb"), daemon=True).start()
+        threading.Thread(target=self._leggi_stato, args=(p,), daemon=True).start()
+        try:
+            while True:
+                b = c.recv(1 << 16)
+                if not b:
+                    break
+                p.stdin.write(b)
+        except (OSError, ValueError):
+            pass
+        finally:
+            for x in (c, p.stdin):
+                try:
+                    x.close()
+                except (OSError, ValueError):
+                    pass
+            try:
+                p.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                p.kill()
+            with self.lock:
+                if self.sock_usb is c:
+                    self.sock_usb = None
+                if self.proc_usb is p:
+                    self.proc_usb = None
+                self.log.append(time.strftime("%H:%M:%S ") + "flusso via cavo USB chiuso")
+
+    def _controllo_usb(self, c, tipo):
+        if tipo != "SPIKELABS-CTL":
+            raise OSError("tipo errato")
+        c.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        with self.lock:
+            self.ctl.append(c)
+        resto = b""
+        try:
+            while True:
+                b = c.recv(4096)
+                if not b:
+                    break
+                resto += b
+                while b"\n" in resto:
+                    riga, resto = resto.split(b"\n", 1)
+                    arrivo = time.time()
+                    if self._risposta(riga, self.inviati, arrivo):
+                        with self.lock:
+                            self.t_ctl = arrivo
+                            self.ip_app = "127.0.0.1"
+        except OSError:
+            pass
+        finally:
+            self._togli_ctl(c)
+
+    def _togli_ctl(self, c):
+        with self.lock:
+            if c in self.ctl:
+                self.ctl.remove(c)
+        try:
+            c.close()
+        except OSError:
+            pass
+
+    def _giro_adb(self):
+        """Ogni 2 s: telefono collegato con il Debug USB → `adb reverse` delle porte del cavo (si perdono a ogni
+        ricollegamento del cavo, quindi si rimettono quando il telefono ricompare)."""
+        pronti, t_lista = set(), 0.0
+        while True:
+            with self.lock:
+                if not self.attivo:
+                    return
+            if not adb_exe():
+                self.adb = {"stato": "assente", "seriale": ""}
+                time.sleep(5)
+                continue
+            r = _adb("devices", timeout=15)
+            righe = [x.split("\t") for x in (r.stdout if r else "").splitlines()[1:] if "\t" in x]
+            disp = {s: st.strip() for s, st in righe}
+            ok = [s for s, st in disp.items() if st == "device"]
+            pronti &= set(ok)
+            if time.time() - t_lista > 10:           # controllo che le regole ci siano ancora
+                t_lista = time.time()
+                for s in list(pronti):
+                    lr = _adb("-s", s, "reverse", "--list")
+                    if not lr or f"tcp:{PORTA_USB}" not in lr.stdout:
+                        pronti.discard(s)
+            for s in ok:
+                if s not in pronti:
+                    a = _adb("-s", s, "reverse", f"tcp:{PORTA_USB}", f"tcp:{PORTA_USB}")
+                    b = _adb("-s", s, "reverse", f"tcp:{PORTA_USB_CTL}", f"tcp:{PORTA_USB_CTL}")
+                    _adb("-s", s, "forward", f"tcp:{PORTA_HTTP_APP}", f"tcp:{PORTA_HTTP_APP}")
+                    if a and b and a.returncode == 0 and b.returncode == 0:
+                        pronti.add(s)
+            if ok:
+                st = {"stato": "collegato" if ok[0] in pronti else "errore", "seriale": ok[0]}
+            elif any(v == "unauthorized" for v in disp.values()):
+                st = {"stato": "non autorizzato", "seriale": ""}
+            elif disp:
+                st = {"stato": "non pronto", "seriale": ""}
+            else:
+                st = {"stato": "nessun telefono", "seriale": ""}
+            with self.lock:
+                self.adb = st
+            time.sleep(2)
+
     def ora_flusso(self):
         """Ora attuale del PC espressa nella scala dei PTS del flusso del telefono (secondi), o None se l'app non
         risponde agli annunci (versione prima della 1.2) o non risponde da più di 10 s. Si usano le misure con
@@ -538,7 +768,7 @@ class Telefono:
             return {"ok": False}
         return {"ok": True, "rtt_ms": round(min(x[1] for x in m) * 1000, 1), "misure": len(m)}
 
-    def _leggi_foto(self, p):
+    def _leggi_foto(self, p, via=""):
         buf = b""
         try:
             while True:
@@ -556,6 +786,7 @@ class Telefono:
                             self.collegamenti += 1
                             self.t_coll = time.time()
                         self.fotogramma, self.t_foto = buf[a:b + 2], time.time()
+                        self.via = via
                     buf = buf[b + 2:]
                 if len(buf) > 4 << 20:
                     buf = b""
@@ -602,6 +833,20 @@ class Telefono:
                 self.bitrate = b.group(1)
             if "Address already in use" in r or "bind" in r.lower() and "fail" in r.lower():
                 self.errore = f"porta {self.conf['porta']} già in uso"
+
+
+def _cmd_ricevitore(ff, ingresso):
+    """ffmpeg del ricevitore (SRT o cavo): stesse uscite, così la registrazione non sa da dove arriva il video."""
+    return [ff, "-hide_banner", "-stats_period", "0.5",
+            # analisi breve del flusso: il collegamento risulta in circa 1 s invece di 5
+            "-probesize", "500000", "-analyzeduration", "1000000", *ingresso,
+            # -muxdelay 0: senza, il muxer MPEG-TS sposta tutti i tempi di 0,7 s (misurato 2026-10-25)
+            # e il PTS iniziale letto dalla registrazione non sarebbe più quello del telefono
+            "-map", "0:v:0", "-c", "copy", "-copyts", "-muxdelay", "0", "-muxpreload", "0",
+            "-f", "mpegts", f"udp://127.0.0.1:{PORTA_RELAY}?pkt_size=1316",
+            "-map", "0:v:0", "-c", "copy", "-copyts", "-muxdelay", "0", "-muxpreload", "0",
+            "-f", "mpegts", f"udp://127.0.0.1:{PORTA_RELAY2}?pkt_size=1316",
+            "-map", "0:v:0", "-vf", "fps=12,scale=960:-2", "-q:v", "6", "-f", "mjpeg", "pipe:1"]
 
 
 TELEFONO = Telefono()

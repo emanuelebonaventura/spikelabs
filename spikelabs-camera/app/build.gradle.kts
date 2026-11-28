@@ -19,8 +19,8 @@ android {
         applicationId = "it.spikelabs.camera"
         minSdk = 34
         targetSdk = 36
-        versionCode = 8
-        versionName = "1.6"
+        versionCode = 9
+        versionName = "1.7"
     }
 
     signingConfigs {
