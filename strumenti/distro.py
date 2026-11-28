@@ -60,6 +60,7 @@ VERSIONI_TENUTE = 10
 BACKUP_TENUTI = 3
 NO_WINDOW = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
 _GH_TOKEN_CACHE = None
+_RAPIDO = False     # controllo all'avvio: tempi brevi, un tentativo, così SpikeLabs non resta fermo ad aspettare la rete
 
 
 # ---------- utilità ----------
@@ -219,6 +220,18 @@ def server_acceso():
         return False
 
 
+def _quando():
+    return time.strftime("%d/%m %H:%M:%S")
+
+
+def esito_ok_se_errore(msg):
+    """Un controllo riuscito toglie l'errore rimasto da un controllo precedente (l'utente 2026-11-28: "ho sempre la
+    scritta connessione timed out anche se ricevo update")."""
+    prec = leggi_json(ESITO_FILE) or {}
+    if prec.get("ok") is False:
+        scrivi_json(ESITO_FILE, {"ok": True, "quando": _quando(), "msg": msg})
+
+
 def mb(n):
     return f"{n / 1e6:.1f} MB" if n >= 1e5 else f"{n / 1e3:.0f} kB"
 
@@ -275,6 +288,8 @@ def _gh_api(path, token="", method="GET", data=None, ctype="application/json", a
         hdr["Content-Type"] = ctype
         hdr["Content-Length"] = str(len(body))
     req = urllib.request.Request(url, data=body, headers=hdr, method=method)
+    if _RAPIDO:
+        timeout = min(timeout, 6)
     try:
         with _OPENER.open(req, timeout=timeout) as r:
             raw = r.read()
@@ -296,6 +311,8 @@ def _gh_download_asset(repo, asset_id, token, dest_path, timeout=300, tentativi=
     if token:
         hdr["Authorization"] = f"Bearer {token}"
     ultimo = None
+    if _RAPIDO:
+        tentativi, timeout = 1, min(timeout, 8)
     for i in range(tentativi):
         try:
             req = urllib.request.Request(url, headers=hdr)
@@ -964,7 +981,9 @@ def aggiorna(repo=None, cartella=None, inst=None, si=False, avvio=False):
     tipo, val = sorgente(repo, cartella)
     inst = trova_installazione(inst)
     def fallisci(msg, silenzioso=False):
-        scrivi_json(ESITO_FILE, {"ok": False, "quando": time.strftime("%H:%M:%S"), "msg": msg})
+        # il controllo silenzioso all'avvio (rete lenta, PC offline) non è un aggiornamento fallito: non si registra
+        if not silenzioso:
+            scrivi_json(ESITO_FILE, {"ok": False, "quando": _quando(), "msg": msg})
         if not silenzioso:
             dom.avvisa("Aggiornamento SpikeLabs", msg, True)
         return 1
@@ -998,6 +1017,7 @@ def aggiorna(repo=None, cartella=None, inst=None, si=False, avvio=False):
         if not man:
             return fallisci(f"Nessuna versione pubblicata su {val}.", silenzioso=avvio)
         if avvio and installato.get("versione", "") >= man["versione"] and not file_mancanti(inst, man):
+            esito_ok_se_errore(f"SpikeLabs è aggiornato alla versione {man['versione']}.")
             return 0
         if server_acceso():
             return fallisci("SpikeLabs è in esecuzione: chiuderlo con ⏻ Esci e ripetere.", silenzioso=avvio)
@@ -1005,6 +1025,7 @@ def aggiorna(repo=None, cartella=None, inst=None, si=False, avvio=False):
         if not copia and not togli:
             scrivi_json(os.path.join(inst, "versione.json"), man)
             salva_config(tipo="github", repo=val, installazione=inst)
+            esito_ok_se_errore(f"SpikeLabs è aggiornato alla versione {man['versione']}.")
             if not avvio:
                 dom.avvisa("Aggiornamento SpikeLabs", f"SpikeLabs è già alla versione {man['versione']}.")
             return 0
@@ -1091,7 +1112,7 @@ def aggiorna(repo=None, cartella=None, inst=None, si=False, avvio=False):
             return fallisci(f"Aggiornamento non riuscito: {e}", silenzioso=False)
         dom.chiudi_progresso()
         salva_config(tipo="github", repo=val, installazione=inst)
-        scrivi_json(ESITO_FILE, {"ok": True, "quando": time.strftime("%H:%M:%S"), "msg": msg})
+        scrivi_json(ESITO_FILE, {"ok": True, "quando": _quando(), "msg": msg})
         dom.avvisa("Aggiornamento SpikeLabs", msg)
         return 0
 
@@ -1227,6 +1248,8 @@ def stato_api(controlla=False, inst=None):
         if tipo == "github":
             rel, man, _ = _gh_ultima_release(out["repo"], tok)
             if man:
+                esito_ok_se_errore(f"Controllo riuscito: ultima versione {man.get('versione', '')}.")
+                out["ultimo_esito"] = leggi_json(ESITO_FILE)
                 copia, togli, mod, _ = da_installare(inst, man, loc)
                 out["remoto"] = {
                     "versione": man.get("versione", ""), "data": man.get("data", ""),
@@ -1283,6 +1306,8 @@ def main(argv):
     if cmd == "aggiorna":
         return aggiorna(opz("--repo"), opz("--cartella"), opz("--installazione"), "--si" in argv)
     if cmd == "avvio":
+        global _RAPIDO
+        _RAPIDO = True
         try:
             inst = trova_installazione()
             if inst:
@@ -1297,7 +1322,7 @@ def main(argv):
     if cmd == "aggiorna-e-riavvia":
         inst = trova_installazione(opz("--installazione")) or QUI
         if not _attendi_chiusura(15.0):
-            scrivi_json(ESITO_FILE, {"ok": False, "quando": time.strftime("%H:%M:%S"), "msg": "Il server non si è chiuso in tempo."})
+            scrivi_json(ESITO_FILE, {"ok": False, "quando": _quando(), "msg": "Il server non si è chiuso in tempo."})
             _riavvia_app(inst)
             return 1
         try:
@@ -1305,9 +1330,9 @@ def main(argv):
             if rc != 0:
                 prec = leggi_json(ESITO_FILE) or {}
                 if prec.get("ok", True):
-                    scrivi_json(ESITO_FILE, {"ok": False, "quando": time.strftime("%H:%M:%S"), "msg": "Aggiornamento non riuscito."})
+                    scrivi_json(ESITO_FILE, {"ok": False, "quando": _quando(), "msg": "Aggiornamento non riuscito."})
         except Exception as e:
-            scrivi_json(ESITO_FILE, {"ok": False, "quando": time.strftime("%H:%M:%S"), "msg": str(e)})
+            scrivi_json(ESITO_FILE, {"ok": False, "quando": _quando(), "msg": str(e)})
         _riavvia_app(inst)
         return 0
     if cmd == "ripristina":
@@ -1316,7 +1341,7 @@ def main(argv):
         inst = trova_installazione(opz("--installazione")) or QUI
         if _attendi_chiusura(15.0):
             rc = ripristina(si=True)
-            scrivi_json(ESITO_FILE, {"ok": rc == 0, "quando": time.strftime("%H:%M:%S"),
+            scrivi_json(ESITO_FILE, {"ok": rc == 0, "quando": _quando(),
                                      "msg": "Versione precedente ripristinata." if rc == 0 else "Ripristino non riuscito."})
         _riavvia_app(inst)
         return 0
