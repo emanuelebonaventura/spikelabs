@@ -64,6 +64,8 @@ LOCALE = os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"),
 CONF = os.path.join(LOCALE, "telefono.json")
 PORTA_RELAY = 9711                   # solo su questo PC (127.0.0.1): la registrazione (copia, senza ricodifica)
 PORTA_RELAY2 = 9713                  # stessa copia per la diretta della Panchina, ricodificata in un processo a parte
+PORTA_ANTEPRIMA = 9717               # terza copia per l'anteprima, fatta da un ffmpeg a parte (può saltare fotogrammi)
+RITARDO_MAX_CAVO = 3.0               # secondi: oltre, sul cavo si butta la coda e si riaggancia da un fotogramma chiave
 PORTA_ANNUNCIO = 9712               # broadcast UDP con cui il PC si fa trovare dall'app
 BUCO_MAX = 600                       # secondi: un buco del flusso fino a 10 minuti resta nel file come tempo
 OROLOGIO_FINESTRA = 60.0             # secondi di risposte dell'app su cui si allineano gli orologi
@@ -249,6 +251,11 @@ class Telefono:
         self.via = ""                # "usb" o "wifi": da dove arrivano i fotogrammi
         self.t_ctl = 0.0             # ultima risposta dell'app sul canale del cavo
         self.adb = {"stato": "", "seriale": ""}
+        self.proc_ant = None
+        self.ritardo = None          # secondi fra ripresa e arrivo dell'ultimo fotogramma (orologio del telefono)
+        self.troppo = 0.0
+        self.riagganci = 0
+        self.t_via = 0.0
         self.conf = self._leggi()
 
     # ---- configurazione (di questo PC: il telefono ricorda la password, quindi resta la stessa)
@@ -309,6 +316,7 @@ class Telefono:
                     "latenza_ms": self.conf["latenza_ms"], "riserva": self.conf.get("riserva", True),
                     "anteprima": bool(self.fotogramma) and time.time() - self.t_foto < 5,
                     "via": self.via if self.collegato() else "", "adb": dict(self.adb),
+                    "ritardo": self.ritardo if self.collegato() else None, "riagganci": self.riagganci,
                     "cavo_ctl": time.time() - self.t_ctl < 5}
 
     def fps(self):
@@ -397,12 +405,16 @@ class Telefono:
                 threading.Thread(target=self._server_usb, args=(PORTA_USB, self._flusso_usb), daemon=True).start()
                 threading.Thread(target=self._server_usb, args=(PORTA_USB_CTL, self._controllo_usb), daemon=True).start()
                 threading.Thread(target=self._giro_adb, daemon=True).start()
+                threading.Thread(target=self._giro_anteprima, daemon=True).start()
         return self.stato()
 
     def disattiva(self):
         with self.lock:
             self.attivo = False
             conns = [self.sock_usb] + list(self.ctl)
+            ant = self.proc_ant
+        if ant is not None and ant.poll() is None:
+            ant.kill()
         for c in conns:
             if c is not None:
                 try:
@@ -436,7 +448,7 @@ class Telefono:
                    "&peer_idle_timeout=1500000")
             cmd = _cmd_ricevitore(ff, ["-nostdin", "-i", url])
             try:
-                p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                p = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
                                      creationflags=NO_WINDOW, bufsize=0)
             except OSError as e:
                 with self.lock:
@@ -446,8 +458,7 @@ class Telefono:
                 self.proc = p
                 self.formato = {}            # si rilegge dal nuovo flusso (il telefono può aver cambiato fps)
                 self.conta = None
-            threading.Thread(target=self._leggi_foto, args=(p, "wifi"), daemon=True).start()
-            self._leggi_stato(p)
+            self._leggi_stato(p, "wifi")
             p.wait()
             with self.lock:
                 self.proc = None
@@ -635,20 +646,26 @@ class Telefono:
                 pass
         c.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         p = subprocess.Popen(_cmd_ricevitore(ff, ["-f", "mpegts", "-i", "pipe:0"]), stdin=subprocess.PIPE,
-                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=NO_WINDOW, bufsize=0)
+                             stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, creationflags=NO_WINDOW, bufsize=0)
         with self.lock:
             self.proc_usb = p
             self.formato = {}
             self.conta = None
             self.log.append(time.strftime("%H:%M:%S ") + "telefono collegato via cavo USB (adb)")
-        threading.Thread(target=self._leggi_foto, args=(p, "usb"), daemon=True).start()
-        threading.Thread(target=self._leggi_stato, args=(p,), daemon=True).start()
+        threading.Thread(target=self._leggi_stato, args=(p, "usb"), daemon=True).start()
+        t_mis = 0.0
         try:
             while True:
                 b = c.recv(1 << 16)
                 if not b:
                     break
                 p.stdin.write(b)
+                if time.time() - t_mis > 0.5:
+                    pts = _pts_video(b)
+                    if pts is not None:
+                        t_mis = time.time()
+                        if self._controlla_ritardo(pts, c):
+                            break
         except (OSError, ValueError):
             pass
         finally:
@@ -667,6 +684,27 @@ class Telefono:
                 if self.proc_usb is p:
                     self.proc_usb = None
                 self.log.append(time.strftime("%H:%M:%S ") + "flusso via cavo USB chiuso")
+
+    def _controlla_ritardo(self, pts, c):
+        """Ritardo d'arrivo = ora del telefono adesso − istante di ripresa del fotogramma appena arrivato. Sul cavo
+        (TCP) niente si scarta: se il PC resta indietro il ritardo cresce. Oltre RITARDO_MAX_CAVO per 2 s si chiude
+        il collegamento: il telefono si ricollega subito e riparte da un fotogramma chiave (circa 1 s di salto)."""
+        ora = self.ora_flusso()
+        if ora is None:
+            return False
+        rit = round(ora - pts, 2)
+        with self.lock:
+            self.ritardo = rit
+            if rit > RITARDO_MAX_CAVO:
+                self.troppo = self.troppo or time.time()
+            else:
+                self.troppo = 0.0
+            if not (self.troppo and time.time() - self.troppo > 2):
+                return False
+            self.troppo = 0.0
+            self.riagganci += 1
+            self.log.append(time.strftime("%H:%M:%S ") + f"cavo: ritardo {rit:.1f} s, coda buttata e flusso riagganciato")
+        return True
 
     def _controllo_usb(self, c, tipo):
         if tipo != "SPIKELABS-CTL":
@@ -768,6 +806,29 @@ class Telefono:
             return {"ok": False}
         return {"ok": True, "rtt_ms": round(min(x[1] for x in m) * 1000, 1), "misure": len(m)}
 
+    def _giro_anteprima(self):
+        """Fotogrammi dell'anteprima da una copia UDP del flusso: se il PC non tiene il passo si perdono
+        fotogrammi dell'anteprima, mai il video della registrazione né il ritardo del cavo."""
+        while True:
+            with self.lock:
+                if not self.attivo:
+                    return
+                ff = self.ff
+            cmd = [ff, "-hide_banner", "-loglevel", "error", "-nostdin", "-probesize", "500000",
+                   "-analyzeduration", "1000000", "-fflags", "nobuffer",
+                   "-i", f"udp://127.0.0.1:{PORTA_ANTEPRIMA}?fifo_size=100000&overrun_nonfatal=1",
+                   "-map", "0:v:0", "-vf", "fps=12,scale=960:-2", "-q:v", "6", "-f", "mjpeg", "pipe:1"]
+            try:
+                p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                     creationflags=NO_WINDOW, bufsize=0)
+            except OSError:
+                return
+            with self.lock:
+                self.proc_ant = p
+            self._leggi_foto(p)
+            p.wait()
+            time.sleep(0.5)
+
     def _leggi_foto(self, p, via=""):
         buf = b""
         try:
@@ -786,14 +847,13 @@ class Telefono:
                             self.collegamenti += 1
                             self.t_coll = time.time()
                         self.fotogramma, self.t_foto = buf[a:b + 2], time.time()
-                        self.via = via
                     buf = buf[b + 2:]
                 if len(buf) > 4 << 20:
                     buf = b""
         except (OSError, ValueError):
             pass
 
-    def _leggi_stato(self, p):
+    def _leggi_stato(self, p, via=""):
         resto = ""
         while True:
             pezzo = p.stderr.read(1024)
@@ -803,9 +863,12 @@ class Telefono:
             resto = righe.pop()
             for r in (x.strip() for x in righe):
                 if r:
-                    self._riga(r)
+                    self._riga(r, via, p)
 
-    def _riga(self, r):
+    def _riga(self, r, via="", p=None):
+        if r.startswith("frame="):
+            with self.lock:
+                self.via, self.t_via = via, time.time()
         with self.lock:
             if not r.startswith("frame="):
                 self.log.append(time.strftime("%H:%M:%S ") + r[:200])
@@ -835,6 +898,22 @@ class Telefono:
                 self.errore = f"porta {self.conf['porta']} già in uso"
 
 
+def _pts_video(b):
+    """PTS (secondi) dell'ultimo inizio di fotogramma nel pezzo di MPEG-TS dell'app (PID video 0x100), o None."""
+    i = b.rfind(b"\x47\x41\x00")             # sincronismo + inizio PES + PID 0x100
+    while i >= 0:
+        if i + 188 <= len(b):
+            k = i + 4
+            if (b[i + 3] >> 4) & 2:                  # campo di adattamento
+                k += 1 + b[i + 4]
+            if b[k:k + 3] == b"\x00\x00\x01" and k + 14 <= len(b) and b[k + 7] & 0x80:
+                q = b[k + 9:k + 14]
+                pts = (((q[0] >> 1) & 7) << 30) | (q[1] << 22) | ((q[2] >> 1) << 15) | (q[3] << 7) | (q[4] >> 1)
+                return pts / 90000.0
+        i = b.rfind(b"\x47\x41\x00", 0, i)
+    return None
+
+
 def _cmd_ricevitore(ff, ingresso):
     """ffmpeg del ricevitore (SRT o cavo): stesse uscite, così la registrazione non sa da dove arriva il video."""
     return [ff, "-hide_banner", "-stats_period", "0.5",
@@ -846,7 +925,8 @@ def _cmd_ricevitore(ff, ingresso):
             "-f", "mpegts", f"udp://127.0.0.1:{PORTA_RELAY}?pkt_size=1316",
             "-map", "0:v:0", "-c", "copy", "-copyts", "-muxdelay", "0", "-muxpreload", "0",
             "-f", "mpegts", f"udp://127.0.0.1:{PORTA_RELAY2}?pkt_size=1316",
-            "-map", "0:v:0", "-vf", "fps=12,scale=960:-2", "-q:v", "6", "-f", "mjpeg", "pipe:1"]
+            "-map", "0:v:0", "-c", "copy", "-copyts", "-muxdelay", "0", "-muxpreload", "0",
+            "-f", "mpegts", f"udp://127.0.0.1:{PORTA_ANTEPRIMA}?pkt_size=1316"]
 
 
 TELEFONO = Telefono()
