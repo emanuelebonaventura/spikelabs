@@ -2471,6 +2471,8 @@ async function leggiRec() {
     toast(`Registrazione in ritardo di ${Math.round(st.arretrato)} s: il PC non regge la codifica. Ridurre il formato (1080p 30 fps) o chiudere altri programmi.`, true);
   }
   if (REC.programmata) { REC.manca = st.manca; REC.inizio = st.inizio; }
+  // stop automatico (ora di fine programmata): il salvataggio del file si vede anche senza la finestra dello stop
+  if (st.chiusura && !chiusuraAperta()) toast(`Salvataggio della registrazione: ${st.chiusura.perc.toLocaleString("it-IT")}% · non chiudere SpikeLabs`);
   if (prima !== REC.on + "|" + REC.programmata + "|" + REC.live) {
     const partita = REC.on && prima.startsWith("false");
     aggiornaRec();
@@ -2766,7 +2768,7 @@ async function fermaRec() {
       : [{ v: "solo", t: "Stop senza collegare" }, { v: "collega", t: "Stop e collega alla partita", primaria: true }]);
   if (!cosa) return;
   let r;
-  try { r = await api("/api/video/cattura", { azione: "ferma" }); } catch (e) { return toast(e.message, true); }
+  try { r = await fermaRegistrazione(); } catch (e) { return toast(e.message, true); }
   REC.on = false; REC.live = false; REC.partita = ""; aggiornaRec();
   if (!r.ok) return toast(r.errore, true);
   if (cosa === "solo") return toast(`Registrazione salvata (${fmtT(r.durata || 0)}), non collegata: ${r.file}`);

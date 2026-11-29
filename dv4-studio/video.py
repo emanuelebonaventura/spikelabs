@@ -415,6 +415,7 @@ class Cattura:
         self.prog = None              # registrazione programmata: {"inizio": ts, "fine": ts|None, "cfg": {...}}
         self.fine_ts = 0.0            # quando fermarsi da sola (durata o ora di fine)
         self.ultima = None            # com'è andata l'ultima registrazione finita da sola
+        self.chiusura = None          # allo stop: copia del .rec.mp4 nel file finale (avanzamento per la pagina)
         self.ff = ""
         self.sorveglia = None
         self._hls = None              # {"dir", "altezza"}: la panchina vuole anche il flusso HLS (lo imposta panchina.py)
@@ -452,6 +453,11 @@ class Cattura:
 
     # ---- stato
     def stato(self):
+        d = self._stato()
+        d["chiusura"] = self.stato_chiusura()
+        return d
+
+    def _stato(self):
         """`secondi` è la posizione dentro il video, non il tempo passato dal clic su
         Registra: la telecamera ci mette un po' ad aprirsi e, se il PC arranca, il video
         resta indietro. È da qui che la rilevazione prende i tempi dei codici."""
@@ -1043,15 +1049,26 @@ class Cattura:
                 p2.kill()
         if not os.path.exists(tmp):
             return {"ok": False, "errore": "File della registrazione non trovato"}
-        # da MP4 frammentato a MP4 normale: nessuna riconversione, solo l'indice in testa
-        r = _esegui([ff, "-hide_banner", "-y", "-i", tmp, "-c", "copy", "-copyinkf", "-movflags", "+faststart", out])
-        if r.returncode != 0 or not os.path.exists(out):
+        # da MP4 frammentato (<nome>.rec.mp4, quello che si scrive durante la registrazione) a MP4 normale:
+        # nessuna riconversione, solo una copia con l'indice. Senza +faststart: spostare l'indice in testa
+        # vuol dire riscrivere tutto il file una seconda volta (misurato su 4 GB: 6,5 s contro 3,3 s; il 28/11
+        # sul portatile 15 GB ≈ 2 minuti senza nessun messaggio). Con l'indice in fondo il video si apre lo
+        # stesso nel browser (richiesta a pezzi) e in DataVolley. L'avanzamento va in stato()["chiusura"].
+        ok = self._chiudi_file(ff, tmp, out)
+        if not ok or not os.path.exists(out):
+            try:
+                if os.path.exists(out):
+                    os.remove(out)
+            except OSError:
+                pass
             os.replace(tmp, out)              # meglio il frammentato che niente
         else:
             try:
                 os.remove(tmp)
             except OSError:
                 pass
+        with self.lock:
+            self.chiusura = None
         d = info(ff, out)
         if self.sorgente == telefono.ID and self.start_flusso is not None:
             # dove comincia il file nell'orologio del telefono: con la copia di riserva si allineano i timecode
@@ -1060,6 +1077,47 @@ class Cattura:
         scarto = (d.get("durata") or 0) - secondi
         return {"ok": True, "file": out, "durata": d.get("durata"), "secondi": round(secondi, 2),
                 "persi": persi, "ripetuti": ripetuti, "risincronizzazioni": risinc, "scarto": round(scarto, 2), "info": d}
+
+    def _chiudi_file(self, ff, tmp, out):
+        """Copia il frammentato nel file finale seguendo i byte scritti (`-progress`): la pagina mostra la barra."""
+        try:
+            totale = os.path.getsize(tmp)
+        except OSError:
+            totale = 0
+        t0 = time.time()
+        with self.lock:
+            self.chiusura = {"file": out, "totale": totale, "fatto": 0, "t0": t0}
+        cmd = [ff, "-hide_banner", "-nostdin", "-nostats", "-loglevel", "error", "-progress", "pipe:1", "-y",
+               "-i", tmp, "-c", "copy", "-copyinkf", out]
+        try:
+            p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                 stdin=subprocess.DEVNULL, creationflags=NO_WINDOW)
+        except OSError:
+            return False
+        for riga in p.stdout:
+            t = riga.decode("ascii", "ignore").strip()
+            if t.startswith("total_size="):
+                try:
+                    fatto = int(t.split("=", 1)[1])
+                except ValueError:
+                    continue
+                with self.lock:
+                    if self.chiusura:
+                        self.chiusura["fatto"] = fatto
+        return p.wait() == 0
+
+    def stato_chiusura(self):
+        with self.lock:
+            c = dict(self.chiusura) if self.chiusura else None
+        if not c:
+            return None
+        tot, fatto = c["totale"] or 0, min(c["fatto"], c["totale"] or c["fatto"])
+        passati = time.time() - c["t0"]
+        perc = fatto / tot if tot else 0.0
+        resta = passati * (1 - perc) / perc if perc > 0.02 else None
+        return {"file": c["file"], "nome": os.path.basename(c["file"]), "totale": tot, "fatto": fatto,
+                "perc": round(perc * 100, 1), "passati": round(passati, 1),
+                "resta": round(resta) if resta is not None else None}
 
     # ---- registrazione programmata (come "Avvia Programmazione" di DV4)
     def programma(self, ff, cfg):

@@ -263,7 +263,7 @@ $("#c-annulla").onclick = async () => {
 $("#c-stop").onclick = async () => {
   $("#c-stop").disabled = true;
   try {
-    const r = await api("/api/video/cattura", { azione: "ferma" });
+    const r = await fermaRegistrazione();
     if (!r.ok) toast(r.errore, true);
     else {
       $("#c-fatto").classList.remove("hidden");

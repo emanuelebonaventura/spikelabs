@@ -3255,7 +3255,8 @@ def esci_stato():
     cat = video.CATTURA.stato()
     lavori = [j.get("messaggio") or j.get("tipo") for k, j in _jobs.items()
               if j.get("stato") == "in corso" and k != "cattura"]
-    return {"registrazione": bool(cat.get("in_corso") or cat.get("in_attesa") or cat.get("programmata")),
+    return {"registrazione": bool(cat.get("in_corso") or cat.get("in_attesa") or cat.get("programmata")
+                                  or cat.get("chiusura")),
             "lavori": lavori, "panchina": bool(PANCHINA.stato().get("attiva"))}
 
 
@@ -3263,6 +3264,8 @@ def esci():
     """Spegne il server dopo aver risposto alla pagina (la chiusura pulita è nel finally di main)."""
     st = esci_stato()
     if st["registrazione"]:
+        if video.CATTURA.stato().get("chiusura"):
+            raise ValueError("Salvataggio della registrazione in corso: attendere la fine prima di uscire")
         raise ValueError("Registrazione in corso o programmata: fermarla prima di uscire")
     threading.Thread(target=lambda: (time.sleep(0.5), SERVER.shutdown()), daemon=True).start()
     return {"ok": True}

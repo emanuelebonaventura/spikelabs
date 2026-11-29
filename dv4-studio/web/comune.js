@@ -561,6 +561,38 @@ const confermaTema = (titolo, testo, si = "Conferma", pericolo = false) =>
   scelta(titolo, testo, [{ v: true, t: si, primaria: true, pericolo }]).then((v) => v === true);
 function chiudiDialog() { $("#dlg").classList.add("hidden"); }
 
+/* Stop della registrazione con la finestra del salvataggio (richiesta dell'utente 2026-11-29: allo stop di una
+ * registrazione da 15 GB "ha perso circa due minuti a convertire un file .rec.mp4 … e non avevo nessun
+ * messaggio"). Durante la registrazione si scrive <nome>.rec.mp4 (MP4 frammentato, resta leggibile anche se il
+ * PC si spegne); allo stop si copia nel file finale (nessuna riconversione) e qui si segue la copia. */
+const chiusuraAperta = () => !!$("#dlg-card .chiusura-rec") && !$("#dlg").classList.contains("hidden");
+function finestraChiusura(c) {
+  const gb = (b) => (b / 1e9).toLocaleString("it-IT", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+  const resta = c.resta == null ? "stima in corso" : c.resta < 60 ? `circa ${Math.max(1, c.resta)} s` : `circa ${Math.round(c.resta / 60)} min`;
+  const html = `<h2>Salvataggio della registrazione</h2>
+    <p class="note">Il file temporaneo della registrazione (.rec.mp4) viene copiato nel file finale, senza riconversione. Non chiudere SpikeLabs.</p>
+    <div style="font-family:'Cascadia Mono',Consolas,monospace;word-break:break-all;margin:6px 0 10px">${esc(c.nome)}</div>
+    <div class="bar" style="width:100%;height:10px"><i style="width:${c.perc}%"></i></div>
+    <div class="small" style="display:flex;justify-content:space-between;margin-top:6px">
+      <span>${c.perc.toLocaleString("it-IT")}% · ${gb(c.fatto)} di ${gb(c.totale)} GB</span><span>${resta}</span></div>`;
+  if (!chiusuraAperta()) dialog(`<div class="chiusura-rec"></div>`);
+  $("#dlg-card .chiusura-rec").innerHTML = html;
+}
+async function fermaRegistrazione() {
+  let finito = false, mostrata = false;
+  const segui = async () => {
+    while (!finito) {
+      await new Promise((ok) => setTimeout(ok, 500));
+      const st = await api("/api/video/cattura").catch(() => null);
+      if (finito) break;
+      if (st && st.chiusura) { finestraChiusura(st.chiusura); mostrata = true; }
+    }
+  };
+  segui();
+  try { return await api("/api/video/cattura", { azione: "ferma" }); }
+  finally { finito = true; if (mostrata && chiusuraAperta()) chiudiDialog(); }
+}
+
 function elencoCodici(lista, max = 40) {
   const cod = lista.map((c) => c.codice);
   return cod.slice(0, max).map((c) => `<span class="pill">${esc(c)}</span>`).join(" ")
