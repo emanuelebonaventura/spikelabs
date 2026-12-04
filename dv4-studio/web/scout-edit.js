@@ -332,6 +332,10 @@ function modificaTempo(i) {
   const ha = row.f[12] !== "" && row.f[12] !== undefined;
   const coll = righeAutoCollegate(i).slice(1);
   const vid = R.dati.video_ok || recQui();
+  // rotazione corretta a mano (non quella automatica dopo il punto né quella del nuovo palleggiatore): si può eliminare
+  const prec = R.P.rows[i - 1];
+  const zMano = /^[*a]z\d$/.test(row.code) && prec && !(RE_PUNTO.test(prec.code) && prec.code[0] === row.code[0])
+    && !new RegExp(`^\\${row.code[0]}P\\d+$`).test(prec.code);
   dialog(`<h2>Timecode</h2>
     <p class="note"><b>${esc(nome)}</b>${row.f[7] ? ` · orario ${esc(row.f[7])}` : ""}</p>
     <div class="form" style="grid-template-columns:1fr"><label>Timecode del video (m:ss, h:mm:ss o secondi)
@@ -341,7 +345,19 @@ function modificaTempo(i) {
     <div class="row-actions" style="margin-top:0">${vid ? `<button id="mt-f12">Timecode dal video (F12)</button><button id="mt-vai" ${ha ? "" : "disabled"}>Vai al timecode</button>` : ""}</div>
     ${coll.length ? `<label class="small" style="display:flex;gap:8px;align-items:center;margin-top:8px"><input type="checkbox" id="mt-ins" checked>
       Applica anche alle righe automatiche seguenti con lo stesso timecode: ${coll.map((k) => esc(R.P.rows[k].code)).join(" · ")}</label>` : ""}
-    <div class="row-actions"><div class="grow"></div><button onclick="chiudiDialog()">Annulla</button><button class="primary" id="mt-ok">Salva</button></div>`);
+    <div class="row-actions">${zMano ? `<button id="mt-del" style="color:var(--bad)">Elimina la rotazione</button>` : ""}
+      ${/^\*\*\d/.test(row.code) ? "" : `<button id="mt-evt">＋ Punto o time-out dopo…</button>`}
+      <div class="grow"></div><button onclick="chiudiDialog()">Annulla</button><button class="primary" id="mt-ok">Salva</button></div>`);
+  if ($("#mt-evt")) $("#mt-evt").onclick = () => { chiudiDialog(); inserisciEvento(i); };
+  if (zMano) $("#mt-del").onclick = () => {
+    chiudiDialog();
+    const set = Number(row.f[8]), chiave = row.f.join(";");
+    modificaPunti(set, "Rotazione eliminata", `Rotazione corretta a mano <code class="cod">${esc(row.code)}</code> eliminata.`, (righe) => {
+      const k = righe.findIndex((x) => x.f.join(";") === chiave);
+      if (k < 0) throw new Error("Riga della rotazione non trovata");
+      righe.splice(k, 1);
+    });
+  };
   const inp = $("#mt-t");
   const sposta = (d) => { const t = leggiTempo(inp.value); inp.value = fmtT(Math.max(0, (t ?? Math.floor(tVideo())) + d)); };
   $("#mt-meno").onclick = () => sposta(-1);
@@ -359,8 +375,242 @@ function modificaTempo(i) {
   inp.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); ok(); } };
   setTimeout(() => { inp.focus(); inp.select(); }, 0);
 }
+/* ================= punti, time-out e rotazioni a mano (l'utente 2026-12-04: "mi devi dare la possibilità di
+ * cambiare qualsiasi cosa dentro la rilevazione, non solo i cambi o i fondamentali, ma un cartellino o ad esempio
+ * un fine punto o un tempo"). Il punto si riassegna, si elimina o si aggiunge dopo un codice; il set si ricalcola. */
+const RE_PUNTO = /^([*a])p(\d+):(\d+)/;
+const altraSq = (t) => (t === "*" ? "a" : "*");
+const nomeSq = (t) => (R.dati.squadre[t] || {}).nome || (t === "*" ? "Casa" : "Ospite");
+const padN = (n) => String(n).padStart(2, "0");
+const copiaRighe = () => R.P.rows.map((r) => ({ code: r.code, f: [...r.f] }));
+/* le righe z scritte dal programma subito dopo un punto (rotazione al cambio palla): si rifanno nel ricalcolo */
+function togliZAuto(rows, set) {
+  return rows.filter((r, i) => !(Number(r.f[8]) === set && /^[*a]z\d$/.test(r.code) && i > 0
+    && RE_PUNTO.test(rows[i - 1].code) && rows[i - 1].code[0] === r.code[0]));
+}
+/* Ricalcolo di un set dalle righe di punto: punteggi, rotazione al cambio palla (righe z), formazione in campo
+ * (campi 14-25) e posizione dei palleggiatori (campi 9-10) di ogni riga; per gli scambi con la riga di punto
+ * segnata _rifai anche le righe $$& e i segni p/s del campo 1. I codici dei fondamentali non cambiano.
+ * Le righe z automatiche vanno tolte prima (togliZAuto). Errore se il set finirebbe in un altro punto. */
+function ricalcolaSetPunti(rows, set) {
+  const target = (R.P.o.punteggio || [25, 15])[set >= 5 ? 1 : 0];
+  const nel = rows.filter((r) => Number(r.f[8]) === set);
+  const lineup = {}, setter = {}, shown = {};
+  for (const r of nel.filter((x) => /LUp$/.test(x.code))) {
+    const m = /^([*a])([Pz])(\d+)/.exec(r.code);
+    if (m[2] === "P") {
+      setter[m[1]] = Number(m[3]);
+      if (m[1] === "*") { lineup["*"] = r.f.slice(14, 20).map(Number); lineup.a = r.f.slice(20, 26).map(Number); }
+    } else shown[m[1]] = m[3];
+  }
+  if (!lineup["*"] || lineup["*"].some((x) => !x) || lineup.a.some((x) => !x)) throw new Error(`Set ${set}: formazioni di inizio set non trovate`);
+  const pos = (t) => lineup[t].indexOf(setter[t]) + 1;
+  // chi batte per primo: la prima battuta del set, se no dalla rotazione dopo il primo punto
+  let serving = null;
+  for (let k = 0; k < nel.length && !serving; k++) {
+    const r = nel[k];
+    if (/^[*a]\d\dS/.test(r.code)) serving = r.code[0];
+    else if (RE_PUNTO.test(r.code)) {
+      const z = nel[k + 1];
+      serving = z && /^[*a]z\d$/.test(z.code) && z.code[0] === r.code[0] ? altraSq(r.code[0]) : r.code[0];
+    }
+  }
+  serving = serving || "*";
+  const fine = rows.some((r) => r.code === `**${set}set`);
+  const ultimoPunto = [...nel].reverse().find((r) => RE_PUNTO.test(r.code));
+  const avvisi = [];
+  let server = serving, finito = null;
+  const score = { "*": 0, a: 0 }, out = [], buf = [];
+  const fissa = (r) => {
+    if (r.f[14] !== "" && r.f[14] !== undefined) for (let j = 0; j < 6; j++) { r.f[14 + j] = String(lineup["*"][j]); r.f[20 + j] = String(lineup.a[j]); }
+    r.f[9] = String(shown["*"] ?? ""); r.f[10] = String(shown.a ?? "");
+  };
+  const flush = () => { out.push(...buf); buf.length = 0; };
+  for (const r of rows) {
+    // fuori dal set, inizio set, e la riga di fine del set prima (ha già il numero del set seguente nel campo 8)
+    if (Number(r.f[8]) !== set || /LUp$/.test(r.code) || /^\*\*\d+set/.test(r.code)) { flush(); out.push(r); continue; }
+    let m;
+    if ((m = RE_PUNTO.exec(r.code))) {
+      const w = m[1], l = altraSq(w);
+      if (finito && !avvisi.length) avvisi.push(`Con questa modifica il set ${set} risulterebbe già finito sul ${finito}, ma dopo ci sono altri punti.`);
+      if (r._rifai) {
+        // scambio da rifare: via le $$& vecchie, segni p/s e $$& come alla chiusura del punto dal vivo
+        for (let k = buf.length - 1; k >= 0; k--) if (/^[*a]\$\$&/.test(buf[k].code)) buf.splice(k, 1);
+        const cod = buf.filter((x) => /^[*a]\d\d[SREABDF]/.test(x.code));
+        const esito = w === server ? "p" : "s", segnati = { [w]: false, [l]: false };
+        let haW = false, haL = false;
+        for (const x of cod) {
+          x.f[1] = "";
+          const c = ScoutEngine.parseNormalized(x.code);
+          const vince = c.team === w && c.eval === "#" && "SAB".includes(c.skill);
+          const perde = c.team === l && (c.eval === "=" || (c.eval === "/" && "AB".includes(c.skill)));
+          if (vince) haW = true;
+          if (perde) haL = true;
+          if ((vince || perde) && !segnati[c.team]) { segnati[c.team] = true; x.f[1] = esito; }
+        }
+        const rif = cod[cod.length - 1] || r;
+        for (const [t, ev, ha] of [[w, "#", haW], [l, "=", haL]]) {
+          if (ha) continue;
+          const f = [...rif.f];
+          f[0] = `${t}$$&H${ev}`; f[1] = esito; f[2] = ""; f[3] = ""; f[4] = ""; f[5] = ""; f[6] = "";
+          const x = { code: f[0], f };
+          fissa(x); buf.push(x);
+        }
+        delete r._rifai;
+      }
+      score[w]++;
+      r.code = r.f[0] = `${w}p${padN(score["*"])}:${padN(score.a)}`;
+      fissa(r); flush(); out.push(r);
+      const over = score[w] >= target && score[w] - score[l] >= 2;
+      // nessuna rotazione solo dopo l'ultimo punto di un set chiuso (come alla fine del set dal vivo)
+      const chiude = r === ultimoPunto && (fine || over);
+      if (w !== serving && !chiude) {
+        const L = lineup[w]; lineup[w] = [...L.slice(1), L[0]];
+        shown[w] = String(pos(w));
+        const f = [...r.f]; f[0] = `${w}z${pos(w)}`; f[1] = ""; f[2] = "";
+        const z = { code: f[0], f }; fissa(z); out.push(z);
+      }
+      serving = server = w;
+      if (over && !finito) finito = `${score["*"]}-${score.a}`;
+      continue;
+    }
+    if ((m = /^([*a])c(\d+):(\d+)/.exec(r.code))) {
+      const t = m[1], o = Number(m[2]), n = Number(m[3]), j = lineup[t].indexOf(o);
+      if (j < 0) throw new Error(`Set ${set}, cambio ${o}→${n}: il ${o} non risulterebbe in campo`);
+      lineup[t][j] = n;
+      if (setter[t] === o) setter[t] = n;
+    } else if ((m = /^([*a])P(\d+)$/.exec(r.code))) setter[m[1]] = Number(m[2]);
+    else if ((m = /^([*a])z(\d)$/.exec(r.code))) {
+      const t = m[1], prec = buf[buf.length - 1] || out[out.length - 1];
+      if (prec && new RegExp(`^\\${t}P\\d+$`).test(prec.code)) {          // posizione del nuovo palleggiatore
+        r.code = r.f[0] = `${t}z${pos(t)}`;
+      } else if (lineup[t].includes(setter[t])) {                         // rotazione corretta a mano
+        for (let k = 0; k < 6 && pos(t) !== Number(m[2]); k++) { const L = lineup[t]; lineup[t] = [...L.slice(1), L[0]]; }
+      }
+      shown[t] = String(Number(/z(\d)/.exec(r.code)[1]));
+    }
+    fissa(r); buf.push(r);
+  }
+  flush();
+  const chiuso = score["*"] !== score.a && Math.max(score["*"], score.a) >= target && Math.abs(score["*"] - score.a) >= 2;
+  if (fine && !chiuso) avvisi.push(`Il set ${set} resta chiuso nel file ma il punteggio finale ${score["*"]}-${score.a} non è un punteggio di fine set.`);
+  if (!fine && finito) avvisi.push(`Il set ${set} risulterebbe finito sul ${finito}.`);
+  return { rows: out, score, avvisi };
+}
+/* applica una modifica ai punti di un set: mod(righe) cambia la copia (dopo togliZAuto); poi conferma e salva */
+async function modificaPunti(set, titolo, descr, mod) {
+  let prima, dopo;
+  try {
+    const base = togliZAuto(copiaRighe(), set);
+    prima = ricalcolaSetPunti(base.map((r) => ({ code: r.code, f: [...r.f] })), set);
+    const righe = togliZAuto(copiaRighe(), set);
+    mod(righe);
+    dopo = ricalcolaSetPunti(righe, set);
+  } catch (e) { return toast(e.message, true); }
+  const orig = new Set(R.P.rows.map((r) => r.f.join(";")));
+  const giaDiverse = prima.rows.filter((r) => Number(r.f[8]) === set && !orig.has(r.f.join(";"))).length;
+  const cambiate = dopo.rows.filter((r) => Number(r.f[8]) === set && !orig.has(r.f.join(";"))).length;
+  const testo = `${descr}<br>Set ${set}: punteggio finale ${prima.score["*"]}-${prima.score.a} → <b>${dopo.score["*"]}-${dopo.score.a}</b>. `
+    + `Si ricalcolano punteggi, rotazioni e formazioni in campo delle righe seguenti del set (${cambiate} righe cambiate); i codici dei fondamentali restano invariati.`
+    + dopo.avvisi.map((a) => `<br><span style="color:var(--warn)">${esc(a)}</span>`).join("")
+    + (giaDiverse ? `<br><span style="color:var(--warn)">Attenzione: ${giaDiverse} righe del set non corrispondevano già al ricalcolo (correzioni a mano di rotazioni o formazioni) e vengono riallineate.</span>` : "");
+  if (!(await scelta(titolo, testo, [{ t: "Applica", v: 1, primaria: true }]))) return;
+  const rally = R.P.rally;
+  R.P.riprendi(dopo.rows.map((r) => r.f));
+  if (set === R.P.set) R.P.rally = rally;
+  R.selRow = null; R.dirty = true; render(); salva(true);
+  toast(`${titolo}: set ${set} ${dopo.score["*"]}-${dopo.score.a}`);
+}
+function codiciScambio(i) {
+  const rows = R.P.rows, out = [];
+  for (let k = i - 1; k >= 0 && !RE_PUNTO.test(rows[k].code) && !/LUp$/.test(rows[k].code) && rows[k].f[8] === rows[i].f[8]; k--)
+    if (/^[*a]\d\d[SREABDF]/.test(rows[k].code)) out.unshift(rows[k].code.replace(/~+$/, ""));
+  return out;
+}
+function modificaPunto(i) {
+  const r = R.P.rows[i], m = RE_PUNTO.exec(r.code), w = m[1], set = Number(r.f[8]);
+  const cod = codiciScambio(i);
+  dialog(`<h2>Punto ${esc(nomeSq(w))} ${+m[2]}–${+m[3]}</h2>
+    <p class="note">Set ${set}${r.f[12] !== "" && r.f[12] !== undefined ? " · timecode " + fmtT(Number(r.f[12])) : ""}${r.f[7] ? " · orario " + esc(r.f[7]) : ""}</p>
+    <p class="small">Codici dello scambio: ${cod.length ? cod.map((c) => `<code class="cod">${esc(c)}</code>`).join(" ") : "nessuno"}</p>
+    <div class="row-actions" style="flex-wrap:wrap">
+      <button id="pt-sw">Assegna il punto a ${esc(nomeSq(altraSq(w)))}</button>
+      <button id="pt-del" style="color:var(--bad)">Elimina il punto</button>
+      <button id="pt-t">Timecode…</button>
+      <button id="pt-evt">＋ Punto o time-out dopo…</button>
+      <div class="grow"></div><button onclick="chiudiDialog()">Chiudi</button></div>
+    <p class="small">Eliminando il punto i codici dello scambio passano allo scambio seguente. Per un punto dimenticato: selezionare l'ultimo codice dello scambio e «＋ Punto o time-out dopo…».</p>`);
+  const segna = (righe) => { const k = righe.findIndex((x) => x.f.join(";") === r.f.join(";")); if (k < 0) throw new Error("Riga del punto non trovata"); return k; };
+  $("#pt-t").onclick = () => modificaTempo(i);
+  $("#pt-evt").onclick = () => { chiudiDialog(); inserisciEvento(i); };
+  $("#pt-sw").onclick = () => { chiudiDialog(); modificaPunti(set, "Punto riassegnato",
+    `Punto ${+m[2]}–${+m[3]} assegnato a <b>${esc(nomeSq(altraSq(w)))}</b> invece che a ${esc(nomeSq(w))}.`,
+    (righe) => { const k = segna(righe); righe[k].code = righe[k].f[0] = altraSq(w) + righe[k].code.slice(1); righe[k]._rifai = true; }); };
+  $("#pt-del").onclick = () => { chiudiDialog(); modificaPunti(set, "Punto eliminato",
+    `Punto ${esc(nomeSq(w))} ${+m[2]}–${+m[3]} eliminato${cod.length ? `: i ${cod.length} codici dello scambio passano allo scambio seguente` : ""}.`,
+    (righe) => {
+      const k = segna(righe);
+      righe.splice(k, 1);
+      const nx = righe.findIndex((x, j) => j >= k && RE_PUNTO.test(x.code) && Number(x.f[8]) === set);
+      if (nx >= 0) righe[nx]._rifai = true;
+      else for (let j = k - 1; j >= 0 && !RE_PUNTO.test(righe[j].code) && !/LUp$/.test(righe[j].code); j--)   // ultimo punto del set in corso
+        if (/^[*a]\$\$&/.test(righe[j].code)) righe.splice(j, 1);
+    }); };
+}
+function modificaTimeout(i) {
+  const r = R.P.rows[i], t = r.code[0];
+  dialog(`<h2>Time-out ${esc(nomeSq(t))}</h2>
+    <p class="note">Set ${esc(r.f[8])}${r.f[12] !== "" && r.f[12] !== undefined ? " · timecode " + fmtT(Number(r.f[12])) : ""}${r.f[7] ? " · orario " + esc(r.f[7]) : ""}</p>
+    <div class="row-actions" style="flex-wrap:wrap">
+      <button id="to-sw">Assegna a ${esc(nomeSq(altraSq(t)))}</button>
+      <button id="to-del" style="color:var(--bad)">Elimina il time-out</button>
+      <button id="to-t">Timecode…</button>
+      <div class="grow"></div><button onclick="chiudiDialog()">Chiudi</button></div>`);
+  const fatto = (msg) => {
+    const rally = R.P.rally, set = Number(r.f[8]);
+    chiudiDialog(); R.P.riprendi(R.P.rows.map((x) => x.f)); if (set === R.P.set) R.P.rally = rally;
+    R.dirty = true; render(); salva(true); toast(msg);
+  };
+  $("#to-t").onclick = () => modificaTempo(i);
+  $("#to-sw").onclick = () => { r.code = r.f[0] = `${altraSq(t)}T`; fatto(`Time-out assegnato a ${nomeSq(altraSq(t))}`); };
+  $("#to-del").onclick = () => { R.P.rows.splice(i, 1); fatto(`Time-out ${nomeSq(t)} eliminato`); };
+}
+/* punto o time-out dimenticati: dopo la riga selezionata */
+async function inserisciEvento(i) {
+  const r = R.P.rows[i];
+  if (!r) return toast("Nessuna riga selezionata", true);
+  const set = Number(r.f[8]);
+  if (/^\*\*\d+set/.test(r.code)) return toast("Selezionare una riga dentro il set", true);
+  const v = await scelta("Inserisci dopo la riga selezionata",
+    `Dopo <code class="cod">${esc(r.code.replace(/~+$/, ""))}</code> (set ${set}${r.f[12] !== "" && r.f[12] !== undefined ? ", " + fmtT(Number(r.f[12])) : ""}). `
+    + `Un punto chiude lo scambio con i codici fino a questa riga; i codici seguenti passano allo scambio dopo.`,
+    [{ t: `Punto ${nomeSq("*")}`, v: "p*" }, { t: `Punto ${nomeSq("a")}`, v: "pa" },
+     { t: `Time-out ${nomeSq("*")}`, v: "T*" }, { t: `Time-out ${nomeSq("a")}`, v: "Ta" }]);
+  if (!v) return;
+  const nuova = (code) => { const f = [...r.f]; f[0] = code; f[1] = ""; f[2] = ""; f[3] = ""; f[4] = ""; f[5] = ""; f[6] = ""; return { code, f }; };
+  if (v[0] === "T") {
+    const rally = R.P.rally;
+    R.P.rows.splice(i + 1, 0, nuova(`${v[1]}T`));
+    R.P.riprendi(R.P.rows.map((x) => x.f)); if (set === R.P.set) R.P.rally = rally;
+    R.dirty = true; render(); salva(true); selectRow(i + 1, true, false);
+    return toast(`Time-out ${nomeSq(v[1])} inserito`);
+  }
+  const t = v[1], chiave = r.f.join(";");
+  modificaPunti(set, "Punto inserito", `Punto <b>${esc(nomeSq(t))}</b> inserito dopo <code class="cod">${esc(r.code.replace(/~+$/, ""))}</code>.`, (righe) => {
+    const k = righe.findIndex((x) => x.f.join(";") === chiave);
+    if (k < 0) throw new Error("Riga selezionata non trovata");
+    const k2 = k;        // dopo una riga di punto la z automatica è già tolta: il punto nuovo va subito dopo
+    const p = nuova(`${t}p00:00`); p._rifai = true;
+    righe.splice(k2 + 1, 0, p);
+    const nx = righe.findIndex((x, j) => j > k2 + 1 && RE_PUNTO.test(x.code) && Number(x.f[8]) === set);
+    if (nx >= 0) righe[nx]._rifai = true;
+  });
+}
 function elimina(i) {
   const r = R.P.rows[i];
+  if (r && RE_PUNTO.test(r.code)) return modificaPunto(i);
+  if (r && /^[*a]T$/.test(r.code)) return modificaTimeout(i);
+  if (r && /^[*a]z\d$/.test(r.code)) return modificaTempo(i);                                 // rotazione a mano: "Elimina"
   if (r && (/^[*a]c\d+:\d+/.test(r.code) || leggiCartellino(r.code))) return modifica(i);   // finestra con "Elimina"
   if (!r || !isCodeRow(r)) return toast("Eliminazione consentita solo per i codici (non punti, rotazioni o cambi)", true);
   // conferma nella pagina (non la finestrella del browser): Invio toglie, Esc lascia stare
@@ -859,6 +1109,8 @@ function modifica(i) {
   const row = R.P.rows[i];
   if (row && /^[*a]c\d+:\d+/.test(row.code)) return modificaCambio(i);
   if (row && leggiCartellino(row.code)) return cartellino(null, i);
+  if (row && RE_PUNTO.test(row.code)) return modificaPunto(i);
+  if (row && /^[*a]T$/.test(row.code)) return modificaTimeout(i);
   if (row && !/^[*a]\d\d[SREABDF]/.test(row.code)) return modificaTempo(i);   // punto, rotazione, $$&, time-out, fine set: solo il timecode
   if (!row || !/^[*a]\d\d[SREABDF]/.test(row.code)) return toast("Si modificano i codici dei fondamentali, i cambi e i cartellini (non punti, rotazioni o $$&)", true);
   const c = ScoutEngine.parseNormalized(row.code);
@@ -911,7 +1163,7 @@ function modifica(i) {
         <div class="small m-riga">Clic: partenza e arrivo · Ctrl+clic: muro · In basso: <span id="m-lati"></span> · <a href="#" id="m-clr" style="color:var(--accent)">Cancella</a></div>
       </div>
     </div>
-    <div class="row-actions"><button id="m-del" style="color:var(--bad)">Elimina il codice</button><button id="m-ins">Inserisci un codice dopo</button><div class="grow"></div><button onclick="chiudiDialog()">Annulla</button><button class="primary" id="m-ok">Salva</button></div>`);
+    <div class="row-actions"><button id="m-del" style="color:var(--bad)">Elimina il codice</button><button id="m-ins">Inserisci un codice dopo</button><button id="m-evt">＋ Punto o time-out dopo…</button><div class="grow"></div><button onclick="chiudiDialog()">Annulla</button><button class="primary" id="m-ok">Salva</button></div>`);
   const $m = (id) => $("#m-" + id);
   const allowed = {};
   const ORDINE = ["team", "player", "skill", "type", "eval", "combo", "target", "start", "end", "sub", "ext", "pl", "spec", "custom"];
@@ -1136,6 +1388,7 @@ function modifica(i) {
   $m("go").onclick = () => { if ($m("time").value !== "") { vaiAlCodice(Number($m("time").value)); video.play(); } };
   $m("del").onclick = () => { chiudiDialog(); elimina(i); };
   $m("ins").onclick = () => { chiudiDialog(); inserisci(i); };
+  $m("evt").onclick = () => { chiudiDialog(); inserisciEvento(i); };
   $m("ok").onclick = () => {
     const bad = ORDINE.filter((id) => $m(id) && $m(id).classList.contains("bad"));
     if (bad.length) return toast("Valori non validi in: " + bad.map((id) => $m(id + "-l").firstChild.textContent).join(", "), true);
