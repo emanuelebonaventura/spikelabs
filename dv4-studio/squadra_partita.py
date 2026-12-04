@@ -199,11 +199,9 @@ def _scrivi(dest, p):
 
 
 def collegati(path):
-    root = path[:-4]
-    for suf in (" - corretto", " - sync"):
-        if root.endswith(suf):
-            root = root[:-len(suf)]
-    return [x for x in (root + ".dvw", root + " - corretto.dvw", root + " - sync.dvw") if os.path.exists(x)]
+    base = percorsi.base_scout(path)
+    root = base[:-4]
+    return [x for x in (base, root + " - corretto.dvw", percorsi.sync_di(base)) if os.path.exists(x)]
 
 
 def applica(path, team, nuova, riassegna=None, prova=False):

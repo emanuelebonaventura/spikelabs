@@ -135,7 +135,7 @@ function disegnaDettaglio() {
     <div class="mo-sez"><h3><span class="n ${x.sync && !syncCorso ? "ok" : ""}">${x.sync && !syncCorso ? "✓" : 3}</span>Sincronizzazione dei timecode</h3>
       ${syncCorso ? `<div class="bar"><i style="width:${job.avanzamento || 0}%"></i></div><p class="mo-nota">${esc(job.messaggio || "")}</p>`
         : job && job.stato === "errore" ? `<p class="mo-nota" style="color:var(--bad)">Errore: ${esc(job.messaggio || "")}</p>` : ""}
-      <p class="mo-nota">${x.sync ? `File sync: ${esc(nome(x.sync))}. La rigenerazione conserva i timecode validati o corretti manualmente.`
+      <p class="mo-nota">${x.sync ? `Timecode stimati dal motore. La rigenerazione conserva i timecode validati o corretti manualmente.`
         : x.posto === "addestramento" ? "Non necessaria per l'addestramento: i timecode dello scout sono già validati." : "Timecode di attacchi e free ball stimati dal modello in <i>&lt;nome&gt; - sync.dvw</i>, accanto allo scout. Lo scout non viene modificato."}</p>
       <div class="mo-az"><span class="small">Timecode battute</span><div class="seg" id="bt">
         <button data-v="auto" class="${btv === "auto" ? "on" : ""}" title="Ogni battuta dello scout controllata nel video: spostate solo le battute con il colpo rilevato con sicurezza in un altro punto; con poche battute visibili nel punto scritto, ricerca di tutte le battute nel video">Automatico</button>

@@ -81,9 +81,9 @@ def load_partite():
     return out
 
 
-def sync_path(dvw):
-    root, ext = os.path.splitext(dvw)
-    return dvw if root.endswith(" - sync") else f"{root} - sync{ext}"
+def sync_path(dvw, crea=False):
+    """File sync della partita: in .spikelabs (percorsi.sync_di), lo stesso che scrive sincronizza.output_path."""
+    return percorsi.sync_di(dvw, crea)
 
 
 def files_of(info):
@@ -332,7 +332,7 @@ def video_for(path):
 def related_files(path):
     """Il file aperto e il suo parente nella STESSA cartella: "<nome>.dvw" (scout) e "<nome> - sync.dvw"
     (versione sincronizzata). Nient'altro: niente file di DV4 Sync o di altre cartelle."""
-    base = path[:-len(" - sync.dvw")] + ".dvw" if path.lower().endswith(" - sync.dvw") else path
+    base = percorsi.base_scout(path) if path.lower().endswith(" - sync.dvw") else path
     out = []
     sp = sync_path(base)
     if os.path.exists(sp):
@@ -375,7 +375,7 @@ def match_payload(name, path):
 
 def save(name, path, changes, revisione):
     """changes: {riga: secondi} — scrive nel file sync (mai nell'originale)."""
-    target = sync_path(path)
+    target = sync_path(path, crea=True)
     if not os.path.exists(target):
         shutil.copyfile(path, target)
     elif not os.path.exists(percorsi.bak(target)):
@@ -442,11 +442,11 @@ def sincronizza_file(path):
     (serve la sua analisi video), poi il risultato si copia accanto al file della stagione come
     "<nome> - sync.dvw", con lo stesso video. Solo se la versione sync non c'è ancora: rigenerarla
     sopra a una esistente perderebbe le correzioni fatte a mano."""
-    base = path[:-len(" - sync.dvw")] + ".dvw" if path.lower().endswith(" - sync.dvw") else path
+    base = percorsi.base_scout(path) if path.lower().endswith(" - sync.dvw") else path
     name = tracker_name(base) or tracker_per_file(base)
     if not name:
         raise ValueError("Analisi video della partita non eseguita")
-    dest = sync_path(base)
+    dest = sync_path(base, crea=True)
     info = load_partite()[name]
     fuori_stagione = os.path.normcase(os.path.abspath(info["dvw"])) == os.path.normcase(os.path.abspath(base))
     if os.path.exists(dest) and not fuori_stagione:
@@ -479,7 +479,7 @@ PASSI = (("persone", "Giocatori"), ("palla", "Palla"), ("segnali", "Movimento"))
 
 
 def _base_dvw(path):
-    return path[:-len(" - sync.dvw")] + ".dvw" if path.lower().endswith(" - sync.dvw") else path
+    return percorsi.base_scout(path) if path.lower().endswith(" - sync.dvw") else path
 
 
 def _amichevole(path):
@@ -1598,13 +1598,11 @@ i campi pieni non bastano, perché quei programmi scrivono M e H fissi su tutti 
 def versioni(path):
     """I file della stessa partita nella stessa cartella: scout, file corretto (Post-scout), file sync (motore e
     revisione). Ogni pagina mostra quale è aperto e lascia scegliere (richiesta dell'utente 2026-10-15)."""
-    root, ext = os.path.splitext(path)
-    for suf in (" - corretto", " - sync"):
-        if root.endswith(suf):
-            root = root[:-len(suf)]
+    base = percorsi.base_scout(path)
+    root, ext = os.path.splitext(base)
     out = []
-    for tipo, etichetta, p in (("scout", "Scout", root + ext), ("corretto", "File corretto", root + " - corretto" + ext),
-                               ("sync", "File sync", root + " - sync" + ext)):
+    for tipo, etichetta, p in (("scout", "Scout", base), ("corretto", "File corretto", root + " - corretto" + ext),
+                               ("sync", "File sync", sync_path(base))):
         if os.path.exists(p):
             out.append({"tipo": tipo, "etichetta": etichetta, "path": p, "file": os.path.basename(p),
                         "modificato": time.strftime("%d/%m/%Y %H:%M", time.localtime(os.path.getmtime(p)))})
@@ -1612,10 +1610,7 @@ def versioni(path):
 
 
 def corretto_path(path):
-    root, ext = os.path.splitext(path)
-    for suf in (" - corretto", " - sync"):
-        if root.endswith(suf):
-            root = root[:-len(suf)]
+    root, ext = os.path.splitext(percorsi.base_scout(path))
     return f"{root} - corretto{ext}"
 
 
@@ -2232,7 +2227,7 @@ def montaggio_sposta(body):
     low = path.lower()
     if not low.endswith((" - corretto.dvw", " - sync.dvw")):
         root = path[:-4]
-        for dest in (root + " - corretto.dvw", root + " - sync.dvw"):
+        for dest in (root + " - corretto.dvw", sync_path(path)):
             if not os.path.exists(dest):
                 continue
             try:

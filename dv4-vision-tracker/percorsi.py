@@ -203,6 +203,11 @@ def accessorio(path, crea=False):
     """Posto di un file accessorio (es. "<dir>/x - sync.stime.json" → "<dir>/.spikelabs/x - sync.stime.json").
     Se c'è solo quello vecchio accanto al .dvw e non si deve scrivere, si legge quello."""
     d, f = os.path.split(path)
+    if os.path.basename(d) == NASCOSTA:                   # già dentro (es. il .stime.json del file sync nascosto)
+        if crea and not os.path.isdir(d):
+            os.makedirs(d, exist_ok=True)
+            _nascondi(d)
+        return path
     nuovo = os.path.join(d, NASCOSTA, f)
     if crea:
         if not os.path.isdir(os.path.join(d, NASCOSTA)):
@@ -212,6 +217,28 @@ def accessorio(path, crea=False):
             os.replace(path, nuovo)                       # si porta dentro il vecchio, così non ne restano due
         return nuovo
     return nuovo if os.path.exists(nuovo) or not os.path.exists(path) else path
+
+
+def base_scout(path):
+    """Lo scout di una versione della partita: "<dir>/<nome> - corretto.dvw" o "<dir>/.spikelabs/<nome> - sync.dvw"
+    → "<dir>/<nome>.dvw"."""
+    d, f = os.path.split(path)
+    if os.path.basename(d) == NASCOSTA:
+        d = os.path.dirname(d)
+    root, ext = os.path.splitext(f)
+    for suf in (" - corretto", " - sync"):
+        if root.endswith(suf):
+            root = root[:-len(suf)]
+    return os.path.join(d, root + (ext or ".dvw"))
+
+
+def sync_di(path, crea=False):
+    """File sync di una partita (stima dei timecode del motore). Serve solo al programma, quindi sta nella cartella
+    nascosta: "<dir>/.spikelabs/<nome> - sync.dvw" (decisione dell'utente 2026-11-29). In lettura vale ancora quello
+    vecchio accanto allo scout; con crea=True quello vecchio si sposta dentro."""
+    b = base_scout(path)
+    root, ext = os.path.splitext(b)
+    return accessorio(root + " - sync" + ext, crea)
 
 
 def bak(path):

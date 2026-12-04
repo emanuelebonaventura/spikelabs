@@ -3,8 +3,9 @@ si crea un casino e non si capisce niente dei file").
 
 Prima: tutti i file accanto, fino a 13 per partita. Dopo:
     scout/<sottocartella dell'utente>/<partita>/
-        &<partita>.dvw, &<partita> - corretto.dvw, &<partita> - sync.dvw, video registrato
-        .spikelabs/   copie .bak e registri (.stime.json, .revisione.json, .correzione.json)
+        &<partita>.dvw, &<partita> - corretto.dvw, video registrato
+        .spikelabs/   file sync (stime del motore, dal 2026-11-29), copie .bak e registri (.stime.json, .revisione.json,
+                      .correzione.json)
 
 Gira all'avvio del server (anche sull'altro PC) e non fa niente se è già tutto in ordine. Il video si sposta solo
 se sta nella stessa cartella dello scout (registrazioni di SpikeLabs): la riga Camera0= dei .dvw si aggiorna, il
@@ -48,6 +49,13 @@ def piano_cartella(d):
     scout = [f for f in file if f.lower().endswith(".dvw") and not f.lower().endswith((" - sync.dvw", " - corretto.dvw"))]
     mosse, video = [], []
     usati = set()
+    # file sync accanto allo scout nella cartella della partita: va in .spikelabs (serve solo al programma)
+    if any(os.path.basename(d) == percorsi.nome_partita(s) for s in scout):
+        for f in file:
+            if f.lower().endswith(" - sync.dvw") and os.path.isfile(os.path.join(d, f)) \
+                    and not os.path.exists(os.path.join(d, percorsi.NASCOSTA, f)):
+                mosse.append((os.path.join(d, f), os.path.join(d, percorsi.NASCOSTA, f)))
+                usati.add(f)
     for s in scout:
         if os.path.basename(d) == percorsi.nome_partita(s):
             continue                                              # già nella cartella della partita
@@ -64,8 +72,10 @@ def piano_cartella(d):
             full = os.path.join(d, f)
             if not os.path.isfile(full):
                 continue
-            if resto in (".dvw", " - sync.dvw", " - corretto.dvw"):
+            if resto in (".dvw", " - corretto.dvw"):
                 mosse.append((full, os.path.join(dest, f)))
+            elif resto == " - sync.dvw":
+                mosse.append((full, os.path.join(nasc, f)))
             elif resto.lower().endswith(".bak") or any(resto.endswith(x) for x in ACCESSORI):
                 if resto.startswith((".", " - sync.", " - corretto.")):
                     mosse.append((full, os.path.join(nasc, f)))
@@ -76,7 +86,7 @@ def piano_cartella(d):
             usati.add(f)
         cam = _camera(os.path.join(d, s))
         if cam and os.path.isfile(cam) and os.path.normcase(os.path.dirname(os.path.abspath(cam))) == os.path.normcase(os.path.abspath(d)):
-            video.append((cam, os.path.join(dest, os.path.basename(cam)), [os.path.join(dest, s), os.path.join(dest, root + " - sync.dvw"),
+            video.append((cam, os.path.join(dest, os.path.basename(cam)), [os.path.join(dest, s), os.path.join(nasc, root + " - sync.dvw"),
                                                                           os.path.join(dest, root + " - corretto.dvw")]))
     return mosse, video
 

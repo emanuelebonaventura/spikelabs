@@ -854,8 +854,10 @@ async function selettoreFile(el, path, onScelta) {
   try { d = await api("/api/versioni?path=" + encodeURIComponent(path)); } catch (e) { el.innerHTML = ""; return; }
   const norm = (x) => String(x || "").toLowerCase().replace(/\//g, "\\");
   const cur = d.versioni.find((v) => norm(v.path) === norm(path));
+  // il file sync serve solo al programma (stime dei timecode): non si propone (l'utente 2026-11-29)
+  const V = d.versioni.filter((v) => v.tipo !== "sync" || v === cur);
   el.classList.add("sel-file");
-  el.innerHTML = `<span class="small">File</span><span class="seg">${d.versioni.map((v) =>
+  el.innerHTML = `<span class="small">File</span><span class="seg">${V.map((v) =>
       `<button data-p="${esc(v.path)}" class="${v === cur ? "on" : ""}" title="${esc(v.file)} · modificato ${esc(v.modificato)}">${esc(v.etichetta)}</button>`).join("")}</span>`
     + `<span class="small sel-file-nome" title="${esc(path)}">${esc(cur ? cur.file : path.split(/[\\/]/).pop())}</span>`;
   el.querySelectorAll("button").forEach((b) => b.onclick = () => { if (!b.classList.contains("on")) onScelta(b.dataset.p); });
@@ -863,9 +865,10 @@ async function selettoreFile(el, path, onScelta) {
 
 /* esito della propagazione delle modifiche dello scout (propaga.py): testo per l'avviso, errori a parte */
 function testoPropagato(pr) {
-  const L = (pr || []).filter((x) => x.errore || x.modificate || x.tolte || x.aggiunte);
+  // il file sync (stime del motore) si aggiorna in silenzio: si dice solo se c'è un errore
+  const L = (pr || []).filter((x) => x.errore || ((x.modificate || x.tolte || x.aggiunte) && !/ - sync\.dvw$/i.test(x.file)));
   if (!L.length) return { testo: "", errore: false };
-  const et = (f) => (/ - corretto\.dvw$/i.test(f) ? "File corretto" : / - sync\.dvw$/i.test(f) ? "File sync" : f);
+  const et = (f) => (/ - corretto\.dvw$/i.test(f) ? "File corretto" : / - sync\.dvw$/i.test(f) ? "stime del motore" : f);
   const err = L.filter((x) => x.errore), nt = L.reduce((s, x) => s + (x.non_trovate || 0), 0);
   return {
     testo: (L.filter((x) => !x.errore).length ? " · riportato in " + L.filter((x) => !x.errore).map((x) => et(x.file)).join(" e ") : "")
@@ -911,13 +914,12 @@ const FileStagione = {
       const base = { data: x.data, ora: x.ora, casa: AliasSq.nome(x.casa), ospite: AliasSq.nome(x.ospite), casaFile: x.casa, ospiteFile: x.ospite, competizione: x.competizione || "", fase: x.fase || "",
         cartella: x.cartella || "", codici: x.codici, con_tempo: x.con_tempo, video_ok: !!x.video_ok, partita: `${x.data}|${x.casa}|${x.ospite}`, gruppo: x.path };
       out.push({ ...base, path: x.path, file: x.file, sync: false, ver: "scout" });
-      if (x.sync) out.push({ ...base, path: x.sync, file: x.sync.split(/[\\/]/).pop(), sync: true, ver: "sync" });
       if (x.corretto) out.push({ ...base, path: x.corretto, file: x.corretto.split(/[\\/]/).pop(), corretto: true, ver: "corretto" });
     }
     const n = (d) => { const m = /(\d+)\/(\d+)\/(\d+)/.exec(d || ""); return m ? +(m[3] + m[2].padStart(2, "0") + m[1].padStart(2, "0")) : 0; };
     return out.sort((a, b) => n(b.data) - n(a.data) || a.casa.localeCompare(b.casa) || a.sync - b.sync);
   },
-  scelta(stagione) { return new Set(store.get("scelta." + stagione, [])); },
+  scelta(stagione) { return new Set(store.get("scelta." + stagione, []).filter((p) => !/ - sync\.dvw$/i.test(p))); },
   salva(stagione, sel) { store.set("scelta." + stagione, [...sel]); },
   /* file selezionati due volte per la stessa partita (stessa data e squadre): i numeri si sommerebbero */
   doppi(files, sel) {
@@ -927,7 +929,7 @@ const FileStagione = {
   },
   /* tabella con i filtri; onChange() a ogni cambio della scelta. video: mostra la colonna video/timecode.
    * Una riga per partita (2026-11-12, l'utente: "combina un casino di file, non si capisce più niente"):
-   * le versioni (File corretto, Scout, File sync) sono pulsanti e se ne usa una per partita; la selezione
+   * le versioni (File corretto, Scout) sono pulsanti e se ne usa una per partita; la selezione
    * resta per file (path). Di partenza il File corretto se c'è, poi lo Scout. */
   tabella(box, files, sel, { video = false, onChange = () => {} } = {}) {
     const st = box._f || (box._f = { squadra: "", comp: "", q: "" });
@@ -1489,3 +1491,33 @@ function anteprimaWebcam(el, cfg) {
   b.onclick = () => (accesa ? spegni() : accendi());
   return { aggiorna: () => (accesa ? accendi() : null), spegni, accesa: () => accesa };
 }
+
+// Valutazioni per fondamentale: tabella standard di DataVolley (manuale DV4 cap. 4.1, p. 54-56, e
+// skill_evaluation_decoder() del pacchetto open source datavolley, stile "default"). Ordine: # + ! − / =.
+const VALUTAZIONI = {
+  S: [["#", "Ace: punto diretto, o ricezione persa al secondo tocco"], ["+", "Positiva: l'avversario attacca, ma non con tutte le soluzioni (ricezione −)"],
+      ["!", "OK: l'avversario attacca senza primo tempo (ricezione !)"], ["-", "Negativa: l'avversario attacca libero (ricezione + o #)"],
+      ["/", "Mezzo punto: ricezione di là o free ball, l'avversario non attacca (ricezione /)"], ["=", "Errore: rete, fuori, fallo di piedi o di rotazione"]],
+  R: [["#", "Perfetta: tutte le soluzioni d'attacco, primo tempo compreso"], ["+", "Positiva: palla dentro i 3 m, attacco possibile ma non con tutte le soluzioni"],
+      ["!", "OK: palla fuori dai 3 m, niente primo tempo"], ["-", "Negativa: attacco limitato, solo palla alta"],
+      ["/", "Ricezione di là: palla nel campo avversario o free ball, nessun attacco"], ["=", "Errore: ace subito, palla persa al secondo tocco o fallo di rotazione"]],
+  A: [["#", "Punto"], ["+", "Positivo: difeso con difficoltà, l'avversario non costruisce un buon contrattacco"],
+      ["!", "Murato e ripreso: muro avversario, palla recuperata in copertura per riattaccare"], ["-", "Negativo: difeso facilmente, l'avversario contrattacca"],
+      ["/", "Murato: muro punto dell'avversario"], ["=", "Errore: rete, fuori, invasione"]],
+  B: [["#", "Muro punto"], ["+", "Positivo: tocco a muro che la propria difesa rigioca"],
+      ["!", "Ripreso dall'avversario: palla murata recuperata in copertura dall'attaccante"], ["-", "Negativo: tocco a muro che la difesa non rigioca bene, palla all'avversario"],
+      ["/", "Invasione: tocco della rete o dell'antenna, invasione"], ["=", "Errore: mani fuori, palla a terra nel proprio campo"]],
+  D: [["#", "Perfetta: attacco costruito anche da palla difficile o pallonetto recuperato"], ["+", "Positiva: difesa che consente di attaccare"],
+      ["!", "Copertura: palla murata ripresa, si può riattaccare"], ["-", "Negativa: palla tenuta in gioco ma nessun attacco organizzato"],
+      ["/", "Difesa di là: palla rimandata direttamente nel campo avversario"], ["=", "Errore: palla non difesa"]],
+  E: [["#", "Perfetta: attaccante senza muro o con muro a 1"], ["+", "Positiva: attacco contro muro a 2 o 3"],
+      ["!", "OK: significato a scelta dello scoutman"], ["-", "Negativa: alzata imprecisa, attacco difficile"],
+      ["/", "Alzata di là: palla nel campo avversario"], ["=", "Errore: rete, fuori, fallo di palleggio, invasione"]],
+  F: [["#", "Perfetta: tutte le soluzioni d'attacco"], ["+", "Positiva: palla dentro i 3 m, attacco possibile"],
+      ["!", "OK: palla fuori dai 3 m, niente primo tempo"], ["-", "Negativa: solo palla alta"],
+      ["/", "Free ball di là: palla nel campo avversario o rimandata in free ball"], ["=", "Errore: palla a terra o fuori"]],
+};
+const VALUTAZIONI_GEN = [["#", "Punto / perfetta"], ["+", "Positiva"], ["!", "OK / copertura (dipende dal fondamentale)"],
+  ["-", "Negativa"], ["/", "Murato, invasione o palla di là (dipende dal fondamentale)"], ["=", "Errore"]];
+function valutazioniDi(sk) { return VALUTAZIONI[sk] || VALUTAZIONI_GEN; }
+function descValutazione(sk, v) { const x = valutazioniDi(sk).find((e) => e[0] === v); return x ? x[1] : ""; }

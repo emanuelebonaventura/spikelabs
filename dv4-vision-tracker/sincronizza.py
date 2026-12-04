@@ -171,9 +171,7 @@ def model_info():
 
 
 def output_path(name):
-    dvw = partite()[name]["dvw"]
-    root, ext = os.path.splitext(dvw)
-    return f"{root} - sync{ext}"
+    return percorsi.sync_di(partite()[name]["dvw"], crea=True)   # in .spikelabs accanto allo scout
 
 
 # soglie del punteggio di sicurezza, rimisurate il 2026-11-26 su 20 partite (3.937 attacchi, senza anticipo,

@@ -1983,7 +1983,7 @@ async function modificaSquadra(team) {
       <tbody id="ms-righe"></tbody></table></div>
     <div class="row-actions" style="margin-top:6px"><button id="ms-add">+ Giocatore</button></div>
     <div id="ms-tolti"></div>
-    <p class="note">Numero di maglia cambiato: rinumerazione di codici, formazioni in campo, cambi, righe del palleggiatore e cartellini della squadra, anche in File corretto e File sync. Scambi di numero (7 ↔ 12) ammessi.</p>
+    <p class="note">Numero di maglia cambiato: rinumerazione di codici, formazioni in campo, cambi, righe del palleggiatore e cartellini della squadra, anche nel File corretto. Scambi di numero (7 ↔ 12) ammessi.</p>
     ${inStagione ? `<label class="ms-chk"><input type="checkbox" id="ms-stag"> Aggiorna anche la squadra ${esc(orig.codice)} nella stagione ${esc(R.nome)}</label>` : ""}
     <p class="note" id="ms-pr"></p>
     <p class="note" id="ms-err" style="color:var(--bad)"></p>
@@ -2145,7 +2145,7 @@ function cgValori(k) {
   if (k === 1 || k === 2) return R.cercaP[0] ? rosa(R.cercaP[0]) : [...rosa("*"), ...rosa("a")];
   if (k === 3) return Object.entries(SKN);
   if (k === 4) return [["H", "alta / float"], ["M", "mezza / jump float"], ["Q", "veloce / salto"], ["T", "tesa"], ["U", "super"], ["N", "fast"], ["O", "altro"]];
-  if (k === 5) return [["#", "punto / perfetta"], ["+", "positiva"], ["!", "ricezione o difesa a metà"], ["-", "negativa"], ["/", "murata / scarsa"], ["=", "errore"]];
+  if (k === 5) return valutazioniDi(fond);
   if (k === 6 || k === 7) return fond === "E" ? (R.dati.chiamate || []).map((c) => [c.codice, c.descrizione || ""])
     : (R.dati.combinazioni || []).map((c) => [c.codice, c.descrizione || ""]);
   if (k === 8) return [["F", "front"], ["C", "centro"], ["B", "back"], ["P", "pipe"], ["S", "palleggiatore"]];

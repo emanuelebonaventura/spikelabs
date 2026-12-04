@@ -220,15 +220,35 @@ $("#f-azzera").onclick = () => {
  * accanto a ognuno quante azioni trova con gli altri filtri. Si ridisegnano a ogni ricerca. */
 function lato(a) { return a.squadraNome === F.squadra ? "propria" : "avversari"; }
 function latoVisibile(a) { return F.chi.size !== 1 || F.chi.has(lato(a)); }
+/* Quanti spezzoni avrebbe il montaggio con solo quel valore scelto (l'utente 2026-12-04: "questi valori non corrispondono
+ * mai agli spezzoni esportati"): prima contava le azioni del solo blocco in modifica; ora come calcola(), cioè tutti
+ * i blocchi (giocatori e palleggiatore valgono per tutti, le combinazioni solo per il blocco in modifica) e senza
+ * gli spezzoni identici, che nel montaggio compaiono una volta sola. */
+function contaOpzione(key, valoreDi) {
+  const n = new Map(), visti = new Set(), suTutti = key === "giocatore" || key === "pall";   // = F_SQUADRA
+  M.B.forEach((_, i) => {
+    const cfg = cfgDi(i), salta = cfg === null || suTutti ? key : undefined;
+    conCfg(cfg, () => {
+      for (const a of M.azioni) {
+        const v = valoreDi(a);
+        if (!v || !passa(a, salta)) continue;
+        const t = tempi(a), k = `${v}|${a.path}|${t.inizio}|${t.fine}`;
+        if (visti.has(k)) continue;
+        visti.add(k);
+        n.set(v, (n.get(v) || 0) + 1);
+      }
+    });
+  });
+  return n;
+}
 function opzioni(box, key, valoreDi, nomeDi) {
-  const n = new Map(), nomi = new Map();
+  const n = contaOpzione(key, valoreDi), nomi = new Map();
   for (const a of M.azioni) {
     if (!latoVisibile(a)) continue;
     const v = valoreDi(a);
     if (!v) continue;
     if (!nomi.has(v)) nomi.set(v, nomeDi(a, v));
     if (!n.has(v)) n.set(v, 0);
-    if (passa(a, key)) n.set(v, n.get(v) + 1);
   }
   for (const v of [...F[key]]) if (!nomi.has(v)) F[key].delete(v);   // dell'altra squadra o non più nelle partite
   const ord = [...nomi].sort((x, y) => x[1].g.localeCompare(y[1].g) || x[1].ord - y[1].ord || x[1].t.localeCompare(y[1].t));

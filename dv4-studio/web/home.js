@@ -214,7 +214,7 @@ function disegnaAV(s) {
   const job = s.lavoro && s.lavoro.tipo === "sincronizzazione" ? s.lavoro : null;
   const syncTxt = job && job.stato === "in corso" ? `<div class="bar"><i style="width:${job.avanzamento || 0}%"></i></div><span class="small">${esc(job.messaggio || "")}</span>`
     : job && job.stato === "errore" ? `<span class="small">Errore: ${esc(job.messaggio || "")}</span>`
-      : s.sync ? `<span class="small">File sync presente${s.nel_motore ? " · la rigenerazione conserva i timecode validati o corretti manualmente" : ""}</span>`
+      : s.sync ? `<span class="small">Timecode stimati dal motore${s.nel_motore ? " · la rigenerazione conserva i timecode validati o corretti manualmente" : ""}</span>`
         : `<span class="small">${s.analizzata ? "Pronto per la generazione" : "Disponibile dopo l'analisi"}</span>`;
   const cc = AV.cambio !== undefined ? AV.cambio : s.cambio_campo;
   const ccv = cc === true ? "si" : cc === false ? "no" : "auto";
@@ -297,7 +297,7 @@ function menu(e, x) {
   const voci = [["Rilevazione", () => rileva(x.path)],
     ["Post-scout: correzione e timecode", () => rivedi(x.path)],
     ["Tabellino della partita", () => { location.href = "/tabellino?path=" + encodeURIComponent(x.path); }],
-    ["Montaggio video delle azioni", () => { location.href = "/montaggi?path=" + encodeURIComponent(x.sync || x.path); }, !x.video_ok || !x.con_tempo],
+    ["Montaggio video delle azioni", () => { location.href = "/montaggi?path=" + encodeURIComponent(x.corretto || x.path); }, !x.video_ok || !x.con_tempo],
     ["Apri la cartella del file", () => api("/api/apri-cartella", { path: x.path })]];
   voci.push([x.completata ? "Rimuovi il segno «Completata»" : "Segna come completata", async () => {
     try {

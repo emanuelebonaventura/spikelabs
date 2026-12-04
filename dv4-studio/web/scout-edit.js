@@ -527,7 +527,7 @@ function asgFine() {
   input.focus();
 }
 function asgVai(i) {
-  R.asg.i = i;
+  R.asg.i = i; R.asg.sq = R.P.rows[i].code[0];            // squadra a cui si assegna: di partenza quella del codice
   input.value = ""; R.tokTimes = []; R.tokTv = []; R.lastTokens = 0;
   selectRow(i, false, false); evidenzia(i);
   // le altezze delle righe fuori vista sono stime (content-visibility): se a impaginazione finita è scivolata, si rimette
@@ -567,29 +567,43 @@ function asgProposta(i) {
 }
 function asgBar() {
   const A = R.asg, rows = R.P.rows, r = rows[A.i], c = ScoutEngine.parseNormalized(r.code);
-  const rosa = (R.dati.squadre[c.team] || {}).giocatori || [];
+  const sq = A.sq || c.team, cambia = sq !== c.team;
+  const rosa = (R.dati.squadre[sq] || {}).giocatori || [];
   const cogn = (n) => (rosa.find((g) => g.numero === n) || {}).cognome || "";
-  const base = c.team === "*" ? 14 : 20, prop = asgProposta(A.i);
+  const base = sq === "*" ? 14 : 20, prop = cambia ? 0 : asgProposta(A.i);
   A.prop = prop;
   // in campo in quel momento e liberi, in ordine di numero
   const voci = [1, 2, 3, 4, 5, 6].map((p) => [Number(r.f[base + p - 1]) || 0, "P" + p]).filter(([n]) => n);
-  R.P.liberi(c.team).forEach((n) => { if (!voci.some(([x]) => x === n)) voci.push([n, "L"]); });
+  R.P.liberi(sq).forEach((n) => { if (!voci.some(([x]) => x === n)) voci.push([n, "L"]); });
+  const nomeSq = (t) => (R.dati.squadre[t] || {}).nome || (t === "*" ? "Casa" : "Ospite");
   voci.sort((a, b) => a[0] - b[0]);
   let k = A.i - 1;
   while (k >= 0 && !isCodeRow(rows[k])) k--;
   const prec = k >= 0 && rows[k].f[8] === r.f[8] ? rows[k].code.replace(/~+$/, "") : "";
   const n = asgElenco().length, u = A.storia[A.storia.length - 1];
   $("#ins-bar").innerHTML = `<div class="asg"><div class="asg-r"><b>Assegnazione giocatore · ${n} da assegnare</b><code>${esc(r.code.replace(/~+$/, ""))}</code>`
-    + `<span>${esc(SKN[c.skill] || "")} · ${esc((R.dati.squadre[c.team] || {}).nome || "")} · set ${esc(r.f[8])}${prec ? ` · dopo <code>${esc(prec)}</code>` : ""}</span>`
+    + `<span>${esc(SKN[c.skill] || "")} · set ${esc(r.f[8])}${prec ? ` · dopo <code>${esc(prec)}</code>` : ""}</span>`
+    + `<span class="asg-sq" title="Squadra che ha toccato la palla (Tab)">Squadra ${["*", "a"].map((t) => `<button data-sq="${t}" class="${t === sq ? "on" : ""}">${esc(nomeSq(t))}</button>`).join("")}</span>`
+    + (cambia ? `<span class="asg-cambio">Squadra del codice: ${esc(nomeSq(c.team))} → ${esc(nomeSq(sq))}</span>` : "")
     + `<span class="asg-dur">Spezzone <button id="asg-dm" title="Spezzone più corto">−</button><b>${asgDurata()} s</b><button id="asg-dp" title="Spezzone più lungo">+</button></span>`
     + `<button class="ghost" id="asg-x">Esci</button></div>`
     + `<div class="asg-g">${voci.map(([g, p]) => `<button class="asg-c${g === prop ? " on" : ""}" data-n="${g}"><i>${p}</i><b>${g}</b>${esc(cogn(g))}</button>`).join("")}</div>`
-    + `<div class="asg-r small"><span><kbd>Invio</kbd> ${prop ? `assegna (vuoto: ${prop})` : "assegna"} · <kbd>7B</kbd> <kbd>7B+</kbd> muro sull'attacco (corregge quello esistente) · <kbd>↓</kbd> <kbd>↑</kbd> altro 00 · <kbd>R</kbd> riproduci · <kbd>Canc</kbd> elimina · <kbd>Esc</kbd> esci</span>`
+    + `<div class="asg-r small"><span><kbd>Invio</kbd> ${prop ? `assegna (vuoto: ${prop})` : "assegna"} · <kbd>Tab</kbd> squadra · <kbd>12/</kbd> numero e valutazione · <kbd>7B</kbd> <kbd>7B+</kbd> muro sull'attacco (corregge quello esistente) · <kbd>↓</kbd> <kbd>↑</kbd> altro 00 · <kbd>R</kbd> riproduci · <kbd>Canc</kbd> elimina · <kbd>Esc</kbd> esci</span>`
     + (u ? `<span class="asg-u">Ultimo: <code>${esc(rows[u.i].code.replace(/~+$/, ""))}</code> <kbd>Ctrl+Z</kbd> annulla</span>` : "") + `</div></div>`;
   $("#asg-x").onclick = () => asgFine();
   $("#asg-dm").onclick = () => asgCambiaDurata(-1);
   $("#asg-dp").onclick = () => asgCambiaDurata(1);
   $$("#ins-bar .asg-c").forEach((b) => b.onclick = () => asgAssegna(Number(b.dataset.n)));
+  $$("#ins-bar .asg-sq button").forEach((b) => b.onclick = () => asgSquadra(b.dataset.sq));
+}
+/* Squadra del codice da assegnare (richiesta dell'utente 2026-11-29: dopo un A− con muro + la difesa automatica
+ * degli avversari a volte è in realtà una D/ della squadra che ha attaccato): cambia i giocatori proposti, e
+ * all'assegnazione il codice passa all'altra squadra. */
+function asgSquadra(t) {
+  if (!R.asg) return;
+  R.asg.sq = t || (R.asg.sq === "*" ? "a" : "*");
+  asgBar(); asgAnteprima();
+  input.focus({ preventScroll: true });
 }
 /* Muro dimenticato dal vivo (richiesta dell'utente 2026-11-01): "7B" o "7B+" nel quadro lo inserisce dopo l'attacco
  * dello scambio, prima delle difese, e si resta sullo stesso 00. Misurato su 12 partite (1.002 muri): stesso timecode
@@ -679,28 +693,39 @@ function asgAnteprima() {
       + `<span class="ch ${[2, 3, 4].includes(pos) ? "" : "warn"}">${vecchio ? "" : "Muro "}${n} ${esc(g.cognome)} ${esc(evMostra)}</span>` + ([2, 3, 4].includes(pos) ? "" : `<span class="w">⚠ non in prima linea in quel momento</span>`);
     return;
   }
-  const m = /^[*a]?(\d{1,2})$/.exec(input.value.trim());
+  const m = RE_ASG.exec(input.value.trim());
   if (!m) { $("#preview").innerHTML = ""; return; }
-  const r = R.P.rows[R.asg.i], n = Number(m[1]), t = r.code[0], base = t === "*" ? 14 : 20;
+  const r = R.P.rows[R.asg.i], n = Number(m[2]), t = m[1] ? m[1].toLowerCase() : R.asg.sq, base = t === "*" ? 14 : 20;
   const g = ((R.dati.squadre[t] || {}).giocatori || []).find((x) => x.numero === n);
   const campo = r.f.slice(base, base + 6).map(Number).includes(n) || R.P.liberi(t).includes(n);
-  $("#preview").innerHTML = !g ? `<span class="w">⚠ Il ${n} non è nella rosa</span>`
-    : `<span class="ch ${campo ? "" : "warn"}">${n} ${esc(g.cognome)}</span>` + (campo ? "" : `<span class="w">⚠ non in campo in quel momento</span>`);
+  const nuovo = t !== r.code[0] ? `<span class="small">${esc((R.dati.squadre[t] || {}).nome || "")}</span>` : "";
+  $("#preview").innerHTML = !g ? `<span class="w">⚠ Il ${n} non è nella rosa di ${esc((R.dati.squadre[t] || {}).nome || "")}</span>`
+    : nuovo + `<span class="ch ${campo ? "" : "warn"}">${n} ${esc(g.cognome)}${m[3] ? " " + esc(m[3]) : ""}</span>` + (campo ? "" : `<span class="w">⚠ non in campo in quel momento</span>`);
 }
+// numero di maglia, con prefisso della squadra facoltativo (a12 = ospite) e valutazione facoltativa (12/)
+const RE_ASG = /^([*a]?)(\d{1,2})([=\-/+#!]?)$/i;
 function asgConferma() {
-  const txt = input.value.trim(), m = /^([*a]?)(\d{1,2})$/i.exec(txt), mu = RE_MURO.exec(txt);
+  const txt = input.value.trim(), m = RE_ASG.exec(txt), mu = RE_MURO.exec(txt);
   if (mu) return mu[2] ? asgMuro(Number(mu[2]), mu[3], mu[1]) : toast("Muro: numero di maglia obbligatorio (es. 7B)", true);
   if (!txt && R.asg.prop) return asgAssegna(R.asg.prop);
   if (!m) return toast("Numero di maglia obbligatorio", true);
-  if (m[1] && m[1].toLowerCase() !== R.P.rows[R.asg.i].code[0]) return toast(`Il codice è di ${(R.dati.squadre[R.P.rows[R.asg.i].code[0]] || {}).nome || ""}: scrivere il numero senza prefisso`, true);
-  asgAssegna(Number(m[2]));
+  asgAssegna(Number(m[2]), m[1] ? m[1].toLowerCase() : null, m[3] || "");
 }
-function asgAssegna(n) {
-  const i = R.asg.i, r = R.P.rows[i], t = r.code[0];
+function asgAssegna(n, squadra, ev) {
+  const i = R.asg.i, r = R.P.rows[i], t = squadra || R.asg.sq || r.code[0];
   if (!((R.dati.squadre[t] || {}).giocatori || []).some((g) => g.numero === n)) return toast(`Il ${n} non è nella rosa di ${(R.dati.squadre[t] || {}).nome || ""}`, true);
-  R.asg.storia.push({ i, code: r.code });
+  R.asg.storia.push({ i, code: r.code, coords: [r.f[4], r.f[5], r.f[6]] });
   const x = ScoutEngine.parseNormalized(r.code);
+  if (t !== x.team) {
+    // le zone della difesa automatica sono quelle dell'attacco avversario: per l'altra squadra non valgono
+    const q = asgAttacco(i);
+    if (q && x.start === q.at.start && x.end === q.at.end) {
+      x.start = ""; x.end = ""; x.sub = ""; r.f[4] = ""; r.f[5] = ""; r.f[6] = "";
+    }
+    x.team = t;
+  }
   x.player = n;
+  if (ev) x.eval = ev;
   r.code = r.f[0] = ScoutEngine.toString(x);
   asgRiga(i); salva(true);
   asgSeguente(i, 1);
@@ -734,6 +759,7 @@ function asgAnnulla() {
   }
   const r = R.P.rows[u.i];
   r.code = r.f[0] = u.code;
+  if (u.coords) [r.f[4], r.f[5], r.f[6]] = u.coords;
   asgRiga(u.i); salva(true);
   if (u.resta) return asgResta();                // muro corretto: si resta sul 00 di prima
   asgVai(u.i);
@@ -750,6 +776,7 @@ function asgTasto(e, dentro) {
   if (e.key === "Enter" && !e.ctrlKey && (dentro || !document.activeElement || document.activeElement.id !== "codes")) { e.preventDefault(); asgConferma(); return true; }
   if (e.ctrlKey || e.altKey || e.metaKey) return false;
   if (!dentro) { if (/^\d$/.test(e.key)) input.focus(); return false; }
+  if (e.key === "Tab" && !e.shiftKey) { e.preventDefault(); asgSquadra(); return true; }
   if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); asgSeguente(R.asg.i, e.key === "ArrowDown" ? 1 : -1); return true; }
   if (e.key.length !== 1 || /^\d$/.test(e.key)) return false;
   if (/^[bBaA*]$/.test(e.key) || "=-/+#!a*".includes(Tasti.carattere(e) || "~")) return false;   // muro: 7B+, a7B
@@ -905,6 +932,7 @@ function modifica(i) {
     el.classList.toggle("bad", k === null);
     const hit = k ? (allowed[id] || []).find(([x]) => String(x) === k) : null;
     d.textContent = el.disabled ? "" : hit ? hit[1] : k === null ? "non valido" : "";
+    d.title = d.textContent;                                // testo intero se la colonna lo taglia
   };
   const setVal = (id, v) => { $m(id).value = v ?? ""; desc(id); };
   /* Menu dei campi ibridi (al posto della tendina del browser, che con un valore già scritto mostrava
@@ -960,7 +988,7 @@ function modifica(i) {
   setList("team", [["*", R.dati.squadre["*"].nome], ["a", R.dati.squadre.a.nome]]);
   setList("skill", Object.entries(SKN));
   setList("type", [["H", "alta / float"], ["M", "mezza / jump float"], ["Q", "veloce / salto"], ["T", "tesa"], ["U", "super"], ["N", "fast"], ["O", "altro"]]);
-  setList("eval", [["#", "punto / perfetta"], ["+", "positiva"], ["!", "media"], ["-", "negativa"], ["/", "murato / molto scadente"], ["=", "errore"]]);
+  setList("eval", valutazioniDi(c.skill));                 // il significato cambia col fondamentale
   setList("target", [["F", "front"], ["B", "back"], ["C", "centro"], ["P", "pipe"], ["S", "palleggiatore"]]);
   const ZONE = [1, 2, 3, 4, 5, 6, 7, 8, 9].map((z) => [String(z), "zona " + z]);
   setList("start", ZONE); setList("end", ZONE);
@@ -977,6 +1005,7 @@ function modifica(i) {
   const fillDep = () => {
     const sk = val("skill") || c.skill, ev = val("eval");
     const isA = sk === "A", isE = sk === "E";
+    setList("eval", valutazioniDi(sk)); desc("eval");
     $m("combo-l").firstChild.textContent = isE ? "Chiamata" : "Combinazione";
     const list = isE ? (R.dati.chiamate || []).map((k) => [k.codice, k.descrizione]) : isA ? (R.dati.combinazioni || []).map((k) => [k.codice, k.descrizione]) : [];
     setList("combo", list); enable("combo", isA || isE); if (isA || isE) setVal("combo", keyOf("combo", $m("combo").value) === null ? "" : $m("combo").value || c.combo);

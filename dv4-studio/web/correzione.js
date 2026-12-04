@@ -295,7 +295,7 @@ async function apri(path) {
   const nf = (x) => esc((x || "").split(/[\\/]/).pop());
   $("#dove").innerHTML = (d.esiste ? `Aperto: <b>File corretto</b> · ${nf(d.aperto)}<br>Origine: Scout · ${nf(d.path)}`
     : `Aperto: <b>Scout</b> · ${nf(d.path)}<br>Salvataggio in: <b>File corretto</b> · ${nf(d.salva_in)} <span class="crea">(creato al primo salvataggio)</span>`)
-    + `<br>Timecode B: ${C.motore ? "File sync · " + nf(C.motore.file) : "nessun file sync"}`
+    + `<br>Timecode B: ${C.motore ? "stima del motore" : "nessuna stima del motore"}`
     + `<br>Proposte da ${C.mod.file} partite (stagione e addestramento)`;
   if (!C.combo.size) toast("La partita non è in una stagione con combinazioni: le proposte non sono disponibili", true);
   C.squadra = store.get("cr.squadra." + d.path, "tutte");
@@ -460,7 +460,7 @@ function automaticiScaduti() {
     delete r.t; delete r.t0;
     n++;
   }
-  if (n) { sporca(); toast(`${n} timecode automatici di un file sync precedente riportati allo scout: da validare con la stima attuale`); }
+  if (n) { sporca(); toast(`${n} timecode automatici di una stima precedente del motore riportati allo scout: da validare con la stima attuale`); }
   return n;
 }
 function disegnaPrepara() {
@@ -1111,7 +1111,7 @@ function disegnaRiepilogo() {
   const nb = A.filter(vuoleBase), nbE = nb.filter((a) => a.e);
   const dub = A.filter(daDecidereT), dubOk = dub.filter((a) => (C.reg.A[a.n] || {}).t).length;
   const mot = C.motoreOk ? `<div class="rr"><span>Tempi motore</span><span>${dub.length ? `<span class="${dubOk === dub.length ? "ok" : "warn"}">${dubOk} / ${dub.length}</span> distanti ${SOGLIA_AB} s o più` : `<span class="ok">tutti entro ${SOGLIA_AB} s dallo scout</span>`}</span></div>`
-    : `<div class="rr"><span>Tempi motore</span><span class="small">${C.motore ? "file sync con attacchi diversi" : "Partite → Analisi video → Sincronizza"}</span></div>`;
+    : `<div class="rr"><span>Tempi motore</span><span class="small">${C.motore ? "stima del motore con attacchi diversi: rigenerare" : "Partite → Analisi video → Sincronizza"}</span></div>`;
   $("#riepilogo").innerHTML = `
     <div class="rr"><span>Timecode</span><span><span class="${ct === nc.length ? "ok" : "warn"}">${ct} / ${nc.length}</span>${fo.length ? ` · <a id="r-fo">${fo.length} fuori ordine</a>` : ""}</span></div>${C.pass === "A" ? mot : ""}
     <div class="rr"><span>Alzate</span><span class="${alz === conAlz.length ? "ok" : "warn"}">${alz} / ${conAlz.length} attacchi</span>${A.length > conAlz.length ? ` <span class="small">· ${A.length - conAlz.length} PR senza alzata</span>` : ""}</div>
@@ -1185,7 +1185,7 @@ function disegnaAzione() {
   const sez = (tit, val, stato, corpo, cls = "") => `<div class="cr-pr ${cls}"><div class="cr-pt"><span class="tt">${tit}</span>${val ? `<span class="vl">${val}</span>` : ""}${stato || ""}</div>${corpo ? `<div class="vv">${corpo}</div>` : ""}</div>`;
   // scheda su una riga sola: titolo, pulsanti, stato
   const riga = (tit, corpo, stato = "") => `<div class="cr-pr cr-pr1"><div class="cr-pt"><span class="tt">${tit}</span><div class="cr-in">${corpo}</div>${stato}</div></div>`;
-  let h = riga("Valutazione", VAL.map((v) => `<button data-val="${esc(v)}" class="${c.eval === v ? "on" : ""}" title="Valutazione ${esc(v)}"><b>${esc(v)}</b></button>`).join(""));
+  let h = riga("Valutazione", VAL.map((v) => `<button data-val="${esc(v)}" class="${c.eval === v ? "on" : ""}" title="${esc(v)} · ${esc(descValutazione(c.skill, v))}"><b>${esc(v)}</b></button>`).join(""));
   {
     const a = it;
     if (C.campi.t || daDecidereT(a)) {

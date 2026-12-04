@@ -259,7 +259,7 @@ def dopo_salvataggio(path, vecchie, delta_tempi=False):
     nuove = righe(path)
     root = path[:-4]
     out = []
-    for dest, reg in ((root + " - corretto.dvw", percorsi.accessorio(root + " - corretto.correzione.json")), (root + " - sync.dvw", None)):
+    for dest, reg in ((root + " - corretto.dvw", percorsi.accessorio(root + " - corretto.correzione.json")), (percorsi.sync_di(path), None)):
         try:
             r = propaga(vecchie, nuove, dest, reg, delta_tempi)
         except Exception as e:                                  # noqa: BLE001 — lo scout è già salvato: si segnala
