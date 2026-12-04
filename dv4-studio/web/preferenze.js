@@ -136,10 +136,11 @@ function disegnaAggiornamenti() {
       <div class="pf-r">
         <div class="pf-l">
           <b>Verifica automatica e rilascio</b>
-          <span class="small">Prima di pubblicare esegue i test di sintassi e i test automatici: se qualcosa fallisce blocca il rilascio. Include programma, modelli, tasti, impostazioni, preferenze e squadre/rose delle stagioni (mai partite o video), caricando solo i file cambiati (~1,3 MB).</span>
+          <span class="small">Prima di pubblicare esegue i test di sintassi e i test automatici: se qualcosa fallisce blocca il rilascio. Include programma, modelli, tasti, impostazioni, preferenze e squadre/rose delle stagioni (mai partite o video), caricando solo i file cambiati. Il pacchetto di installazione completo (release «installazione») si rifà da solo quando cambiano i file pesanti (modelli, cloudflared, app del telefono).</span>
         </div>
         <div class="pf-c" style="gap:8px;flex-wrap:wrap">
           <input type="text" class="pf-txt" id="agg-nota" placeholder="Nota per l'altro PC (facoltativa)" value="${esc(PF.aggNota || "")}">
+          <label class="small" title="Ricarica il pacchetto di installazione completo (~90 MB) anche se i file pesanti non sono cambiati"><input type="checkbox" id="agg-completo"> rigenera il pacchetto di installazione</label>
           <button id="agg-test">Solo verifica</button>
           <button class="primary" id="agg-pub" ${lav.stato === "in corso" ? "disabled" : ""}>${lav.stato === "in corso" ? "Pubblicazione…" : "Verifica e pubblica"}</button>
         </div>
@@ -208,7 +209,7 @@ function disegnaAggiornamenti() {
   };
   $("#agg-pub").onclick = async () => {
     try {
-      const r = await api("/api/aggiornamenti/pubblica", { nota: ($("#agg-nota").value || "").trim() });
+      const r = await api("/api/aggiornamenti/pubblica", { nota: ($("#agg-nota").value || "").trim(), completo: $("#agg-completo").checked });
       if (r.errore) return toast(r.errore, true);
       const poll = async () => {
         PF.aggLav = await api("/api/aggiornamenti/lavoro").catch(() => PF.aggLav);

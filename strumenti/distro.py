@@ -3,7 +3,12 @@
 Come funziona su GitHub Releases (repo privato o pubblico, es. emanuelebonaventura/spikelabs):
   - Gli asset pesanti che cambiano di rado (> 2 MB: cloudflared.exe, modelli ONNX, APK) stanno nella
     release condivisa `assets-pesanti` con nome `h_<sha256[:16]>.bin`: si caricano e scaricano UNA VOLTA SOLA.
-  - Ogni nuova versione `v<AAAA.MM.GG-HHMM>` carica solo `manifest.json` (~15 kB) e `codice.zip` (~1,3 MB).
+  - Ogni nuova versione `v<AAAA.MM.GG-HHMM>` carica solo `manifest.json` e `codice.zip` con i SOLI file leggeri
+    cambiati (2026-12-04; prima tutti). Nel manifest un file invariato ha `pack: "codice@<tag>"` = sta nel codice.zip
+    della release <tag>, dove e' cambiato l'ultima volta: un PC indietro di piu' versioni li prende da li'. Per questo
+    le release vecchie NON vanno cancellate.
+  - Il pacchetto di installazione completo sta nella release fissa `installazione` (sempre l'ultimo, nome
+    `SpikeLabs-installazione.zip`): si rifa' solo se cambiano i file pesanti, se manca, o con `--completo`.
   - Prima di pubblicare esegue automaticamente `strumenti/verifica.py` (sintassi + test): se qualcosa fallisce
     blocca la pubblicazione.
   - Sul PC che riceve non serve nemmeno `gh`: basta la libreria standard Python (usa il token salvato nelle
@@ -15,7 +20,7 @@ Come funziona su GitHub Releases (repo privato o pubblico, es. emanuelebonaventu
     Prima di applicare salva una copia di sicurezza per il ripristino in 1 clic.
 
 uso:
-  python distro.py crea [-m "nota"] [--repo owner/name | --cartella C] [--senza-verifica]
+  python distro.py crea [-m "nota"] [--repo owner/name | --cartella C] [--senza-verifica] [--completo]
   python distro.py aggiorna [--repo owner/name | --cartella C] [--installazione I] [--si]
   python distro.py avvio                                  da SpikeLabs.bat: chiede solo se c'è una versione nuova
   python distro.py aggiorna-e-riavvia [--installazione I] da UI: attende chiusura server, aggiorna e riapre
@@ -49,6 +54,8 @@ ESITO_FILE = os.path.join(LOCALE, "ultimo_aggiornamento.json")
 NOME_CARTELLA = "SpikeLabs aggiornamenti"
 REPO_DEF = "emanuelebonaventura/spikelabs"
 TAG_PESANTI = "assets-pesanti"
+TAG_INSTALLAZIONE = "installazione"
+NOME_INSTALLAZIONE = "SpikeLabs-installazione.zip"
 SOGLIA_PESANTE = 2_000_000
 SALTA = ["__pycache__", "*.bak", "*.tmp", "*.pyc", ".claude", ".git"]
 MODELLO = (
@@ -357,7 +364,7 @@ def _gh_upload_asset(upload_url, name, src_path, token):
             return json.loads(r.read().decode("utf-8"))
 
 
-def _gh_ensure_release(repo, tag, titolo, note, token):
+def _gh_ensure_release(repo, tag, titolo, note, token, ultima=True):
     try:
         _, rel = _gh_api(f"/repos/{repo}/releases/tags/{urllib.parse.quote(tag)}", token)
         return rel
@@ -365,7 +372,8 @@ def _gh_ensure_release(repo, tag, titolo, note, token):
         if "HTTP 404" not in str(e):
             raise
     _, rel = _gh_api(f"/repos/{repo}/releases", token, method="POST",
-                     data={"tag_name": tag, "name": titolo, "body": note, "draft": False, "prerelease": False})
+                     data={"tag_name": tag, "name": titolo, "body": note, "draft": False, "prerelease": False,
+                           "make_latest": "true" if ultima else "false"})
     return rel
 
 
@@ -374,7 +382,7 @@ def _gh_ultima_release(repo, token):
     _, rels = _gh_api(f"/repos/{repo}/releases?per_page=20", token)
     pesanti = next((r for r in rels if r.get("tag_name") == TAG_PESANTI), None)
     for r in rels:
-        if r.get("draft") or r.get("tag_name") == TAG_PESANTI:
+        if r.get("draft") or r.get("tag_name") in (TAG_PESANTI, TAG_INSTALLAZIONE):
             continue
         asset_m = next((a for a in r.get("assets", []) if a.get("name") == "manifest.json"), None)
         if not asset_m:
@@ -455,7 +463,7 @@ def esegui_verifica():
 
 
 # ---------- pubblica: GitHub Releases ----------
-def crea_github(repo, nota="", verifica_prima=True, log=print):
+def crea_github(repo, nota="", verifica_prima=True, log=print, completo=False):
     token, fonte_tok = github_token()
     if not token:
         raise RuntimeError("Nessun token GitHub trovato: accedi con `gh auth login` oppure inserisci un token nelle Preferenze.")
@@ -469,8 +477,9 @@ def crea_github(repo, nota="", verifica_prima=True, log=print):
         log(f"Verifica superata in {ver['durata']} s ({len(ver['passi'])} controlli).")
 
     el = elenco_programma(QUI)
-    _, prima, rel_pesanti = _gh_ultima_release(repo, token)
+    rel_prima, prima, rel_pesanti = _gh_ultima_release(repo, token)
     vecchi = (prima or {}).get("file", {})
+    tag_prima = (rel_prima or {}).get("tag_name") or ("v" + prima["versione"] if prima else "")
 
     file_man, nuovi, pesanti_da_caricare = {}, [], []
     for rel, src in sorted(el.items()):
@@ -479,7 +488,12 @@ def crea_github(repo, nota="", verifica_prima=True, log=print):
             pack = f"h_{h[:16]}.bin"
             pesanti_da_caricare.append((pack, src, n))
         else:
-            pack = "codice"
+            # file leggero invariato: resta nel codice.zip della release in cui e' cambiato l'ultima volta
+            vp = vecchi.get(rel, {}).get("pack", "codice")
+            if prima and vecchi.get(rel, {}).get("h") == h and vp.startswith("codice"):
+                pack = vp if vp.startswith("codice@") else f"codice@{tag_prima}"
+            else:
+                pack = "codice"
         file_man[rel] = {"h": h, "n": n, "pack": pack}
         if vecchi.get(rel, {}).get("h") != h:
             nuovi.append(rel)
@@ -491,6 +505,7 @@ def crea_github(repo, nota="", verifica_prima=True, log=print):
 
     # 1) carica gli asset pesanti solo se mancano nella release condivisa `assets-pesanti`
     caricati = 0
+    pesanti_nuovi = 0
     if pesanti_da_caricare:
         rel_pesanti = rel_pesanti or _gh_ensure_release(
             repo, TAG_PESANTI, "Asset binari condivisi",
@@ -504,8 +519,9 @@ def crea_github(repo, nota="", verifica_prima=True, log=print):
             _gh_upload_asset(rel_pesanti["upload_url"], pack, src, token)
             esistenti[pack] = n
             caricati += n
+            pesanti_nuovi += 1
 
-    # 2) impacchetta tutti i file leggeri in codice.zip (~1,3 MB) + manifest.json
+    # 2) codice.zip con i soli file leggeri cambiati (pack "codice") + manifest.json
     v = datetime.datetime.now().strftime("%Y.%m.%d-%H%M")
     if prima and v <= (prima.get("versione") or ""):
         v = datetime.datetime.now().strftime("%Y.%m.%d-%H%M%S")
@@ -529,24 +545,21 @@ def crea_github(repo, nota="", verifica_prima=True, log=print):
         corpo = (nota + "\n\n" if nota else "") + f"File cambiati: {len(nuovi) if prima else len(file_man)}, rimossi: {len(tolti)}."
         if st_info:
             corpo += "\n\nStagioni incluse (squadre/rose): " + ", ".join(st_info) + "."
-        corpo += (f"\n\n**Installazione pulita**: scaricare `{nome_pacchetto(v)}`, estrarlo in una cartella nuova ed "
-                  "eseguire `strumenti\\Installa SpikeLabs.bat` (istruzioni in LEGGIMI.txt dentro lo zip).")
+        corpo += (f"\n\n**Installazione pulita**: scaricare `{NOME_INSTALLAZIONE}` dalla release `{TAG_INSTALLAZIONE}`, "
+                  "estrarlo in una cartella nuova ed eseguire `strumenti\\Installa SpikeLabs.bat` (istruzioni in LEGGIMI.txt).")
         if nuovi and prima:
             corpo += "\n\n" + "\n".join(f"- `{r}`" for r in nuovi[:30])
         rel = _gh_ensure_release(repo, tag, f"SpikeLabs {v}", corpo, token)
         if st_info:
             log("Stagioni incluse: " + ", ".join(st_info) + ".")
-        log(f"Caricamento codice.zip ({mb(os.path.getsize(zpath))}) e manifest.json su {tag}…")
+        n_cod = sum(1 for m in file_man.values() if m["pack"] == "codice")
+        log(f"Caricamento codice.zip ({n_cod} file, {mb(os.path.getsize(zpath))}) e manifest.json su {tag}…")
         _gh_upload_asset(rel["upload_url"], "codice.zip", zpath, token)
         _gh_upload_asset(rel["upload_url"], "manifest.json", mpath, token)
         caricati += os.path.getsize(zpath) + os.path.getsize(mpath)
-        # pacchetto completo da scaricare a mano per un'installazione pulita (l'utente 2026-11-28: "nella release ci
-        # deve essere un pacchetto di questo, se lo voglio scaricare")
-        ppath = os.path.join(tmp, nome_pacchetto(v))
-        pacchetto_completo(el, man, ppath)
-        log(f"Caricamento pacchetto completo {nome_pacchetto(v)} ({mb(os.path.getsize(ppath))})…")
-        _gh_upload_asset(rel["upload_url"], nome_pacchetto(v), ppath, token)
-        caricati += os.path.getsize(ppath)
+        # pacchetto completo per un'installazione pulita (l'utente 2026-11-28: "nella release ci deve essere un pacchetto";
+        # 2026-12-04: "carica sempre il pacchetto completo, cosi' non facciamo update veri") -> release fissa `installazione`
+        caricati += _pacchetto_installazione(repo, token, el, man, tmp, completo or pesanti_nuovi > 0, log)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -575,6 +588,30 @@ Gli aggiornamenti successivi arrivano da soli all'avvio (token GitHub chiesto la
 
 def nome_pacchetto(v):
     return f"SpikeLabs-{v}-installazione.zip"
+
+
+def _pacchetto_installazione(repo, token, el, man, tmp, forza, log=print):
+    """Pacchetto completo nella release fissa `installazione`. Si rifa' se `forza` (file pesanti cambiati o richiesto)
+    oppure se manca; altrimenti resta quello di prima (gli aggiornamenti all'avvio portano poi all'ultima versione).
+    Restituisce i byte caricati."""
+    v = man["versione"]
+    corpo = (f"Pacchetto completo per installare SpikeLabs da zero (versione {v}).\n\n"
+             f"Scaricare `{NOME_INSTALLAZIONE}`, estrarlo in una cartella nuova ed eseguire `strumenti\\Installa SpikeLabs.bat` "
+             "(istruzioni in LEGGIMI.txt). Dopo, gli aggiornamenti arrivano da soli all'avvio.")
+    rel = _gh_ensure_release(repo, TAG_INSTALLAZIONE, "SpikeLabs · installazione", corpo, token, ultima=False)
+    vecchi = [a for a in rel.get("assets", []) if a.get("name") == NOME_INSTALLAZIONE]
+    if vecchi and not forza:
+        log(f"Pacchetto di installazione invariato (release {TAG_INSTALLAZIONE}).")
+        return 0
+    ppath = os.path.join(tmp, NOME_INSTALLAZIONE)
+    pacchetto_completo(el, man, ppath)
+    for a in rel.get("assets", []):            # un solo pacchetto, sempre l'ultimo
+        _gh_api(f"/repos/{repo}/releases/assets/{a['id']}", token, method="DELETE")
+    log(f"Caricamento pacchetto di installazione ({mb(os.path.getsize(ppath))}) nella release {TAG_INSTALLAZIONE}…")
+    _gh_upload_asset(rel["upload_url"], NOME_INSTALLAZIONE, ppath, token)
+    _gh_api(f"/repos/{repo}/releases/{rel['id']}", token, method="PATCH",
+            data={"name": f"SpikeLabs · installazione {v}", "body": corpo, "make_latest": "false"})
+    return os.path.getsize(ppath)
 
 
 def pacchetto_completo(el, man, zpath):
@@ -656,6 +693,10 @@ def pulisci(cartella):
 
 # ---------- ricevi ----------
 def trova_installazione(arg=None):
+    # una cartella indicata esplicitamente vale solo lei: se non e' un'installazione non si ripiega su un'altra
+    # (2026-12-04: un test con una cartella senza studio.py ha aggiornato l'installazione vera presa dalla configurazione)
+    if arg:
+        return os.path.abspath(arg) if os.path.isfile(os.path.join(arg, "dv4-studio", "studio.py")) else None
     qui_ok = QUI if os.path.isfile(os.path.join(QUI, "dv4-studio", "studio.py")) else None
     for p in (arg, qui_ok, config().get("installazione")):
         if p and os.path.isfile(os.path.join(p, "dv4-studio", "studio.py")):
@@ -1063,16 +1104,22 @@ def aggiorna(repo=None, cartella=None, inst=None, si=False, avvio=False):
         def scarica_e_scrivi(lista):
             tmp = tempfile.mkdtemp(prefix="sl_dl_")
             try:
-                serve_codice = any(man["file"][r].get("pack", "codice") == "codice" for r in lista)
-                zf = None
-                if serve_codice:
-                    a_cod = next((a for a in rel.get("assets", []) if a["name"] == "codice.zip"), None)
+                # file leggeri: "codice" = codice.zip di questa release, "codice@<tag>" = di quella release
+                zip_aperti = {}
+
+                def zip_di(pack):
+                    if pack in zip_aperti:
+                        return zip_aperti[pack]
+                    tag = pack.split("@", 1)[1] if "@" in pack else None
+                    r_src = rel if tag is None else _gh_api(f"/repos/{val}/releases/tags/{urllib.parse.quote(tag)}", token)[1]
+                    a_cod = next((a for a in r_src.get("assets", []) if a["name"] == "codice.zip"), None)
                     if not a_cod:
-                        raise RuntimeError("Asset codice.zip mancante nella release")
-                    zpath = os.path.join(tmp, "codice.zip")
+                        raise RuntimeError(f"Asset codice.zip mancante nella release {tag or r_src.get('tag_name')}")
+                    zpath = os.path.join(tmp, f"codice_{len(zip_aperti)}.zip")
                     dom.progresso(f"Scaricamento programma ({mb(a_cod.get('size', 0))})…", 0)
                     _gh_download_asset(val, a_cod["id"], token, zpath, prog=barra("programma"))
-                    zf = zipfile.ZipFile(zpath, "r")
+                    zip_aperti[pack] = zipfile.ZipFile(zpath, "r")
+                    return zip_aperti[pack]
                 pesanti_assets = {a["name"]: a["id"] for a in (rel_pesanti or {}).get("assets", [])}
                 scaricati_pesanti = {}
                 try:
@@ -1082,8 +1129,8 @@ def aggiorna(repo=None, cartella=None, inst=None, si=False, avvio=False):
                         p = os.path.join(inst, *r.split("/"))
                         os.makedirs(os.path.dirname(p), exist_ok=True)
                         ptmp = p + ".tmp"
-                        if pack == "codice":
-                            with zf.open(r) as src, open(ptmp, "wb") as dst:
+                        if pack.startswith("codice"):
+                            with zip_di(pack).open(r) as src, open(ptmp, "wb") as dst:
                                 shutil.copyfileobj(src, dst)
                         else:
                             if pack not in scaricati_pesanti:
@@ -1100,8 +1147,8 @@ def aggiorna(repo=None, cartella=None, inst=None, si=False, avvio=False):
                             raise RuntimeError(f"Impronta SHA-256 non valida per {r}")
                         os.replace(ptmp, p)
                 finally:
-                    if zf is not None:
-                        zf.close()
+                    for z in zip_aperti.values():
+                        z.close()
             finally:
                 shutil.rmtree(tmp, ignore_errors=True)
 
@@ -1297,7 +1344,7 @@ def main(argv):
         nota = opz("-m") or ""
         ver = "--senza-verifica" not in argv
         if tipo == "github":
-            crea_github(val, nota, verifica_prima=ver)
+            crea_github(val, nota, verifica_prima=ver, completo="--completo" in argv)
         else:
             crea_cartella(val, nota, verifica_prima=ver)
             if opz("--cartella"):

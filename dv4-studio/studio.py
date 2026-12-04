@@ -3325,7 +3325,8 @@ def aggiornamenti_pubblica(body):
     def gira():
         try:
             tipo, val = d.sorgente()
-            res = d.crea_github(val, nota, verifica_prima=True, log=log) if tipo == "github" \
+            res = d.crea_github(val, nota, verifica_prima=True, log=log, completo=bool(body.get("completo"))) \
+                if tipo == "github" \
                 else d.crea_cartella(val, nota, verifica_prima=True, log=log)
             with _AGG_LOCK:
                 _AGG_LAV["stato"] = "fatto"
