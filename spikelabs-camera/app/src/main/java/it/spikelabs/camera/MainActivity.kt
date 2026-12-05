@@ -59,6 +59,9 @@ class MainActivity : ComponentActivity() {
     private lateinit var avviso: TextView
     private lateinit var scuro: FrameLayout
     private lateinit var scuroStato: TextView
+    private lateinit var bRegistrazioni: TextView
+    private lateinit var pannelloReg: FrameLayout
+    private var ultimoContoReg = 0L
 
     private var abbinamento: Abbinamento? = null
     private var superficiePronta = false
@@ -194,6 +197,12 @@ class MainActivity : ComponentActivity() {
                 }
                 s.scuroAttivo = scuro.visibility == View.VISIBLE
             }
+            if (System.currentTimeMillis() - ultimoContoReg > 5000) {      // conteggio ogni 5 s (lettura della cartella)
+                ultimoContoReg = System.currentTimeMillis()
+                val f = fileRegistrazioni()
+                bRegistrazioni.text = if (f.isEmpty()) "Registrazioni: nessuna"
+                    else "Registrazioni: ${f.size} · ${gb(f.sumOf { it.length() })}"
+            }
             if (avviso.visibility == View.VISIBLE && System.currentTimeMillis() > avvisoFino) avviso.visibility = View.GONE
             ui.postDelayed(this, 500)
         }
@@ -323,6 +332,21 @@ class MainActivity : ComponentActivity() {
         }, LinearLayout.LayoutParams(-2, -2))
         radice.addView(schedaAbbina, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
 
+        // registrazioni sul telefono, in basso a sinistra: elenco con eliminazione (l'utente 2026-12-05: "per
+        // cancellare i video dal telefono non ho opzione nel telefono"; la cartella dell'app, Android/data, da
+        // Android 11 non si apre con il gestore file del telefono)
+        bRegistrazioni = TextView(this).apply {
+            textSize = 13f; setTextColor(COL_TESTO)
+            setPadding(dp(14), dp(8), dp(14), dp(8)); background = tondo(COL_VELO, 18)
+            setOnClickListener { mostraRegistrazioni() }
+        }
+        radice.addView(bRegistrazioni, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.START).apply { setMargins(dp(20), 0, 0, dp(16)) })
+        pannelloReg = FrameLayout(this).apply {
+            setBackgroundColor(0xE6000000.toInt()); visibility = View.GONE
+            setOnClickListener { visibility = View.GONE }
+        }
+        radice.addView(pannelloReg, FrameLayout.LayoutParams(-1, -1))
+
         // avviso breve in basso
         avviso = TextView(this).apply {
             textSize = 14f; setTextColor(COL_TESTO); visibility = View.GONE
@@ -363,6 +387,91 @@ class MainActivity : ComponentActivity() {
             mostraAvviso(if (s.registratore.attivo) "Registrazione sul telefono avviata" else s.registratore.errore.ifEmpty { "Registrazione non avviata" })
             s.registratore.errore = ""
         }
+    }
+
+    // ---- registrazioni sul telefono: elenco ed eliminazione
+    private fun fileRegistrazioni(): List<java.io.File> =
+        RegistratoreLocale.cartella(this).listFiles { f -> f.name.endsWith(".ts") }?.sortedByDescending { it.lastModified() } ?: emptyList()
+
+    private fun gb(b: Long) = if (b >= 1e9) "%.1f GB".format(java.util.Locale.ITALY, b / 1e9) else "%d MB".format(b / 1_000_000)
+
+    private fun inCorso() = servizio?.registratore?.nomeFile
+
+    private fun elimina(f: java.io.File) {
+        f.delete()
+        java.io.File(f.parentFile, f.name.removeSuffix(".ts") + ".json").delete()
+    }
+
+    private fun conferma(titolo: String, testo: String, azione: () -> Unit) {
+        android.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle(titolo).setMessage(testo)
+            .setNegativeButton("Annulla", null)
+            .setPositiveButton("Elimina") { _, _ -> azione() }
+            .show()
+    }
+
+    private fun mostraRegistrazioni() {
+        pannelloReg.removeAllViews()
+        val lista = fileRegistrazioni()
+        val scheda = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(24), dp(20), dp(24), dp(20)); background = tondo(COL_SCHEDA, 24)
+            isClickable = true                                 // il tocco sulla scheda non chiude il pannello
+        }
+        val testa = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        testa.addView(TextView(this).apply {
+            text = "Registrazioni sul telefono"; textSize = 18f; setTextColor(COL_TESTO)
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        testa.addView(TextView(this).apply {
+            text = "Chiudi"; textSize = 14f; setTextColor(COL_ACCENTO); setPadding(dp(12), dp(6), dp(4), dp(6))
+            setOnClickListener { pannelloReg.visibility = View.GONE }
+        })
+        scheda.addView(testa)
+        scheda.addView(TextView(this).apply {
+            text = "Spazio libero ${"%.0f".format(RegistratoreLocale.spazioLiberoGb(this@MainActivity))} GB · " +
+                "Scaricamento sul PC: pannello del telefono › Registrazioni sul telefono"
+            textSize = 12f; setTextColor(COL_TENUE); setPadding(0, dp(4), 0, dp(12))
+        })
+        val elenco = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val fmt = java.text.SimpleDateFormat("dd/MM/yyyy HH:mm", java.util.Locale.ITALY)
+        if (lista.isEmpty()) elenco.addView(TextView(this).apply { text = "Nessuna registrazione"; textSize = 14f; setTextColor(COL_TENUE) })
+        for (f in lista) {
+            val riga = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(6), 0, dp(6)) }
+            val corrente = f.name == inCorso()
+            val tipo = if (f.name.contains("riserva")) "copia di riserva" else "registrazione"
+            riga.addView(TextView(this).apply {
+                // inizio della registrazione dal nome del file ("SpikeLabs 2026-12-05 11.08.01"), se no l'ultima modifica
+                val inizio = Regex("""(\d{4})-(\d\d)-(\d\d) (\d\d)\.(\d\d)""").find(f.name)?.destructured
+                    ?.let { (a, m, g, h, mi) -> "$g/$m/$a $h:$mi" } ?: fmt.format(java.util.Date(f.lastModified()))
+                text = "$inizio · $tipo · ${gb(f.length())}" + if (corrente) " · in corso" else ""
+                textSize = 14f; setTextColor(if (corrente) COL_REC else COL_TESTO)
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+            if (!corrente) riga.addView(TextView(this).apply {
+                text = "Elimina"; textSize = 13f; setTextColor(COL_ERR)
+                setPadding(dp(14), dp(6), dp(14), dp(6)); background = tondo(COL_PULSANTE, 16)
+                setOnClickListener {
+                    conferma("Elimina registrazione", "${f.name} (${gb(f.length())}) verrà eliminata dal telefono. Operazione non annullabile.") {
+                        elimina(f); ultimoContoReg = 0; mostraRegistrazioni(); mostraAvviso("Registrazione eliminata")
+                    }
+                }
+            })
+            elenco.addView(riga)
+        }
+        scheda.addView(android.widget.ScrollView(this).apply { addView(elenco) }, LinearLayout.LayoutParams(-1, 0, 1f))
+        val eliminabili = lista.filter { it.name != inCorso() }
+        if (eliminabili.size > 1) scheda.addView(TextView(this).apply {
+            text = "Elimina tutte (${eliminabili.size} · ${gb(eliminabili.sumOf { it.length() })})"
+            textSize = 14f; setTextColor(COL_ERR); gravity = Gravity.CENTER
+            setPadding(dp(16), dp(10), dp(16), dp(10)); background = tondo(COL_PULSANTE, 20)
+            setOnClickListener {
+                conferma("Elimina tutte le registrazioni", "${eliminabili.size} registrazioni (${gb(eliminabili.sumOf { it.length() })}) verranno eliminate dal telefono. Operazione non annullabile.") {
+                    eliminabili.forEach { elimina(it) }; ultimoContoReg = 0; mostraRegistrazioni(); mostraAvviso("Registrazioni eliminate")
+                }
+            }
+        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
+        pannelloReg.addView(scheda, FrameLayout.LayoutParams(dp(560), -1, Gravity.CENTER).apply { setMargins(0, dp(24), 0, dp(24)) })
+        pannelloReg.visibility = View.VISIBLE
     }
 
     private fun durata(s: Long) = if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60) else "%d:%02d".format(s / 60, s % 60)

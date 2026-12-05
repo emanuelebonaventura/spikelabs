@@ -1,7 +1,7 @@
 """Aggiornamenti di SpikeLabs fra più PC tramite GitHub Releases (predefinito) oppure cartella sincronizzata.
 
 Come funziona su GitHub Releases (repo privato o pubblico, es. emanuelebonaventura/spikelabs):
-  - Gli asset pesanti che cambiano di rado (> 2 MB: cloudflared.exe, modelli ONNX, APK) stanno nella
+  - Gli asset pesanti che cambiano di rado (> 2 MB: cloudflared.exe, modelli ONNX) stanno nella
     release condivisa `assets-pesanti` con nome `h_<sha256[:16]>.bin`: si caricano e scaricano UNA VOLTA SOLA.
   - Ogni nuova versione `v<AAAA.MM.GG-HHMM>` carica solo `manifest.json` e `codice.zip` con i SOLI file leggeri
     cambiati (2026-12-04; prima tutti). Nel manifest un file invariato ha `pack: "codice@<tag>"` = sta nel codice.zip
@@ -446,12 +446,8 @@ def elenco_programma(inst):
     f(est + "/LICENSE")
     f(est + "/README.md")
     d(est + "/models")
-    cam = os.path.join(inst, "spikelabs-camera")
-    apk = [n for n in (os.listdir(cam) if os.path.isdir(cam) else [])
-           if n.lower().endswith(".apk") and "debug" not in n.lower()]
-    if apk:
-        n = max(apk, key=lambda x: [int(v) for v in re.findall(r"\d+", x)])
-        f("App telefono/" + n, os.path.join(cam, n))
+    # L'APK di SpikeLabs Camera non va nelle release su GitHub (decisione dell'utente 2026-12-05): l'app si installa
+    # a parte sul telefono. Una copia già presente in "App telefono" su un PC resta (vedi da_installare).
     return out
 
 
@@ -509,7 +505,7 @@ def crea_github(repo, nota="", verifica_prima=True, log=print, completo=False):
     if pesanti_da_caricare:
         rel_pesanti = rel_pesanti or _gh_ensure_release(
             repo, TAG_PESANTI, "Asset binari condivisi",
-            "File binari pesanti condivisi fra le versioni di SpikeLabs (ONNX, cloudflared, APK).", token,
+            "File binari pesanti condivisi fra le versioni di SpikeLabs (ONNX, cloudflared).", token,
         )
         esistenti = {a["name"]: a["size"] for a in rel_pesanti.get("assets", [])}
         for pack, src, n in pesanti_da_caricare:
@@ -615,7 +611,7 @@ def _pacchetto_installazione(repo, token, el, man, tmp, forza, log=print):
 
 
 def pacchetto_completo(el, man, zpath):
-    """Zip completo (programma + binari + modelli + APK + versione.json) per installare da zero su un altro PC.
+    """Zip completo (programma + binari + modelli + versione.json, senza l'APK del telefono) per installare da zero su un altro PC.
     Stessi file della release, quindi dopo l'installazione l'aggiornamento non trova niente da scaricare."""
     with zipfile.ZipFile(zpath, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
         for rel in sorted(man["file"]):
@@ -941,7 +937,7 @@ def da_installare(inst, man, installato, cartella_file=None):
                 modello_locale.append(rel)
         copia.append(rel)
     togli = [r for r in installato.get("file", {}) if r not in man["file"]
-             and not _e_stagione(r)
+             and not _e_stagione(r) and not r.startswith("App telefono/")
              and os.path.isfile(os.path.join(inst, *r.split("/")))]
     return copia, togli, modello_locale, assenti
 

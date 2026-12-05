@@ -3,7 +3,7 @@
  * con o senza video. Il motore è in scout-engine.js; qui c'è solo l'interfaccia. */
 $("#nav").innerHTML = nav("/scout");
 const SKILL = { S: "Battuta", R: "Ricezione", E: "Alzata", A: "Attacco", B: "Muro", D: "Difesa", F: "Free ball" };
-const R = { info: null, nome: null, st: null, path: null, dati: null, P: null, dirty: false, tokTimes: [], tokTv: [], lastTokens: 0, scritto: [], scrittoToccato: false, conv: null };
+const R = { info: null, nome: null, st: null, path: null, dati: null, P: null, dirty: false, tokTimes: [], tokTv: [], tokOra: [], lastTokens: 0, scritto: [], scrittoToccato: false, conv: null };
 const video = $("#video");
 
 // ------------------------------------------------------------------ scelta della partita
@@ -142,7 +142,7 @@ async function apriPartita(path, ripresa = false) {
 function salvaSessione() {
   if (!R.P || !R.path) return;
   store.set("scout.sessione", { path: R.path, t: R.dati && R.dati.video_ok ? video.currentTime : null,
-    val: input.value, tokTimes: R.tokTimes, tokTv: R.tokTv, lastTokens: R.lastTokens, attesaS: R.attesaS, proposta: R.proposta,
+    val: input.value, tokTimes: R.tokTimes, tokTv: R.tokTv, tokOra: R.tokOra, lastTokens: R.lastTokens, attesaS: R.attesaS, proposta: R.proposta,
     rally: R.P.rally, scritto: R.scritto, serving: R.P.serving, righe: R.P.rows.length });
 }
 function riprendiSessione() {
@@ -152,7 +152,7 @@ function riprendiSessione() {
   if (s.rally && s.rally.length) { R.P.rally = s.rally; R.P.serving = s.serving; }
   if (s.scritto) R.scritto = s.scritto;
   if (s.val) {
-    input.value = s.val; R.tokTimes = s.tokTimes || []; R.tokTv = s.tokTv || []; R.lastTokens = s.lastTokens || 0;
+    input.value = s.val; R.tokTimes = s.tokTimes || []; R.tokTv = s.tokTv || []; R.tokOra = s.tokOra || []; R.lastTokens = s.lastTokens || 0;
     R.attesaS = !!s.attesaS; R.proposta = s.proposta;
   }
   render();
@@ -740,13 +740,14 @@ input.addEventListener("input", () => {
    * carattere dopo la squadra e il numero (S, A, la X di X5, o la valutazione se l'attacco è senza A:
    * 14#). Prima lo prendeva la prima cifra del numero, che si scrive in anticipo: l'attacco usciva
    * sempre prima del colpo. I codici rimessi nel quadro dall'annulla tengono il loro tempo. */
-  if (toks.length > R.lastTokens) for (let i = R.lastTokens; i < toks.length; i++) { R.tokTimes[i] = null; R.tokTv[i] = null; }
-  R.tokTimes.length = toks.length; R.tokTv.length = toks.length; R.lastTokens = toks.length;
+  if (toks.length > R.lastTokens) for (let i = R.lastTokens; i < toks.length; i++) { R.tokTimes[i] = null; R.tokTv[i] = null; R.tokOra[i] = null; }
+  R.tokTimes.length = toks.length; R.tokTv.length = toks.length; R.tokOra.length = toks.length; R.lastTokens = toks.length;
   toks.forEach((tok, i) => {
     const pronto = IMP.tempoAl === "inizio" || (/^[*a]?\d*[^\d]/.test(tok.replace(/^[*a](?=\d)/, "")) && !/^[*a]$/.test(tok));
-    if (R.tokTimes[i] === null && pronto && !(R.attesaS && i === 0 && tok === R.proposta)) {
-      R.tokTimes[i] = tCodice(); R.tokTv[i] = tEsatto();
-    }
+    const libero = pronto && !(R.attesaS && i === 0 && tok === R.proposta);
+    if (R.tokTimes[i] === null && libero) { R.tokTimes[i] = tCodice(); R.tokTv[i] = tEsatto(); }
+    // l'orario a parte: senza video il timecode resta vuoto e verrebbe ripreso a ogni tasto (prova del 5/12)
+    if (R.tokOra[i] == null && libero) R.tokOra[i] = Date.now();
   });
   if (R.attesaS && (!toks.length || /^a?\d+[A-Za-z]/.test(toks[0] || ""))) R.attesaS = false;
   anteprima();
@@ -758,7 +759,7 @@ function sostituisciProposta(txt) {
   if (!R.attesaS || !txt || input.value !== R.proposta) return false;
   if (!/^[0-9a*]/.test(txt)) return false;
   input.value = txt; input.selectionStart = input.selectionEnd = txt.length;
-  R.attesaS = false; R.tokTimes = []; R.tokTv = []; R.lastTokens = 0;       // il codice nuovo prende il tempo adesso
+  R.attesaS = false; R.tokTimes = []; R.tokTv = []; R.tokOra = []; R.lastTokens = 0;       // il codice nuovo prende il tempo adesso
   input.dispatchEvent(new Event("input", { bubbles: true }));
   return true;
 }
@@ -797,13 +798,18 @@ function conferma() {
       if (rit && t !== null && t !== undefined) {
         if (tv !== null && tv !== undefined) { tv = Math.max(0, tv - rit); t = Math.floor(tv); } else t = Math.max(0, Math.floor(t - rit));
       }
-      cs.forEach((c) => { c.time = t; if (tv !== null && tv !== undefined) c.tv = tv; R.P.rally.push(c); });
+      // orario del codice (campo 7) = momento in cui è stato scritto, con la stessa compensazione del ritardo:
+      // è l'orologio interno che permette di allineare dopo un video qualsiasi (Allinea da qui · orario dei codici)
+      // (un orario già scritto, stringa, viene da un codice rimesso nel quadro dall'annulla: resta quello)
+      const ms = (R.tokOra || [])[i] ?? Date.now(), d = new Date(typeof ms === "number" ? ms - rit * 1000 : 0);
+      const ora = typeof ms === "string" ? ms : `${String(d.getHours()).padStart(2, "0")}.${String(d.getMinutes()).padStart(2, "0")}.${String(d.getSeconds()).padStart(2, "0")}`;
+      cs.forEach((c) => { c.time = t; if (tv !== null && tv !== undefined) c.tv = tv; if (!c.clock) c.clock = ora; R.P.rally.push(c); });
       if (cs.length) R.scritto.push({ tok, c: cs[0] });   // com'è stato scritto: serve all'annulla del punto
     });
   } catch (e) { toast("Codice non valido: " + e.message, true); return false; }
   pulisci(); render(); return true;
 }
-function pulisci() { input.value = ""; R.tokTimes = []; R.tokTv = []; R.tokCodici = []; R.lastTokens = 0; R.attesaS = false; $("#preview").innerHTML = ""; }
+function pulisci() { input.value = ""; R.tokTimes = []; R.tokTv = []; R.tokOra = []; R.tokCodici = []; R.lastTokens = 0; R.attesaS = false; $("#preview").innerHTML = ""; }
 function prefillServe() {
   const P = R.P;
   if (!P.inSet || !P.serving) return;
@@ -813,12 +819,12 @@ function prefillServe() {
   if (IMP.battuta === "numeroS") {
     // numero + S (DV4 "Battuta automatica" 2): la battuta prende il tempo adesso, alla fine dell'azione prima
     input.value = R.proposta = (P.serving === "a" ? "a" : "") + n + "S";
-    R.tokTimes = [tCodice()]; R.tokTv = [tEsatto()]; R.lastTokens = 1; R.attesaS = false;
+    R.tokTimes = [tCodice()]; R.tokTv = [tEsatto()]; R.tokOra = [Date.now()]; R.lastTokens = 1; R.attesaS = false;
     return anteprima();
   }
   // solo il numero: la S la scrivi tu nel momento della battuta, ed è lì che il codice prende il tempo
   input.value = R.proposta = (P.serving === "a" ? "a" : "") + n;
-  R.tokTimes = [null]; R.tokTv = [null]; R.lastTokens = 1; R.attesaS = true;
+  R.tokTimes = [null]; R.tokTv = [null]; R.tokOra = [null]; R.lastTokens = 1; R.attesaS = true;
   anteprima();
 }
 async function punto(team) {
@@ -826,7 +832,7 @@ async function punto(team) {
   if (!P.inSet) return toast("Formazioni del set mancanti", true);
   if (R.ins) return toast("Inserimento in corso nell'elenco: Invio inserisce, Esc annulla", true);
   if (R.asg) return toast("Assegnazione giocatori in corso: Esc per uscire", true);
-  const prima = { rally: P.rally.length, scritto: R.scritto.length, val: input.value, tokTimes: [...(R.tokTimes || [])], tokTv: [...(R.tokTv || [])],
+  const prima = { rally: P.rally.length, scritto: R.scritto.length, val: input.value, tokTimes: [...(R.tokTimes || [])], tokTv: [...(R.tokTv || [])], tokOra: [...(R.tokOra || [])],
     tokCodici: [...(R.tokCodici || [])], lastTokens: R.lastTokens, attesaS: R.attesaS };
   if (!conferma()) return;
   /* punto alla squadra giusta (richiesta dell'utente: "se metto punto alla squadra interna ma ho messo a12A# mi
@@ -838,7 +844,7 @@ async function punto(team) {
     const chi = x.eval === "#" ? x.team : x.team === "*" ? "a" : "*";
     if (chi !== team) {
       P.rally.length = prima.rally; R.scritto.length = prima.scritto;
-      input.value = prima.val; R.tokTimes = prima.tokTimes; R.tokTv = prima.tokTv; R.tokCodici = prima.tokCodici;
+      input.value = prima.val; R.tokTimes = prima.tokTimes; R.tokTv = prima.tokTv; R.tokOra = prima.tokOra; R.tokCodici = prima.tokCodici;
       R.lastTokens = prima.lastTokens; R.attesaS = prima.attesaS;
       anteprima(); render(); input.focus();
       const cod = `${x.team}${String(x.player ?? 0).padStart(2, "0")}${x.skill}${x.type || ""}${x.eval}`;
@@ -865,7 +871,7 @@ function ricordaScritto() {
   const voci = R.scritto; R.scritto = [];
   if (k < 0 || !voci.length || R.scrittoToccato) { R.scrittoToccato = false; return; }
   const tutto = store.get("scout.scritto." + R.path, {});
-  tutto[chiaveScritto(rows[k])] = voci.map((v) => [v.tok, v.c.time ?? null]);
+  tutto[chiaveScritto(rows[k])] = voci.map((v) => [v.tok, v.c.time ?? null, null, v.c.clock || null]);   // [3] = orario del codice
   store.set("scout.scritto." + R.path, tutto);
 }
 function fineSet() {
@@ -2344,7 +2350,23 @@ async function collegaVideo(scelto, prima = "") {
   if (await timecodeTelefono(path, prima)) return;
   const d = await api("/api/scout/apri?path=" + encodeURIComponent(R.path));
   Object.assign(R.dati, { video: d.video, video_ok: d.video_ok, video_conversione: d.video_conversione });
-  setupVideo(); toast("Video collegato: timecode dal video per i nuovi codici");
+  setupVideo();
+  // partita rilevata senza video (o video di un altro scout): codici con l'orario ma senza timecode → si allineano
+  // dalla prima battuta seguendo l'orario della rilevazione (come "Vai in cima alla lista" + "Allinea dal selezionato" di DV4)
+  const codici = R.P.rows.filter((r) => isCodeRow(r));
+  const senza = codici.filter((r) => r.f[12] === "" || r.f[12] == null);
+  const k = primoCodiceUtile();
+  if (senza.length && k >= 0 && secOrario(R.P.rows[k].f[7]) !== null) {
+    selectRow(k, true, false); evidenzia(k);
+    const tasto = Tasti.etichetta(Tasti.tastoDi("allinea-dopo")) || "⇥ Da qui";
+    await confermaTema("Allinea i codici al video",
+      `${senza.length} codici su ${codici.length} senza timecode. Selezionata la prima battuta senza timecode
+       <code>${esc(R.P.rows[k].code.replace(/~+$/, ""))}</code> (orario ${esc(R.P.rows[k].f[7])}).<br>
+       Portare il video al momento del servizio e premere <b>${esc(tasto)}</b>: tutti i codici seguenti prendono il
+       timecode dall'orario della rilevazione. Si può partire da un altro codice selezionandolo nell'elenco.`, "OK");
+    return;
+  }
+  toast("Video collegato: timecode dal video per i nuovi codici");
 }
 $("#nv-btn").onclick = () => collegaVideo();
 /* video registrato sul telefono (scaricato dal pannello del telefono): copia di riserva di una registrazione dal PC

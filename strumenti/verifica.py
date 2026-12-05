@@ -90,7 +90,7 @@ def esegui():
     passi = [controllo_py(), controllo_js(), controllo_cdn()]
     node = shutil.which("node")
     if node:
-        for t in ("parse.js", "arrivo_base.js", "colpo_muro.js", "annulla.js"):
+        for t in ("parse.js", "arrivo_base.js", "colpo_muro.js", "annulla.js", "orario_codici.js"):
             p = os.path.join(TESTS, t)
             if not os.path.isfile(p):
                 continue

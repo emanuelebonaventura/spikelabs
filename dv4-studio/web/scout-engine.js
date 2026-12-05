@@ -349,12 +349,20 @@
       if (!loserHas) codes.push({ ...emptyCode(), unassigned: true, team: loser, type: "H", eval: "=", time: lastT });
       // solo il PRIMO codice decisivo di chi vince e il primo di chi perde (gli errori successivi restano senza segno)
       const marked = { [winner]: false, [loser]: false };
+      // codici aggiunti dal programma (alzata, difese, $$&) senza orario: quello del codice vicino (l'alzata quello
+      // dell'attacco che segue, gli altri quello del codice prima), così ogni riga tiene l'orario in cui è nata
+      for (let k = 0; k < codes.length; k++) {
+        if (codes[k].clock) continue;
+        const dopo = codes.slice(k + 1).find((c) => c.clock), prima = codes.slice(0, k).reverse().find((c) => c.clock);
+        const v = codes[k].skill === "E" ? (dopo || prima) : (prima || dopo);
+        if (v) codes[k] = { ...codes[k], clock: v.clock };
+      }
       for (const c of codes) {
         let isDecisive = false;
         if (c.unassigned) isDecisive = true;
         else if (decides(c) && !marked[c.team]) { isDecisive = true; marked[c.team] = true; }
         this.pushRow(toString(c), { f1: isDecisive ? esito : "", f2: c.skill === "A" ? c.fase : "", coords: c.coords,
-          time: c.time ?? null, meta: { player: c.player, team: c.team, skill: c.skill } });
+          time: c.time ?? null, clock: c.clock, meta: { player: c.player, team: c.team, skill: c.skill } });
       }
       this.rally = [];
       this.score[winner]++;

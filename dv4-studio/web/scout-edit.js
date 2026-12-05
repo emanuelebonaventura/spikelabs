@@ -226,6 +226,163 @@ function pianoAllinea(i, tv) {
   }
   return { da, a, r0, d, dResto, ritmo, nuovo };
 }
+/* Allineamento dall'orario dei codici (l'utente 2026-12-05: "se non c'è un video collegato e quel video viene da
+ * qualsiasi altro scout mi devi dare la possibilità di allineare i codici partendo da un inizio, esattamente come
+ * fa DataVolley 4, e seguire l'orologio interno per avere la sync già pronta con quello che ho fatto in live").
+ * È "Allinea tutti i codici dal selezionato in poi" del manuale di DV4 (9.1.4.3 voce 2) su codici senza timecode:
+ * ogni riga ha l'orario del PC in cui è stata scritta (campo 7, hh.mm.ss), quindi il codice selezionato prende il
+ * timecode del video e ogni riga seguente timecode = timecode scelto + (orario della riga − orario del selezionato).
+ * Vale anche per gli scout dei colleghi con l'orario relativo all'inizio della partita (00.00.33): conta solo la
+ * differenza. Le alzate prendono l'anticipo dell'alzata rispetto all'attacco che segue (con l'orario sarebbero nello
+ * stesso secondo), come Smart Time di DV4 (E = A − 1 s). */
+/* Distanze misurate sulle 5 partite rilevate dal vivo con il video (GIR, JON, PAL27, LET27, SCI; 959 scambi):
+ * ultimo codice → riga del punto mediana 6 s (q25-75 5-8), battuta → primo attacco 4 s (3-5), attacco → attacco
+ * 4 s (altra squadra) e 4 s (stessa, media 4,5). */
+const ORARIO_FINE = 6, ORARIO_BATTUTA = 4;
+function secOrario(s) {
+  const m = /^(\d{1,2})\.(\d\d)\.(\d\d)$/.exec(String(s || "").trim());
+  return m ? Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]) : null;
+}
+function pianoOrario(i, tv, fino) {
+  const rows = R.P.rows, s0 = secOrario(rows[i].f[7]), nuovo = Math.floor(tv), set = rows[i].f[8];
+  if (s0 === null) return null;
+  const sk = (j) => (rows[j] && /^[*a]\d\d[SREABDF]/.test(rows[j].code) ? rows[j].code[3] : "");
+  let da = i;
+  if ((sk(i) === "A" && sk(i - 1) === "E") || (sk(i) === "R" && sk(i - 1) === "S")) da = i - 1;
+  const nuovi = new Map();
+  let sovr = 0;
+  for (let k = da; k < rows.length; k++) {
+    if (fino === "set" && k > i && rows[k].f[8] !== set && rows[k].f[8] !== "") break;
+    const s = secOrario(rows[k].f[7]);
+    if (s === null) continue;
+    let d = s - s0;
+    if (d < -43200) d += 86400;                          // partita a cavallo della mezzanotte
+    if (d > 43200) d -= 86400;
+    const t = nuovo + d;
+    if (t < 0) continue;
+    nuovi.set(k, t);
+  }
+  /* Un codice inserito dopo (Ins, modifica a partita finita) ha l'orario dell'inserimento, non dello scambio: se
+   * cade fuori dallo scambio (prima del punto precedente o dopo il punto che lo chiude) prende il timecode della
+   * riga prima. */
+  {
+    const chiusi = [...nuovi.keys()].filter((k) => /^[*a]p\d/.test(rows[k].code)).sort((x, y) => x - y);
+    let prec = null, ultimoT = null;
+    for (const k of [...nuovi.keys()].sort((x, y) => x - y)) {
+      if (/^[*a]p\d/.test(rows[k].code)) { prec = nuovi.get(k); ultimoT = prec; continue; }
+      const p = chiusi.find((c) => c > k), t = nuovi.get(k);
+      const fuori = (p !== undefined && t > nuovi.get(p)) || (prec !== null && t < prec - 2);
+      if (fuori && ultimoT !== null) { nuovi.set(k, ultimoT); }
+      ultimoT = nuovi.get(k);
+    }
+  }
+  /* Fino al 2026-12-05 SpikeLabs scriveva come orario di tutti i codici di uno scambio quello del fine azione: in
+   * quelle partite (e negli scambi scritti tutti insieme al punto) i codici hanno l'orario del punto. Lì si stimano
+   * all'indietro dal punto come Smart Time di DV4 (9.1.4.4): ultimo codice = punto − 6 s, attacchi e free ball
+   * a intervallo fisso (4 s se attacca l'altra squadra, 4,5 s se riattacca la stessa, 4 s dalla battuta al primo
+   * attacco), ricezione = battuta, muro e difesa = attacco prima, alzata = attacco dopo − anticipo. */
+  const punti = [];
+  for (let k = da; k < rows.length; k++) if (/^[*a]p\d/.test(rows[k].code) && nuovi.has(k)) punti.push(k);
+  let stimati = 0;
+  for (const p of punti) {
+    let a0 = p - 1;
+    while (a0 >= 0 && !/^[*a]p\d|^[*a]z|^\*\*\d/.test(rows[a0].code)) a0--;
+    const cod = [];
+    for (let k = a0 + 1; k < p; k++) if (sk(k) && nuovi.has(k)) cod.push(k);
+    if (!cod.length || cod.some((k) => rows[k].f[7] !== rows[p].f[7])) continue;
+    const tP = nuovi.get(p), chiavi = cod.filter((k) => "SAF".includes(sk(k)));
+    const tk = new Map();
+    let t = tP - ORARIO_FINE;
+    for (let j = chiavi.length - 1; j >= 0; j--) {
+      tk.set(chiavi[j], Math.max(0, t));
+      const prev = chiavi[j - 1];
+      if (prev === undefined) break;
+      const cur = chiavi[j];
+      t -= sk(prev) === "S" ? ORARIO_BATTUTA : rows[prev].code[0] === rows[cur].code[0] ? Number(IMP.f12Stessa) || 4.5 : Number(IMP.f12Altra) || 4;
+    }
+    let ult = chiavi.length ? tk.get(chiavi[0]) : Math.max(0, tP - ORARIO_FINE);
+    for (const k of cod) {
+      if (tk.has(k)) { ult = tk.get(k); nuovi.set(k, Math.floor(ult)); continue; }
+      if (sk(k) === "E") { const dopo = chiavi.find((c) => c > k); if (dopo !== undefined) { nuovi.set(k, Math.floor(tk.get(dopo))); continue; } }
+      nuovi.set(k, Math.floor(ult));
+    }
+    for (let k = a0 + 1; k < p; k++) if (!sk(k) && nuovi.has(k)) nuovi.set(k, Math.floor(ult));   // $$& = ultimo codice
+    stimati++;
+  }
+  // il codice selezionato resta esattamente al timecode del video: se la stima l'ha spostato, si sposta tutto
+  const sp = nuovi.has(i) ? nuovo - nuovi.get(i) : 0;
+  if (sp) for (const [k, t] of nuovi) nuovi.set(k, Math.max(0, t + sp));
+  /* Stesse regole del vivo (motore, "Timecode derivati"): dal video prendono il tempo solo battuta, attacco e free
+   * ball; ricezione = battuta, muro e difesa = ultimo attacco o free ball, alzata = attacco dopo della stessa squadra
+   * meno l'anticipo, $$& = codice prima. Senza, la ricezione usciva al secondo in cui era stata scritta (prova del
+   * 5/12: 1 s dopo la battuta) invece che con la battuta come dal vivo. */
+  const ant = IMP.alzataAnticipo ?? 0.5;
+  const ordine = [...nuovi.keys()].sort((x, y) => x - y);
+  if (IMP.tempiDerivati !== false) {
+    let ultS = null, ultColpo = null, prec = null;
+    for (let n = 0; n < ordine.length; n++) {
+      const k = ordine[n], s = sk(k);
+      if (!s) {
+        if (/^[*a]\$\$&/.test(rows[k].code) && prec !== null) nuovi.set(k, prec);
+        else if (/^[*a]p\d|^[*a]z|^\*\*/.test(rows[k].code)) { ultS = null; ultColpo = null; }
+        prec = nuovi.get(k); continue;
+      }
+      if (s === "S") ultS = nuovi.get(k);
+      else if (s === "A" || s === "F") ultColpo = nuovi.get(k);
+      else if (s === "R" && ultS !== null) nuovi.set(k, ultS);
+      else if ((s === "B" || s === "D") && ultColpo !== null) nuovi.set(k, ultColpo);
+      else if (s === "E") {
+        const j = ordine.slice(n + 1).find((x) => "AFE".includes(sk(x)) || !sk(x));
+        if (j !== undefined && sk(j) === "A" && rows[j].code[0] === rows[k].code[0])
+          nuovi.set(k, Math.max(0, Math.floor(nuovi.get(j) - ant)));
+      }
+      prec = nuovi.get(k);
+    }
+  }
+  for (const k of nuovi.keys()) if (rows[k].f[12] !== "" && rows[k].f[12] != null) sovr++;
+  return { nuovi, sovr, nuovo, da, stimati, scambi: punti.length };
+}
+function allineaOrario(i, tv, fino) {
+  const rows = R.P.rows, P = pianoOrario(i, tv, fino), vecchi = [];
+  for (const [k, t] of P.nuovi) {
+    vecchi.push([k, rows[k].f[12] == null ? "" : rows[k].f[12]]);
+    rows[k].f[12] = String(t);
+    if (isCodeRow(rows[k])) rows[k].f[11] = "1";
+  }
+  return { n: vecchi.length, vecchi };
+}
+async function allineaOrarioComando(i, fino) {
+  const rows = R.P.rows, tv = tVideo();
+  if (secOrario(rows[i].f[7]) === null) return toast("Il codice selezionato non ha né timecode né orario", true);
+  const p = { set: pianoOrario(i, tv, "set"), partita: pianoOrario(i, tv, "partita") };
+  if (!fino) {
+    const sv = (x) => (x.sovr ? ` · ${x.sovr} con timecode da sostituire` : "");
+    fino = await scelta("Allinea da qui in poi · orario dei codici",
+      `<code>${esc(rows[i].code.replace(/~+$/, ""))}</code> (orario ${esc(rows[i].f[7])}) → ${fmtT(Math.floor(tv))}.<br>
+       Le righe seguenti prendono il timecode dalla differenza di orario con questo codice, cioè dal ritmo della
+       rilevazione dal vivo; le alzate ${String(Number(IMP.alzataAnticipo) || 0.5).replace(".", ",")} s prima dell'attacco. Precisione legata
+       al ritardo di digitazione: affinare con F12 dove serve.${p.partita.stimati
+         ? `<br>${p.partita.stimati} scambi su ${p.partita.scambi} hanno tutti i codici con l'orario del fine azione
+            (rilevazione precedente al 5/12/2026 o codici confermati al punto): timecode stimati all'indietro dal punto
+            (ultimo codice ${ORARIO_FINE} s prima, attacchi ogni 4 s, dal ritmo delle rilevazioni dal vivo).` : ""}`,
+      [{ v: "set", t: `Fino alla fine del set ${rows[i].f[8]} (${p.set.nuovi.size} righe${sv(p.set)})` },
+       { v: "partita", t: `Fino alla fine della partita (${p.partita.nuovi.size} righe${sv(p.partita)})`, primaria: true }]);
+    if (!fino) return;
+  }
+  const r = allineaOrario(i, tv, fino);
+  R.undoAllinea = r.vecchi;
+  R.dirty = true; render(); salva(true); selectRow(i, false, false);
+  toast(`Timecode dall'orario dei codici · ${r.n} righe ${fino === "set" ? "fino alla fine del set" : "fino alla fine della partita"} · ${Tasti.etichetta(Tasti.tastoDi("annulla-allinea")) || "Annulla allineamento"} per annullare`);
+}
+/* Primo codice utile per l'allineamento (DV4 9.1.4.3 voce 1, "Vai in cima alla lista"): la prima battuta. */
+function primoCodiceUtile() {
+  const rows = R.P.rows;
+  // la prima battuta senza timecode (partita senza video, o video perso a metà), se no il primo codice senza
+  const senza = (r) => r.f[12] === "" || r.f[12] == null;
+  let k = rows.findIndex((r) => /^[*a]\d\dS/.test(r.code) && senza(r));
+  if (k < 0) k = rows.findIndex((r) => isCodeRow(r) && senza(r));
+  return k;
+}
 function allineaDaQui(i, tv, fino) {
   const rows = R.P.rows, P = pianoAllinea(i, tv), set = rows[i].f[8], vecchi = [];
   for (let k = P.da; k < rows.length; k++) {
@@ -243,7 +400,7 @@ async function allineaDaQuiComando(fino) {
   if (!R.dati.video_ok && !recQui()) return toast("Video non collegato alla partita", true);
   const rows = R.P.rows, i = R.selRow;
   if (i === null || !rows[i]) return toast("Nessun codice selezionato nell'elenco");
-  if (rows[i].f[12] === "" || rows[i].f[12] == null) return toast("Il codice selezionato non ha timecode", true);
+  if (rows[i].f[12] === "" || rows[i].f[12] == null) return allineaOrarioComando(i, fino);
   const tv = tVideo(), P = pianoAllinea(i, tv), d = P.d, sg = (x) => `${x >= 0 ? "+" : "−"}${Math.abs(x)} s`;
   if (!d && !P.dResto) return toast("Timecode già allineato al video");
   if (!fino) {
@@ -255,8 +412,10 @@ async function allineaDaQuiComando(fino) {
     fino = await scelta("Allinea da qui in poi",
       `<code>${esc(rows[i].code.replace(/~+$/, ""))}</code> da ${fmtT(Number(rows[i].f[12]))} a ${fmtT(Math.floor(tv))} ` + resto,
       [{ v: "set", t: `Fino alla fine del set ${rows[i].f[8]} (${conta("set")} righe)` },
-       { v: "partita", t: `Fino alla fine della partita (${conta("partita")} righe)`, primaria: true }]);
+       { v: "partita", t: `Fino alla fine della partita (${conta("partita")} righe)`, primaria: true },
+       ...(secOrario(rows[i].f[7]) !== null ? [{ v: "orario", t: "Dall'orario dei codici…" }] : [])]);
     if (!fino) return;
+    if (fino === "orario") return allineaOrarioComando(i);
   }
   const r = allineaDaQui(i, tv, fino);
   R.undoAllinea = r.vecchi;
@@ -778,7 +937,7 @@ function asgFine() {
 }
 function asgVai(i) {
   R.asg.i = i; R.asg.sq = R.P.rows[i].code[0];            // squadra a cui si assegna: di partenza quella del codice
-  input.value = ""; R.tokTimes = []; R.tokTv = []; R.lastTokens = 0;
+  input.value = ""; R.tokTimes = []; R.tokTv = []; R.tokOra = []; R.lastTokens = 0;
   selectRow(i, false, false); evidenzia(i);
   // le altezze delle righe fuori vista sono stime (content-visibility): se a impaginazione finita è scivolata, si rimette
   setTimeout(() => { const el = R.asg && R.asg.i === i ? $(`#codes .r[data-i="${i}"]`) : null; if (el) portaInVista(el); }, 500);
@@ -919,7 +1078,7 @@ function asgMuro(n, ev, pref) {
 }
 // si resta sullo stesso codice, con lo spezzone che continua
 function asgResta() {
-  input.value = ""; R.tokTimes = []; R.tokTv = []; R.lastTokens = 0;
+  input.value = ""; R.tokTimes = []; R.tokTv = []; R.tokOra = []; R.lastTokens = 0;
   selectRow(R.asg.i, false, false); evidenzia(R.asg.i);
   asgBar(); asgAnteprima();
   input.focus({ preventScroll: true });
@@ -1071,6 +1230,7 @@ function annulla() {
     const c = ScoutEngine.parseNormalized(r.code);
     c.time = r.f[12] === "" || r.f[12] === undefined ? null : Number(r.f[12]);
     c.coords = [r.f[4], r.f[5], r.f[6]];
+    if (r.f[7]) c.clock = r.f[7];
     return c;
   });
   const salvato = (store.get("scout.scritto." + R.path, {}) || {})[chiaveScritto(rows[i])];
@@ -1094,7 +1254,7 @@ function annulla() {
   R.selRow = null; R.dirty = true; R.scritto = []; R.scrittoToccato = false;
   pulisci();
   input.value = voci.map((v) => v[0]).join(" ");
-  R.tokTimes = voci.map((v) => v[1]); R.tokTv = voci.map(() => null); R.lastTokens = voci.length;
+  R.tokTimes = voci.map((v) => v[1]); R.tokTv = voci.map(() => null); R.tokOra = voci.map((v) => v[3] || (v[2] && v[2].clock) || null); R.lastTokens = voci.length;   // orario del codice come scritto
   // se confermi il testo senza cambiarlo valgono i codici originali, con coordinate e tutto quello che
   // il testo non sa dire (es. zona di partenza cambiata a mano su una combinazione)
   R.tokCodici = voci.map((v) => (v[2] ? { txt: v[0], c: v[2] } : null));
