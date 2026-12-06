@@ -58,6 +58,8 @@
       </div>
       <h3>Elenco</h3>
       <div class="seg" id="filtro"><button data-f="mancanti">Da completare</button><button data-f="auto">Automatiche</button><button data-f="tutti" class="on">Tutti</button></div>
+      <button data-f="persi" id="f-persi" class="cr-fmom hidden" title="Scambi in cui il motore vede nel video un'azione che i codici non spiegano (soglia nelle Preferenze)">Possibili attacchi mancanti</button>
+      <button id="b-persi-cerca" class="cr-fmom hidden" title="Analisi del video scambio per scambio (1-2 minuti); il file sync non cambia">Cerca attacchi mancanti nel video</button>
       <button data-f="momenti" id="f-momenti" class="cr-fmom hidden" title="Attacchi o battute con timecode dello scout (A) e stima del motore (B) distanti almeno la soglia A/B (Preferenze, di serie 2 s)">Timecode da validare (A/B)</button>
     </details>
   </aside>
@@ -139,6 +141,12 @@
   <p class="note">Proposte: frequenze delle partite della stagione e di addestramento per zona di partenza, ruolo (posizione rispetto al palleggiatore), fase e ricezione; basi e arrivi delle battute confermati in questa partita si aggiungono allo storico. Automatico = valore inserito dalla preparazione con affidabilità ≥ 90%, da verificare.</p>
   <div class="row-actions"><div class="grow"></div><button class="primary" onclick="$('#help').classList.add('hidden')">Chiudi</button></div>
 </div></div>
+<!-- Rilevazione incorporata sul file corretto (Ctrl+E, doppio clic su un codice dello scambio) -->
+<div id="ril" class="cr-ril hidden">
+  <div class="cr-ril-bar"><b>Rilevazione · File corretto</b><span class="small">Modifiche salvate nel file corretto · al ritorno il Post-scout rilegge la partita</span>
+    <div class="grow"></div><button id="ril-chiudi" class="primary" title="Salva e torna al Post-scout sullo stesso codice">↩ Torna al Post-scout</button></div>
+  <iframe id="ril-frame" title="Rilevazione"></iframe>
+</div>
 <div id="dlg" class="modal hidden"><div class="card" id="dlg-card" style="max-width:720px;max-height:86vh;overflow:auto"></div></div>
 <div id="toast" class="toast hidden"></div>
 <script src="/web/comune.js"></script>

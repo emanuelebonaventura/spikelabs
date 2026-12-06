@@ -35,6 +35,13 @@ PORTA = 8780
 NO_WINDOW = 0x08000000
 COOKIE = "sl_panchina"
 URL_TUNNEL = re.compile(r"https://[a-z0-9-]+\.trycloudflare\.com")
+HOST_TUNNEL = re.compile(r"^[a-z0-9-]+\.trycloudflare\.com$")
+# Tunnel rapido chiesto da SpikeLabs (la stessa richiesta che cloudflared fa con --url): le credenziali restano in
+# cache/panchina/tunnel.json finché l'utente non chiede un indirizzo nuovo, così dopo una caduta, Riavvia tunnel,
+# Ferma/Avvia o un riavvio dell'app il tunnel torna sullo stesso indirizzo e il tablet riprende da solo.
+API_TUNNEL_RAPIDO = "https://api.trycloudflare.com/tunnel"
+CREDENZIALI_RIFIUTATE = re.compile(r"(?i)unauthorized|tunnel not found|invalid tunnel secret|tunnel.*(deleted|does not exist)")
+RIAPERTURA_ATTESE = (2, 5, 10, 20, 30)   # s fra un'uscita di cloudflared e la riapertura, poi resta 30
 HLS_FILE = re.compile(r"^live([0-9a-f]{6}_)?(\d{0,6})\.(m3u8|ts)$")
 
 
@@ -121,6 +128,9 @@ class Panchina:
         self.ping_falliti = 0
         self.ping_quando = 0.0
         self._salute_stop = threading.Event()
+        self.rapido = None                # {"id", "hostname", "file"}: credenziali del tunnel (anche in tunnel.json)
+        self.uscite = 0                   # uscite di cloudflared di fila senza connessioni registrate
+        self._apertura = False            # una richiesta di tunnel nuovo è in corso
         self.payload = None
         self.vista = None
         self.tabellino = None
@@ -166,7 +176,7 @@ class Panchina:
                 self.avviata = time.time()
         # il video dal vivo: la prossima registrazione (o quella che parte adesso) scrive anche l'HLS
         self.cattura.hls = {"dir": self.hls_dir, "altezza": self.qualita}
-        if self.tunnel is None or self.tunnel.poll() is not None:
+        if (self.tunnel is None or self.tunnel.poll() is not None) and not self._apertura:
             self._tunnel(cloudflared)
         return self.stato()
 
@@ -182,15 +192,20 @@ class Panchina:
             return d
         return self.hls_dir
 
-    def riavvia_tunnel(self, cloudflared=""):
-        """Riavvia solo cloudflared mantenendo acceso il server locale e i dati della partita."""
+    def riavvia_tunnel(self, cloudflared="", nuovo=False):
+        """Riavvia solo cloudflared mantenendo acceso il server locale e i dati della partita.
+        L'indirizzo resta lo stesso; nuovo=True scarta le credenziali e ne chiede uno nuovo."""
         with self.lock:
-            if self.server is None:
+            if self.server is None or self._apertura:
                 return self.stato()
             tun = self.tunnel
             exe = cloudflared or self.tunnel_exe or None
             self.tunnel = None
-            self.url = ""
+            if nuovo:
+                self._scarta_credenziali()
+            if self.rapido is None and not os.path.exists(self._file_credenziali()):
+                self.url = ""
+                self.pubblicato = False
             self.tunnel_conn = 0
             self.tunnel_errore = ""
             self.ping_ok = None
@@ -218,10 +233,15 @@ class Panchina:
             self.tunnel_conn, self.tunnel_errore = 0, ""
             self.ping_ok, self.ping_ms, self.ping_falliti, self.ping_quando = None, None, 0, 0.0
             self.sessioni.clear()
+            self.uscite, self.pubblicato = 0, False   # le credenziali restano: al prossimo Avvia stesso indirizzo
         self._salute_stop.set()
         self.cattura.hls = None
         if tun is not None and tun.poll() is None:
             tun.terminate()
+            try:
+                tun.wait(timeout=3)
+            except Exception:
+                pass
         if srv is not None:
             threading.Thread(target=lambda: (srv.shutdown(), srv.server_close()), daemon=True).start()
         return self.stato()
@@ -324,66 +344,169 @@ class Panchina:
                     self._scarico_cf = False
             threading.Thread(target=scarica, daemon=True).start()
             return
-        self._salute_stop = threading.Event()
         with self.lock:
+            if self._apertura:
+                return
+            self._apertura = True
             self.tunnel_stato = "in avvio"
-            self.url = ""
-            self.tunnel_conn = 0
-            self.tunnel_errore = ""
-            self.ping_ok = None
-            self.ping_ms = None
-            self.ping_falliti = 0
-            self.ping_quando = 0.0
-        # --protocol http2: usa TCP 443 invece di QUIC/UDP 7844, molto più stabile su hotspot 4G/5G e Wi-Fi da palestra
-        p = subprocess.Popen(
-            [exe, "tunnel", "--no-autoupdate", "--protocol", "http2", "--url", f"http://127.0.0.1:{PORTA}"],
-            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-            creationflags=NO_WINDOW,
-        )
-        self.tunnel = p
+        threading.Thread(target=self._apri_tunnel, args=(exe,), daemon=True).start()
 
-        def leggi():
-            salute_avviata = False
-            for riga in iter(p.stdout.readline, b""):
-                t = riga.decode("utf-8", "replace").strip()
-                if not t:
-                    continue
-                self.tunnel_log.append(t[-240:])
-                m = URL_TUNNEL.search(t)
-                if m and not self.url:
-                    with self.lock:
-                        self.url = m.group(0)
-                        self.tunnel_stato = "in pubblicazione"     # il QR si mostra quando l'indirizzo risponde
-                        self.pubblicato = False
-                    if not salute_avviata:
-                        salute_avviata = True
-                        threading.Thread(target=self._salute_tunnel, args=(p, self.url, self._salute_stop), daemon=True).start()
-                elif "Registered tunnel connection" in t:
-                    with self.lock:
-                        self.tunnel_conn += 1
-                        self.tunnel_errore = ""
-                        if self.url and self.pubblicato and self.tunnel_stato in ("in avvio", "riconnessione", "non raggiungibile"):
-                            self.tunnel_stato = "attivo"
-                elif ("Unregistered tunnel connection" in t or "Connection terminated" in t
-                      or "Lost connection" in t or "Failed to dial" in t or "ERR " in t):
-                    sceso_a_zero = False
-                    with self.lock:
-                        if "Unregistered tunnel connection" in t or "Connection terminated" in t:
-                            self.tunnel_conn = max(0, self.tunnel_conn - 1)
-                        self.tunnel_errore = t[-180:]
-                        if not self.url:
-                            self.tunnel_stato = "errore: " + t[-140:]
-                        elif self.tunnel_conn == 0:
-                            self.tunnel_stato = "riconnessione"
-                            sceso_a_zero = True
-                    if sceso_a_zero:
-                        _diario("panchina-tunnel-caduto", errore=t[-180:])
-            if self.tunnel is p:
+    def _file_credenziali(self):
+        return os.path.join(self.dir, "tunnel.json")
+
+    def _scarta_credenziali(self):
+        """Il prossimo tunnel avrà un indirizzo nuovo (chiamata con self.lock preso)."""
+        self.rapido = None
+        self.url = ""
+        self.pubblicato = False
+        try:
+            os.remove(self._file_credenziali())
+        except OSError:
+            pass
+
+    def _credenziali(self):
+        """Credenziali del tunnel di questa sessione; se mancano ne chiede uno nuovo a Cloudflare.
+        None = Cloudflare non le ha date: si apre il tunnel con --url (indirizzo nuovo a ogni riapertura)."""
+        rap = self.rapido
+        if rap and os.path.exists(rap["file"]):
+            return rap
+        f = self._file_credenziali()
+        try:                                    # quelle salvate (anche da prima di un riavvio dell'app)
+            with open(f, encoding="utf-8") as fh:
+                d = json.load(fh)
+            host = str(d.get("Hostname") or "")
+            if HOST_TUNNEL.match(host) and d.get("TunnelID") and d.get("TunnelSecret") and d.get("AccountTag"):
+                rap = {"id": str(d["TunnelID"]), "hostname": host, "file": f}
                 with self.lock:
-                    self.tunnel_stato = "fermo"
-                    self.tunnel_conn = 0
-                _diario("panchina-tunnel-fermo", codice=p.poll())
-        threading.Thread(target=leggi, daemon=True).start()
+                    self.rapido = rap
+                return rap
+        except (OSError, ValueError, AttributeError):
+            pass
+        try:
+            req = urllib.request.Request(API_TUNNEL_RAPIDO, data=b"", method="POST",
+                                         headers={"User-Agent": "cloudflared", "Content-Type": "application/json"})
+            with urllib.request.urlopen(req, timeout=15) as r:
+                d = json.load(r)
+            res = d.get("result") or {}
+            host = str(res.get("hostname") or "")
+            if not (HOST_TUNNEL.match(host) and res.get("id") and res.get("secret") and res.get("account_tag")):
+                raise ValueError("risposta inattesa da Cloudflare")
+            os.makedirs(self.dir, exist_ok=True)
+            with open(f, "w", encoding="utf-8") as fh:     # cloudflared ignora il campo Hostname
+                json.dump({"AccountTag": res["account_tag"], "TunnelSecret": res["secret"], "TunnelID": res["id"],
+                           "Hostname": host}, fh)
+            rap = {"id": str(res["id"]), "hostname": host, "file": f}
+            with self.lock:
+                self.rapido = rap
+            _diario("panchina-tunnel-nuovo", indirizzo=host)
+            return rap
+        except Exception as e:  # noqa: BLE001 — si ripiega sul tunnel con --url
+            _diario("panchina-tunnel-credenziali", errore=str(e)[:200])
+            return None
+
+    def _apri_tunnel(self, exe):
+        try:
+            rap = self._credenziali()
+            with self.lock:
+                if self.server is None:                 # Panchina fermata nel frattempo
+                    return
+                self._salute_stop = threading.Event()
+                url = f"https://{rap['hostname']}" if rap else ""
+                if not url or url != self.url:
+                    self.pubblicato = False
+                self.url = url
+                self.tunnel_stato = "riconnessione" if self.pubblicato else "in avvio"
+                self.tunnel_conn = 0
+                self.tunnel_errore = ""
+                self.ping_ok = None
+                self.ping_ms = None
+                self.ping_falliti = 0
+                self.ping_quando = 0.0
+                stop_ev = self._salute_stop
+                # --protocol http2: usa TCP 443 invece di QUIC/UDP 7844, molto più stabile su hotspot 4G/5G e Wi-Fi da palestra
+                cmd = [exe, "tunnel", "--no-autoupdate", "--protocol", "http2", "--url", f"http://127.0.0.1:{PORTA}"]
+                if rap:
+                    cmd += ["--credentials-file", rap["file"], "run", rap["id"]]
+                p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                     stderr=subprocess.STDOUT, creationflags=NO_WINDOW)
+                self.tunnel = p
+        except Exception as e:  # noqa: BLE001
+            self.tunnel_stato = "errore: " + str(e)[:140]
+            _diario("panchina-tunnel-avvio", errore=str(e)[:200])
+            return
+        finally:
+            self._apertura = False
+        if rap:
+            threading.Thread(target=self._salute_tunnel, args=(p, url, stop_ev), daemon=True).start()
+        threading.Thread(target=self._leggi_tunnel, args=(p, exe, rap), daemon=True).start()
+
+    def _leggi_tunnel(self, p, exe, rap):
+        """Log di cloudflared → stato. Se cloudflared si chiude da solo lo si riapre (stesse credenziali, stesso indirizzo)."""
+        salute_avviata = bool(rap)
+        registrate = 0
+        for riga in iter(p.stdout.readline, b""):
+            t = riga.decode("utf-8", "replace").strip()
+            if not t:
+                continue
+            self.tunnel_log.append(t[-240:])
+            m = None if rap else URL_TUNNEL.search(t)
+            if m and not self.url:
+                with self.lock:
+                    self.url = m.group(0)
+                    self.tunnel_stato = "in pubblicazione"     # il QR si mostra quando l'indirizzo risponde
+                    self.pubblicato = False
+                if not salute_avviata:
+                    salute_avviata = True
+                    threading.Thread(target=self._salute_tunnel, args=(p, self.url, self._salute_stop), daemon=True).start()
+            elif "Registered tunnel connection" in t:
+                registrate += 1
+                with self.lock:
+                    self.tunnel_conn += 1
+                    self.tunnel_errore = ""
+                    self.uscite = 0
+                    if self.url and self.pubblicato and self.tunnel_stato in ("in avvio", "riconnessione", "non raggiungibile"):
+                        self.tunnel_stato = "attivo"
+            elif rap and "ERR" in t and CREDENZIALI_RIFIUTATE.search(t):
+                # Cloudflare non riconosce più il tunnel: si riapre con un indirizzo nuovo
+                with self.lock:
+                    if self.rapido is rap:
+                        self._scarta_credenziali()
+                    self.tunnel_errore = t[-180:]
+                _diario("panchina-tunnel-rifiutato", errore=t[-180:])
+                p.terminate()
+            elif ("Unregistered tunnel connection" in t or "Connection terminated" in t
+                  or "Lost connection" in t or "Failed to dial" in t or "ERR " in t):
+                sceso_a_zero = False
+                with self.lock:
+                    if "Unregistered tunnel connection" in t or "Connection terminated" in t:
+                        self.tunnel_conn = max(0, self.tunnel_conn - 1)
+                    self.tunnel_errore = t[-180:]
+                    if not self.url:
+                        self.tunnel_stato = "errore: " + t[-140:]
+                    elif self.tunnel_conn == 0:
+                        self.tunnel_stato = "riconnessione"
+                        sceso_a_zero = True
+                if sceso_a_zero:
+                    _diario("panchina-tunnel-caduto", errore=t[-180:])
+        p.wait()
+        with self.lock:
+            if self.tunnel is not p:                    # fermata o riavviata dall'utente
+                return
+            self.tunnel_conn = 0
+            if not registrate:
+                self.uscite += 1
+            attesa = RIAPERTURA_ATTESE[min(self.uscite, len(RIAPERTURA_ATTESE) - 1)]
+            self.tunnel_stato = "riconnessione"
+        _diario("panchina-tunnel-fermo", codice=p.poll(), riapertura_s=attesa)
+        self._salute_stop.set()
+        time.sleep(attesa)
+        with self.lock:
+            if self.tunnel is not p or self.server is None:
+                return
+            self.tunnel = None
+            stesso = self.rapido is rap and rap is not None
+        _diario("panchina-tunnel-riapertura", stesso_indirizzo=stesso)
+        self._tunnel(exe)
 
     def _salute_tunnel(self, p, url, stop_ev):
         """Verifica periodica dall'esterno (<url>/api/ping): misura la latenza reale del tunnel

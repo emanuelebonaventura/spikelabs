@@ -296,8 +296,12 @@ const PREF_SCHEMA = [
     { t: "Revisione", voci: [
       { k: "cr.autoAvanti", tipo: "bool", def: true, t: "Avanzamento automatico a record completo" },
       { k: "cr.filtro", tipo: "scelta", def: "tutti", voci: [["mancanti", "Da completare"], ["auto", "Automatiche"], ["tutti", "Tutti"]], t: "Filtro dell'elenco all'apertura" },
-      { k: "cr.campi", tipo: "campi", def: { comb: true, base: true, arr: true, est: true, t: false }, t: "Campi da rivedere",
-        campi: [["comb", "Combinazione"], ["base", "Base"], ["arr", "Arrivo"], ["est", "Colpo"], ["t", "Timecode di tutti gli attacchi"]].map(([s, t]) => ({ s, t, tipo: "bool" })) },
+      { k: "cr.campi", tipo: "campi", def: { comb: true, base: true, arr: true, est: true, dopo: true, t: false }, t: "Campi da rivedere",
+        campi: [["comb", "Combinazione"], ["base", "Base"], ["arr", "Arrivo"], ["est", "Colpo"], ["dopo", "Dopo l'attacco (muro e difesa)"], ["t", "Timecode di tutti gli attacchi"]].map(([s, t]) => ({ s, t, tipo: "bool" })) },
+      { k: "cr.sogliaMancanti", tipo: "num", def: 4, min: 2, max: 8, step: 0.5, t: "Possibili attacchi mancanti da",
+        nota: "Guadagno minimo del motore per segnalare uno scambio. Misurato togliendo attacchi veri: 3 = 64% ritrovati, 12% degli scambi intatti segnalati; 4 = 46% e 4%; 5 = 25% e 2%." },
+      { k: "cr.dopoSoloContinua", tipo: "bool", def: false, t: "Dopo l'attacco solo su + − !",
+        nota: "Spenta: muro e difesa su tutti gli attacchi; da completare solo su + − ! o con un giocatore 00. Accesa: la riga compare solo dove lo scambio continua." },
     ] },
     { t: "Timecode del motore", voci: [
       { k: "cr.sogliaAB", tipo: "num", def: 2, min: 1, max: 10, step: 1, unita: "s", t: "Confronto A/B da",

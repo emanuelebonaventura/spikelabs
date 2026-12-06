@@ -205,15 +205,18 @@ def start_conversion(name, info):
     threading.Thread(target=run, daemon=True).start()
 
 
-def start_sync(name, dopo=None):
+def start_sync(name, dopo=None, mancanti=False):
+    """Sincronizzazione nel motore; mancanti=True = solo la ricerca degli attacchi non scritti (sync invariato)."""
+    tipo = "mancanti" if mancanti else "sincronizzazione"
     with _lock:
         cur = _jobs.get(name) or {}
-        if cur.get("stato") == "in corso" and cur.get("tipo") == "sincronizzazione":
+        if cur.get("stato") == "in corso" and cur.get("tipo") in ("sincronizzazione", "mancanti"):
             return
-        _jobs[name] = {"tipo": "sincronizzazione", "stato": "in corso", "avanzamento": 2, "messaggio": "Avvio sincronizzazione…"}
+        _jobs[name] = {"tipo": tipo, "stato": "in corso", "avanzamento": 2,
+                       "messaggio": "Avvio ricerca attacchi non scritti…" if mancanti else "Avvio sincronizzazione…"}
 
     def run():
-        p = subprocess.Popen([VENV_PY, "-u", os.path.join(TRACKER, "sincronizza.py"), name], cwd=TRACKER,
+        p = subprocess.Popen([VENV_PY, "-u", os.path.join(TRACKER, "sincronizza.py"), name] + (["--mancanti"] if mancanti else []), cwd=TRACKER,
                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="ignore",
                              creationflags=NO_WINDOW, env={**os.environ, "PYTHONIOENCODING": "utf-8"})
         last = ""
@@ -224,9 +227,14 @@ def start_sync(name, dopo=None):
             last = s
             low = s.lower()
             m = re.search(r"(\d+)/(\d+) scambi", s)
+            mn = re.search(r"attacchi non scritti: (\d+)/(\d+)", s)
             with _lock:
                 cur_p = _jobs[name].get("avanzamento", 0)
-                if m:
+                if mn:
+                    pct = int(30 + 65 * int(mn.group(1)) / max(int(mn.group(2)), 1)) if mancanti else 96
+                    _jobs[name]["avanzamento"] = max(cur_p, min(96, pct))
+                    _jobs[name]["messaggio"] = f"Ricerca attacchi non scritti: {mn.group(1)}/{mn.group(2)} scambi"
+                elif m:
                     tot = max(int(m.group(2)), 1)
                     pct = int(25 + 70 * int(m.group(1)) / tot)
                     _jobs[name]["avanzamento"] = max(cur_p, min(95, pct))
@@ -255,7 +263,7 @@ def start_sync(name, dopo=None):
                 else:
                     _jobs[name]["messaggio"] = last[-120:]
         ok = p.wait() == 0
-        msg = "File sync pronto" if ok else last[-200:]
+        msg = ("Ricerca attacchi non scritti completata" if mancanti else "File sync pronto") if ok else last[-200:]
         if ok and dopo:
             try:
                 msg = dopo() or msg
@@ -1034,6 +1042,16 @@ def motore_sincronizza(path, cambio_campo="non cambiare", battute="non cambiare"
         return sincronizza_file(_base_dvw(path))
     start_sync(st["chiave"])
     return {"ok": True, "chiave": st["chiave"], "file": sync_path(_base_dvw(path))}
+
+
+def motore_mancanti(path):
+    """Ricerca degli scambi con un probabile attacco non scritto (motore, `sincronizza.py --mancanti`): il file sync
+    non cambia, il risultato va in "<nome> - sync.mancanti.json" (.spikelabs) e il Post-scout lo legge."""
+    st = motore_stato(path)
+    if not st["analizzata"] or not st["nel_motore"]:
+        raise ValueError("Analisi video della partita richiesta (Partite → Analisi video)")
+    start_sync(st["chiave"], mancanti=True)
+    return {"ok": True, "chiave": st["chiave"]}
 
 
 def collega_video(path, vp, bak=True):
@@ -1872,7 +1890,14 @@ def tempi_motore(base):
     # che hanno una stima nel registro; le altre sono la battuta dello scout copiata
     battute = [[t.video_time, stime[str(t.row.index)].get("livello")] if str(t.row.index) in stime else [None, None]
                for ra in Match(sp).rallies for t in ra.touches if t.skill == "S"]
-    return {"file": sp, "tempi": tempi, "battute": battute}
+    # righe di scout del file sync: la pagina ne ricava set, punteggio, squadra e giocatore di ogni attacco e battuta
+    # e li abbina a quelli del file aperto per scambio (non per ordine): inserire o togliere un attacco non sposta
+    # le stime degli altri
+    righe = dvw_scrivi.leggi(sp)["righe"]
+    # scambi con un probabile attacco non scritto (sincronizza.cerca_mancanti): set, punteggio prima, istante, squadra
+    mp = percorsi.accessorio(os.path.splitext(sp)[0] + ".mancanti.json")
+    mancanti = read_json(mp, {}).get("scambi") if os.path.exists(mp) else None
+    return {"file": sp, "tempi": tempi, "battute": battute, "righe": righe, "mancanti": mancanti}
 
 
 def correzione_apri(path):
@@ -2112,6 +2137,8 @@ def panchina_comando(body):
         st = PANCHINA.ferma()
     elif a == "riavvia-tunnel":
         st = PANCHINA.riavvia_tunnel(panchina.cloudflared_exe(HERE) or None)
+    elif a == "nuovo-indirizzo":
+        st = PANCHINA.riavvia_tunnel(panchina.cloudflared_exe(HERE) or None, nuovo=True)
     elif a == "overlay-chiave":
         PANCHINA.nuova_chiave()
         st = PANCHINA.stato()
@@ -3150,6 +3177,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(motore_insegna(body["path"], body.get("usa", True)))
             if u.path == "/api/modello/addestra":
                 return self._json(modello_addestra())
+            if u.path == "/api/motore/mancanti":
+                return self._json(motore_mancanti(body["path"]))
             if u.path == "/api/motore/sincronizza":
                 return self._json(motore_sincronizza(body["path"], body.get("cambio_campo", "non cambiare"),
                                                           body.get("battute", "non cambiare")))

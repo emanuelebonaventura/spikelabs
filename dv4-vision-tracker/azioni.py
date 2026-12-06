@@ -527,6 +527,54 @@ def place(p, ra, model, w_prior=1.0, w_first=None):
     return [x for (_, nascosta), x in zip(seq, grid[path[::-1]]) if not nascosta]
 
 
+# ------------------------------------------------------------------ attacco non scritto
+# Guadagno della programmazione dinamica concedendo un'azione libera in più: se un attacco manca nello scout, il
+# video ha un picco che le azioni scritte non spiegano. Misurato con ricerca/attacchi_mancanti.py (vedi doc).
+SOGLIA_MANCANTE = 2.0   # si salvano da qui in su; il Post-scout mostra da cr.sogliaMancanti (di serie 4)
+
+
+def _punteggio(seq, em, grid, s, mu1):
+    """Valore della programmazione dinamica di `place` per la sequenza [(squadra, fondamentale)] e istanti scelti."""
+    K, M = len(seq), len(grid)
+    if K == 0:
+        return 0.0, []
+    best = np.full((K, M), -1e18)
+    back = np.zeros((K, M), int)
+    best[0] = em[seq[0][0]] + gap_logp(grid - s, True, mu1)
+    G = grid[None, :] - grid[:, None]
+    for k in range(1, K):
+        stessa = seq[k][0] == seq[k - 1][0] and seq[k][1] == "A" and seq[k - 1][1] == "A"
+        tr = np.where(G >= (STESSA_MIN if stessa else 1.0), gap_logp(G, False), -1e18)
+        tot = best[k - 1][:, None] + tr
+        back[k] = np.argmax(tot, axis=0)
+        best[k] = tot[back[k], np.arange(M)] + em[seq[k][0]]
+    j = int(np.argmax(best[-1]))
+    path = [j]
+    for k in range(K - 1, 0, -1):
+        j = back[k, j]
+        path.append(j)
+    return float(best[-1].max()), list(grid[path[::-1]])
+
+
+def attacco_mancante(p, ra, model):
+    """(guadagno, istante, squadra) dell'azione in più che spiega meglio il video dello scambio; None senza battuta."""
+    if not ra.serve or ra.serve.video_time is None:
+        return None
+    seq = [(t.team, "?" if nascosta else t.skill) for t, nascosta in azioni_con_passaggi(ra)]
+    s = ra.serve.video_time
+    grid = np.arange(s + 1.0, s + 4 + 5 * (len(seq) + 2) + 6, STEP)
+    em = {t: model(p.features_batch(grid, t, p.side_key(ra))) for t in ("*", "a")}
+    mu1 = getattr(p, "first_mu", 3.0)
+    base, _ = _punteggio(seq, em, grid, s, mu1)
+    meglio = (-1e18, None, None)
+    for pos in range(len(seq) + 1):
+        for team in ("*", "a"):
+            v, tt = _punteggio(seq[:pos] + [(team, "?")] + seq[pos:], em, grid, s, mu1)
+            if v > meglio[0]:
+                meglio = (v, float(tt[pos]), team)
+    return meglio[0] - base, meglio[1], meglio[2]
+
+
 def stima_anticipo_battuta(p, model=None, sets=None):
     """Quanto dopo la S arriva di solito il primo attacco in QUESTA partita.
 

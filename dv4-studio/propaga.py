@@ -236,6 +236,8 @@ def _registro(path, prima, dopo, ids, cambiate):
                 nuovo_reg[str(n)] = r
             n += 1
         reg[chiave] = nuovo_reg
+    # le chiavi sono già riallineate qui: le firme salvate dal Post-scout (file prima della modifica) non valgono più
+    reg.pop("firme", None)
     # base dell'alzata cambiata nello scout → confermata sull'attacco che segue
     att = [k for k, f in enumerate(dopo) if _skill(f) == "A"]
     for k, f in enumerate(dopo):

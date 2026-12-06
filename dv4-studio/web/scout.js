@@ -20,7 +20,13 @@ async function avvio() {
   sel.onchange = () => caricaStagione(sel.value);
   if (sel.value) await caricaStagione(sel.value);
   const qs = new URLSearchParams(location.search);
-  if (qs.get("path")) { history.replaceState(null, "", "/scout"); apriPartita(qs.get("path")); }
+  // incorporata nel Post-scout (sul file corretto, posizionata su una riga): non cambia la partita "ultima aperta"
+  // né la sessione della Rilevazione, e non ha la barra di navigazione
+  if (qs.get("incorporato")) {
+    R.incorporato = { riga: qs.get("riga") === null ? null : Number(qs.get("riga")), t: qs.get("t") === null ? null : Number(qs.get("t")) };
+    document.body.classList.add("incorporato");
+  }
+  if (qs.get("path")) { if (!R.incorporato) history.replaceState(null, "", "/scout"); apriPartita(qs.get("path")); }
   else if (qs.get("nuova")) { history.replaceState(null, "", "/scout"); $("#btn-nuova").click(); }
   else if (store.get("scout.ultima", "")) apriPartita(store.get("scout.ultima", ""), true);   // si riprende la partita aperta
   else location.replace("/");   // nessuna partita aperta: l'elenco è la schermata Partite (l'utente 2026-11-23)
@@ -107,7 +113,8 @@ async function apriPartita(path, ripresa = false) {
     if (ripresa) { store.set("scout.ultima", ""); location.replace("/"); return; }   // la partita di prima non c'è più: si torna alle Partite
     return toast("Apertura non riuscita: " + e.message, true);
   }
-  R.path = path; store.set("scout.ultima", path); store.set("partita.attiva", path);
+  R.path = path;
+  if (!R.incorporato) { store.set("scout.ultima", path); store.set("partita.attiva", path); }
   if (!/[\\/]dv4-studio[\\/]stagioni[\\/]/i.test(path))
     toast("File fuori dalle stagioni di SpikeLabs: al primo salvataggio viene creata una copia .bak", false);
   const tab = R.st || {};
@@ -124,7 +131,7 @@ async function apriPartita(path, ripresa = false) {
   // file aperto e altre versioni della partita: si salva prima di cambiare
   selettoreFile($("#file-ver"), path, async (p) => {
     if (R.dirty) await salva();
-    if (/ - corretto\.dvw$/i.test(p)) toast("File corretto aperto: le modifiche vanno in questo file. Inserire o rimuovere attacchi sposta l'abbinamento con il registro del Post-scout", false);
+    if (/ - corretto\.dvw$/i.test(p)) toast("File corretto aperto: le modifiche vanno in questo file", false);
     apriPartita(p);
   });
   $("#n-home").textContent = R.dati.squadre["*"].nome; $("#n-away").textContent = R.dati.squadre.a.nome;
@@ -133,14 +140,29 @@ async function apriPartita(path, ripresa = false) {
   render();
   if (!P.inSet && !P.finished) setTimeout(() => formazioni(), 50);
   else prefillServe();
+  if (R.incorporato) { posizionaIncorporata(); return; }   // fuoco sull'elenco codici, sul codice scelto
   riprendiSessione();
   $("#input").focus();
+}
+/* Rilevazione incorporata: video dove era il Post-scout, codice scelto selezionato al centro dell'elenco */
+function posizionaIncorporata() {
+  const { riga, t } = R.incorporato;
+  if (t !== null && !Number.isNaN(t)) R.tRipresa = t;
+  if (riga !== null && R.P.rows[riga]) {
+    selectRow(riga, true, false); evidenzia(riga); $("#codes").focus();
+    // l'elenco si impagina dopo (righe con altezza stimata, video che si carica): si ricentra finché
+    // il codice è ancora quello scelto e fuori dalla fascia centrale
+    for (const ms of [300, 900, 2000]) setTimeout(() => {
+      const el = $(`#codes .r[data-i="${riga}"]`);
+      if (R.selRow === riga && el) portaInVista(el);
+    }, ms);
+  }
 }
 /* Sessione di lavoro: cambiando pagina (Tabellino, Analisi…) e tornando in Rilevazione si ritrova la partita
  * com'era: posizione del video, testo nel quadro con i suoi timecode, azione in corso. Le righe sono già nel
  * file (salvataggio automatico); qui c'è solo quello che non è ancora un punto. */
 function salvaSessione() {
-  if (!R.P || !R.path) return;
+  if (!R.P || !R.path || R.incorporato) return;
   store.set("scout.sessione", { path: R.path, t: R.dati && R.dati.video_ok ? video.currentTime : null,
     val: input.value, tokTimes: R.tokTimes, tokTv: R.tokTv, tokOra: R.tokOra, lastTokens: R.lastTokens, attesaS: R.attesaS, proposta: R.proposta,
     rally: R.P.rally, scritto: R.scritto, serving: R.P.serving, righe: R.P.rows.length });
@@ -1336,7 +1358,7 @@ async function panchina() {
     </div>
     <label class="chk pan-lan"><input type="checkbox" id="pan-lan" ${lanInit ? "checked" : ""}> Accesso anche in rete locale (stesso Wi-Fi o hotspot, stesso PIN)</label>
     <div id="pan-info" class="pan-info"></div>
-    <div class="row-actions"><button id="pan-ferma" class="ghost">Ferma la panchina</button><button id="pan-riavvia" class="ghost hidden">Riavvia tunnel</button><div class="grow"></div><button onclick="chiudiDialog()">Chiudi</button><button class="primary" id="pan-avvia">${s0.attiva ? "Applica" : "Avvia"}</button></div>`);
+    <div class="row-actions"><button id="pan-ferma" class="ghost">Ferma la panchina</button><button id="pan-riavvia" class="ghost hidden" title="Riapre il tunnel sullo stesso indirizzo">Riavvia tunnel</button><button id="pan-nuovo" class="ghost hidden" title="Indirizzo e QR nuovi: i tablet collegati vanno ricollegati">Nuovo indirizzo</button><div class="grow"></div><button onclick="chiudiDialog()">Chiudi</button><button class="primary" id="pan-avvia">${s0.attiva ? "Applica" : "Avvia"}</button></div>`);
   const qDef = String(s0.qualita || store.get("panchina.qualita", 720));
   $("#pan-q").value = ["480", "720", "1080"].includes(qDef) ? qDef : "720";
   $("#pan-ferma").classList.toggle("hidden", !s0.attiva);
@@ -1367,6 +1389,7 @@ async function panchina() {
     if (!s || !$("#pan-info")) return;
     pulsantePanchina(s);
     $("#pan-riavvia").classList.toggle("hidden", !s.attiva || s.cloudflared === false);
+    $("#pan-nuovo").classList.toggle("hidden", !s.attiva || s.cloudflared === false);
     if (!s.attiva) {
       qrUrl = "";
       $("#pan-info").innerHTML = `<span class="small">Panchina spenta.</span>`;
@@ -1413,13 +1436,28 @@ async function panchina() {
     qrUrl = "";
     try {
       const s = await api("/api/panchina", { azione: "riavvia-tunnel" });
-      toast("Tunnel Cloudflare riavviato: nuovo indirizzo in arrivo");
+      toast(s.url ? "Tunnel Cloudflare riavviato sullo stesso indirizzo" : "Tunnel Cloudflare riavviato: indirizzo in arrivo");
+      disegna({ ...s, cloudflared: true });
+    } catch (e) { toast(e.message, true); }
+  };
+  let nuovoArmato = 0;
+  $("#pan-nuovo").onclick = async () => {
+    const b = $("#pan-nuovo");
+    if (Date.now() - nuovoArmato > 4000) {          // secondo clic entro 4 s: l'indirizzo vecchio smette di funzionare
+      nuovoArmato = Date.now(); b.textContent = "Confermare nuovo indirizzo";
+      setTimeout(() => { if ($("#pan-nuovo")) $("#pan-nuovo").textContent = "Nuovo indirizzo"; }, 4000);
+      return;
+    }
+    nuovoArmato = 0; b.textContent = "Nuovo indirizzo"; qrUrl = "";
+    try {
+      const s = await api("/api/panchina", { azione: "nuovo-indirizzo" });
+      toast("Indirizzo nuovo in arrivo: i tablet vanno ricollegati con il QR nuovo");
       disegna({ ...s, cloudflared: true });
     } catch (e) { toast(e.message, true); }
   };
   $("#pan-ferma").onclick = async () => {
     await api("/api/panchina", { azione: "ferma" }).catch(() => {});
-    PAN.attiva = false; $("#pan-ferma").classList.add("hidden"); $("#pan-riavvia").classList.add("hidden"); $("#pan-avvia").textContent = "Avvia";
+    PAN.attiva = false; $("#pan-ferma").classList.add("hidden"); $("#pan-riavvia").classList.add("hidden"); $("#pan-nuovo").classList.add("hidden"); $("#pan-avvia").textContent = "Avvia";
     disegna(await api("/api/panchina").catch(() => null));
   };
 }

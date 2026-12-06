@@ -1,0 +1,24 @@
+# Distribuzione, installazione, verifica
+
+## Repository
+Git nella cartella `Aquila`, remoto GitHub privato `emanuelebonaventura/spikelabs`. `.gitignore` esclude `.dvw`, video, `.npz`, venv, cache, `stagioni/`, `Doc/`, configurazioni personali, `.jks`, binari pesanti (`.exe`, `.onnx`, `.apk`).
+
+## Verifica (`strumenti/verifica.py`)
+Sintassi di tutti i `.py` e `.js`, nessun riferimento CDN, test Node (`parse.js`, `arrivo_base.js`, `colpo_muro.js`, `annulla.js`, `orario_codici.js`), Python (`tests/live_e_distro.py`, `distro_delta.py`, `tabellino.py`, `compatibilita_dv4.py`, `smoke_web.py`: server su porta effimera, API, asset, 12 pagine in Chrome headless). Gira prima di ogni pubblicazione e la blocca se fallisce.
+
+## Aggiornamenti (`strumenti/distro.py`)
+- Release `v<AAAA.MM.GG-HHMM>`: `manifest.json` + `codice.zip` con **solo i file leggeri cambiati**; un file invariato ha `pack: "codice@<tag>"` (release dove è cambiato l'ultima volta; `zip_di`). Pesanti (> 2 MB: cloudflared, ONNX, modelli) nella release fissa `assets-pesanti` come `h_<sha256>.bin`. **Le release vecchie non si cancellano.**
+- Pacchetto completo nella release fissa `installazione` (`SpikeLabs-installazione.zip`, `_pacchetto_installazione`), rifatto se cambiano i pesanti, se manca o con `--completo`. `_gh_ultima_release` la salta.
+- `elenco_programma`: codice, web, predefiniti, `bin`, modelli, `stagioni/<n>/stagione.json`, `tasti.json`, `impostazioni.json`, `preferenze.json`. Mai: partite, video, `partite.json`, dati del motore, salvati. APK escluso.
+- `da_installare` / `_applica_piano`: file dati cambiati in locale → tenuto il locale e unite solo le voci mancanti (`_unisci_dati`: squadre, giocatori per numero, combinazioni/chiamate per codice, tasti per azione, chiavi); `stagione.json` mai in `togli`; crea `scout/` per stagioni nuove. Backup in `%LOCALAPPDATA%\SpikeLabs\aggiornamenti\prima di <v>` (ultime 3), `ripristina`. `requirements.txt` cambiato o moduli mancanti → pip con finestra (`ripara_pacchetti`).
+- Avvio (`SpikeLabs.bat` → `distro.py avvio`): controllo rapido (`_RAPIDO`, timeout 6/8 s), `file_mancanti`, finestra tkinter (`Domande.progresso`), richiesta token se manca. Token in `aggiornamenti.json` o `gh auth token`. `trova_installazione(arg)`: con cartella indicata vale solo quella.
+- Pubblicazione: `strumenti/Pubblica aggiornamento.bat` o Preferenze → Aggiornamenti → Verifica e pubblica (`/api/aggiornamenti/*`). Le release le pubblica l'agente su richiesta.
+- **Vincolo test**: un test di `distro.py` non chiama mai `aggiorna` senza bloccare `trova_installazione` alla cartella del test (`tests/distro_delta.py` lo fa e controlla che l'installazione vera resti intatta).
+
+## Installazione
+- `strumenti/Installa SpikeLabs.bat`: Python 3.14 (`py -3.14`), venv in `%LOCALAPPDATA%\SpikeLabs\venv`, `requirements.txt` (versioni di questo PC, senza torch/ultralytics), controllo pacchetti.
+- `strumenti/Collegamento sul Desktop.bat` (icona `web/spikelabs.ico`).
+- `strumenti/prepara_copia.py`: copia pulita (codice, stagioni senza partite, modelli, APK più recente in `App telefono`, `partite.json` vuoto). Estratta sopra un'installazione la sovrascrive.
+
+## Licenze da tenere presenti
+Palla `esterni/fast-volleyball-tracking-inference` MIT; YOLO Ultralytics AGPL-3.0 (per vendere serve licenza o altro rilevatore); ffmpeg GPL (programma separato); manuali DV4 non distribuibili.

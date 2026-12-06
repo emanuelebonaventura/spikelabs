@@ -412,3 +412,6 @@
 .rilev.vpieno .video-box .vbar { padding: 4px 10px; }
 .rilev.vpieno .pt .pth, .rilev.vpieno .pt .pta { display: flex; align-items: center; justify-content: center; gap: 5px; }
 .rilev.vpieno #pt-sx-n, .rilev.vpieno #pt-dx-n { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+
+/* incorporata nel Post-scout: niente navigazione, cambio di file né chiusura della partita */
+body.incorporato #nav, body.incorporato .top .brand, body.incorporato #file-ver, body.incorporato #b-chiudi { display: none; }

@@ -26,7 +26,8 @@ import time
 
 import numpy as np
 
-from azioni import Partita, build, correggi_lati, place, rally_actions, stima_anticipo_battuta
+from azioni import (SOGLIA_MANCANTE, Partita, attacco_mancante, build, correggi_lati, place, rally_actions,
+                    stima_anticipo_battuta)
 from verita import HERE, partite
 import percorsi
 
@@ -352,7 +353,30 @@ def allinea_altre_righe(m):
             m.set_video_time(r, t)
 
 
-def sincronizza(name):
+def mancanti_path(name):
+    """<sync>.mancanti.json nella cartella .spikelabs: scambi con un probabile attacco non scritto."""
+    return percorsi.accessorio(os.path.splitext(output_path(name))[0] + ".mancanti.json", crea=True)
+
+
+def cerca_mancanti(p, model, rs, log=None):
+    """Scambi in cui un'azione in più spiega il video meglio delle azioni scritte (guadagno ≥ SOGLIA_MANCANTE).
+    set e punteggio prima dello scambio servono al Post-scout per ritrovare lo scambio nel file corretto; naf = A e F
+    scritti (se nel file aperto sono di più, l'attacco è già stato aggiunto)."""
+    out, pt = [], {}
+    for k, ra in enumerate(rs):
+        prima = pt.get(ra.set, (0, 0))
+        if ra.score:
+            pt[ra.set] = ra.score
+        r = attacco_mancante(p, ra, model)
+        if r and r[0] >= SOGLIA_MANCANTE:
+            out.append(dict(set=ra.set, pt=f"{prima[0]}-{prima[1]}", t=round(r[1], 1), team=r[2], gain=round(r[0], 2),
+                            naf=len(rally_actions(ra))))
+        if log and ((k + 1) % 20 == 0 or k + 1 == len(rs)):
+            log(f"  attacchi non scritti: {k + 1}/{len(rs)} scambi")
+    return out
+
+
+def sincronizza(name, solo_mancanti=False):
     t0 = time.time()
     print("  caricamento modello e dati della partita…", flush=True)
     import lightgbm as lgb
@@ -380,6 +404,13 @@ def sincronizza(name):
         print(f"  tengo {len(keep)} tempi controllati o corretti a mano in DV4 Studio", flush=True)
     print(f"  primo attacco di solito {stima_anticipo_battuta(p, model):.1f} s dopo la S", flush=True)
     ordine = {t.row.index: n for n, t in enumerate(t for ra in m.rallies for t in ra.touches if t.skill in "AF")}
+    if solo_mancanti:
+        manc = cerca_mancanti(p, model, rs, lambda s: print(s, flush=True))
+        with open(mancanti_path(name), "w", encoding="utf-8") as f:
+            json.dump({"creato": datetime.datetime.now().isoformat(timespec="minutes"), "soglia": SOGLIA_MANCANTE,
+                       "scambi": manc}, f)
+        print(f"scritto {mancanti_path(name)} ({len(manc)} scambi, {time.time() - t0:.1f} s)", flush=True)
+        return
     ultimo_log = 0.0
     for k, ra in enumerate(rs):
         acts = rally_actions(ra)
@@ -421,15 +452,22 @@ def sincronizza(name):
     # per DV4 Studio: quanto è sicura ogni stima (riga del file → dati), per controllare prima le dubbie
     with open(percorsi.accessorio(os.path.splitext(out)[0] + ".stime.json", crea=True), "w", encoding="utf-8") as f:
         json.dump({"creato": datetime.datetime.now().isoformat(timespec="minutes"), "righe": info}, f)
-    print(f"scritto {out} ({changed} tempi aggiornati, {time.time() - t0:.1f} s)", flush=True)
+    # scambi con un probabile attacco non scritto (Post-scout, filtro "Possibili attacchi mancanti")
+    manc = cerca_mancanti(p, model, rs, lambda s: print(s, flush=True))
+    with open(mancanti_path(name), "w", encoding="utf-8") as f:
+        json.dump({"creato": datetime.datetime.now().isoformat(timespec="minutes"), "soglia": SOGLIA_MANCANTE,
+                   "scambi": manc}, f)
+    print(f"scritto {out} ({changed} tempi aggiornati, {len(manc)} scambi con un possibile attacco non scritto, "
+          f"{time.time() - t0:.1f} s)", flush=True)
 
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("partita", nargs="?")
     ap.add_argument("--addestra", action="store_true")
+    ap.add_argument("--mancanti", action="store_true", help="solo la ricerca degli attacchi non scritti")
     a = ap.parse_args()
     if a.addestra:
         addestra()
     if a.partita:
-        sincronizza(a.partita)
+        sincronizza(a.partita, solo_mancanti=a.mancanti)

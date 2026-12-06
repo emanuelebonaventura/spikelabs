@@ -1,0 +1,25 @@
+# Calibrazione e analisi video
+
+## Calibrazione (`court_calibration.py`)
+- Per **linee**, non per angoli: 2+ punti su ogni linea visibile — fondo lontano (y=0), 3 m lontana (600), centrale (900), 3 m vicina (1200), fondo vicino (1800), laterale sx (x=0), dx (x=900); lontano/vicino/sx/dx relativi alla telecamera. Minimo: 2 laterali + 2 trasversali.
+- Linee interpolate (minimi quadrati totali) → incroci → `cv2.findHomography` → Levenberg-Marquardt in numpy sulla distanza punti-linee. Con una linea da 3+ punti stima anche la distorsione radiale k1: `p_u = c + (p − c)(1 + k1 (|p − c|/R)²)`, c centro, R mezza diagonale.
+- Controlli: residuo per linea (⚠ > 2,5 px), campo specchiato, campo oltre l'orizzonte.
+- File `<video>.calibration.json` version 3: `distortion` (k1, centro, R), `homography_matrix` (pixel corretti → cm), `homography_court_to_image`, `court_corners_px`, `rms_error_px`, `cm_per_px`, `lines` (punti, ricaricati per ritoccare), `frame_time_s`, `image_size`, `creato_da`.
+- Risoluzione: metà lontana ~16 cm/px contro ~1 cm/px vicino. k1 basta per telefoni/telecamere normali, non per fisheye forti.
+- Interfacce: `/calibrazione` di SpikeLabs (`dv4-studio/calibra_web.py`), oppure `1_calibrate_court.py`.
+
+## Analisi in un passaggio (`analizza_video.py`, `pannello.launch_unificato`)
+Un thread decodifica il video una volta (decodifica hardware `CAP_VIDEO_ACCELERATION_ANY`, ripiego CPU); la GPU (DirectML) alimenta VballNetV4c a 30 fps, YOLO11s a 5 fps e i segnali a 5 fps. Scrive gli stessi `.npz` e log dei passi separati. ~27-30 min per 2 h di 1080p30.
+
+## Passi separati (ancora disponibili)
+- **Persone** (`persone.py`): YOLO11s ONNX 1280×736, persona conf > 0,25, 5 campioni/s. `persone_<p>.npz`: `t`, `n`, riquadri x1 y1 x2 y2 conf (pixel originali); anche candidati palla COCO (`n_ball`, `balls`). Piedi = bordo basso → cm con la calibrazione (battitore vicino fuori quadro ≈ y 1836 cm).
+- **Palla** (`palla.py`, `BallModel`): VballNetV4c (9 fotogrammi in grigio, 288×512, decodifica heatmap/grid), passo `round(fps/30)` con `cap.grab()` sui fotogrammi saltati. Avanzamento `i % int(fps*600)`.
+- **Segnali** (`segnali.py`): 5 campioni/s, immagine 640 px, frazione di pixel cambiati (soglia 18) in 5 zone: `tutto`, `campo_vicino`, `campo_lontano`, `battuta_vicina`, `battuta_lontana` (zone dalla calibrazione, alzate di 2 m; battuta vicina profonda 2,3 m; zone dietro la telecamera scartate).
+- **Tracce** (`tracking.py`): tracker ungherese su piedi in cm + IoU (`MAX_DIST_CM` 180, `MAX_MISS` 5), salto = piedi sopra la mediana del giocatore in ±1,2 s (`JUMP_WIN`). `tracce_<p>.npz`.
+- **Traiettoria** (`traiettoria.py`): `load(name)` palla pulita (`MAX_JUMP`, `FILL_GAP`, `_fill`, `_smooth`), velocità, cambio di direzione, fps reale.
+- **Posa** (`posa.py`, YOLO11m-pose sulla fascia di rete): non usata (`STEPS_NEEDED = persone, palla, segnali`; `POSA=0`).
+
+## Limiti misurati
+- Palla vista nel 16-42% dei fotogrammi della partita (quasi solo durante gli scambi, spesso alta o fuori quadro); metà lontana in video a bassa risoluzione quasi invisibile.
+- Giocatori lontani persi per coperture, non per dimensione (YOLO26 e YOLO11m-pose non migliorano la metà lontana).
+- Persone ferme dietro i fondi (mister, riserve) contate come giocatori: non filtrate.
