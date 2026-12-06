@@ -332,6 +332,7 @@ function importa() {
     <div class="imp-scelte">
       <button id="imp-file"><b>File .dvw dal PC…</b><small>uno o più file, con le loro combinazioni e chiamate</small></button>
       <button id="imp-sync"><b>Partite di addestramento…</b><small>scout con timecode validati e video collegato</small></button>
+      <button id="imp-rete"><b>Da un altro PC in rete…</b><small>partite con file corretto, registri e video; condivisione di questo PC</small></button>
     </div>
     <div class="row-actions"><div class="grow"></div><button onclick="chiudiDialog()">Annulla</button></div>`);
   $("#imp-file").onclick = async () => {
@@ -347,6 +348,7 @@ function importa() {
     tabelleDiverse(r.importati, H.stagione, () => carica(H.stagione), { sulPosto: true }).catch(() => {});
   };
   $("#imp-sync").onclick = () => importaDv4Sync($("#imp-cart").value.trim());
+  $("#imp-rete").onclick = () => importaRete();
 }
 async function importaDv4Sync(cartella) {
   const L = await api("/api/dv4sync/elenco?stagione=" + encodeURIComponent(H.stagione));
@@ -412,3 +414,153 @@ $("#a-pc").onclick = () => cartelleVideo();
 $("#cerca").oninput = () => { H.F.q = $("#cerca").value; salvaFiltri(); disegna(); };
 $("#f-svuota").onclick = svuotaFiltri;
 avvio().catch((e) => toast(e.message, true));
+
+/* Partite da un altro PC in rete locale (condivisione.py). Sul PC che ha le partite si accende la condivisione
+ * (sola lettura, solo rete locale, nessun PIN: decisione dell'utente 2026-12-06); su questo si sceglie il PC,
+ * la stagione e le partite, che si copiano nella stessa sottocartella della stagione di questo PC. */
+const RETE = { ip: "", nome: "", stagione: "", partite: [] };
+const STATO_RETE = {
+  nuova: ["Nuova", "ok"], uguale: ["Già uguale", ""], aggiornata: ["Più recente sull'altro PC", "ok"],
+  piu_recente_qui: ["Più recente su questo PC", "warn"], modificata: ["Modificata su entrambi i PC", "warn"],
+  "non valida": ["Percorso non valido", "warn"],
+};
+const mbRete = (b) => b >= 1e9 ? (b / 1e9).toFixed(1).replace(".", ",") + " GB" : Math.max(1, Math.round(b / 1e6)) + " MB";
+
+async function importaRete() {
+  dialog(`<div class="rete-dlg"><h2>Partite da un altro PC in rete</h2>
+    <div class="rete-qui" id="rete-qui"><span class="small">Lettura dello stato…</span></div>
+    <h3>Altro PC</h3>
+    <div class="rete-pc"><button id="rete-cerca">Cerca nella rete</button>
+      <input type="text" id="rete-ip" placeholder="indirizzo IP (es. 192.168.1.20)"><button id="rete-apri">Collega</button></div>
+    <div id="rete-trovati" class="rete-trovati"></div>
+    <div id="rete-lista"></div>
+    <div class="row-actions"><div class="grow"></div><button onclick="chiudiDialog()">Chiudi</button></div></div>`);
+  statoQui();
+  $("#rete-cerca").onclick = cercaPc;
+  $("#rete-apri").onclick = () => apriPc($("#rete-ip").value.trim());
+  $("#rete-ip").onkeydown = (e) => { if (e.key === "Enter") apriPc(e.target.value.trim()); };
+  cercaPc();
+}
+
+async function statoQui() {
+  if (!$("#rete-qui")) return;
+  const s = await api("/api/condivisione?fw=1").catch(() => null);
+  const box = $("#rete-qui");
+  if (!s || !box) return;
+  const fw = s.firewall === false ? `<div><span class="small" style="color:var(--bad)">Firewall di Windows: porta TCP 8790 non consentita, gli altri PC potrebbero non raggiungere questo</span>
+      <button class="ghost small" id="rete-fw">Consenti nel firewall…</button></div>` : "";
+  box.innerHTML = `<div><b>Questo PC (${esc(s.nome)})</b> · condivisione delle partite
+      ${s.attiva ? `<span class="badge ok">Attiva</span> <span class="small">${esc(s.indirizzi.join(", "))} · sola lettura, rete locale</span>`
+        : `<span class="badge">Disattivata</span> <span class="small">da attivare sul PC che ha le partite</span>`}
+      <button class="${s.attiva ? "ghost" : "primary"} small" id="rete-on">${s.attiva ? "Disattiva" : "Attiva"}</button></div>
+    ${s.attiva && s.collegati.length ? `<div class="small">Collegati nell'ultimo minuto: ${esc(s.collegati.join(", "))}</div>` : ""}
+    ${s.errore ? `<div class="small" style="color:var(--bad)">${esc(s.errore)}</div>` : ""}
+    ${s.attiva ? fw : ""}`;
+  $("#rete-on").onclick = async () => {
+    const r = await api("/api/condivisione", { azione: s.attiva ? "disattiva" : "attiva" }).catch((e) => ({ errore: e.message }));
+    if (r.errore) toast(r.errore, true);
+    statoQui();
+  };
+  const b = $("#rete-fw");
+  if (b) b.onclick = async () => {
+    // dentro un'altra finestra: conferma con una seconda pressione
+    if (!b.dataset.conferma) { b.dataset.conferma = "1"; b.textContent = "Confermare: Windows chiede l'autorizzazione di amministratore"; return; }
+    const r = await api("/api/condivisione", { azione: "firewall" });
+    if (!r.ok) return toast("Autorizzazione non concessa", true);
+    setTimeout(statoQui, 4000);
+  };
+}
+
+async function cercaPc() {
+  const box = $("#rete-trovati");
+  if (!box) return;
+  box.innerHTML = `<span class="small">Ricerca dei PC con SpikeLabs e la condivisione attiva…</span>`;
+  const r = await api("/api/condivisione", { azione: "cerca" }).catch((e) => ({ errore: e.message }));
+  if (!$("#rete-trovati")) return;
+  if (r.errore) { box.innerHTML = `<span class="small">${esc(r.errore)}</span>`; return; }
+  box.innerHTML = r.pc.length ? r.pc.map((p) => `<button class="ghost small" data-ip="${esc(p.ip)}">${esc(p.nome)} · ${esc(p.ip)}</button>`).join(" ")
+    : `<span class="small">Nessun PC trovato. Sull'altro PC: Partite → Importa partite → Da un altro PC in rete → Attiva. In alternativa, indirizzo IP a mano.</span>`;
+  box.querySelectorAll("[data-ip]").forEach((b) => { b.onclick = () => apriPc(b.dataset.ip); });
+}
+
+async function apriPc(ip) {
+  if (!ip) return toast("Indirizzo IP mancante", true);
+  const box = $("#rete-lista");
+  box.innerHTML = `<p class="small">Collegamento a ${esc(ip)}…</p>`;
+  const r = await api("/api/condivisione", { azione: "stagioni", ip }).catch((e) => ({ errore: e.message }));
+  if (!$("#rete-lista")) return;
+  if (r.errore) { box.innerHTML = `<p class="small" style="color:var(--bad)">${esc(r.errore)}</p>`; return; }
+  Object.assign(RETE, { ip, nome: r.nome });
+  $("#rete-ip").value = ip;
+  const opz = (L, sel) => L.map((x) => `<option ${x === sel ? "selected" : ""}>${esc(x)}</option>`).join("");
+  const pref = r.stagioni.includes(H.stagione) ? H.stagione : r.stagioni[0];
+  box.innerHTML = `<div class="rete-st"><label>Stagione su ${esc(r.nome)} <select id="rete-st">${opz(r.stagioni, pref)}</select></label>
+      <label>Destinazione su questo PC <select id="rete-loc">${opz(r.locali, H.stagione)}</select></label></div>
+    <div id="rete-partite"></div>`;
+  $("#rete-st").onchange = elencoRete;
+  $("#rete-loc").onchange = elencoRete;
+  elencoRete();
+}
+
+async function elencoRete() {
+  const box = $("#rete-partite");
+  RETE.stagione = $("#rete-st").value;
+  const locale = $("#rete-loc").value;
+  box.innerHTML = `<p class="small">Lettura delle partite di ${esc(RETE.nome)}…</p>`;
+  const r = await api("/api/condivisione", { azione: "elenco", ip: RETE.ip, stagione: RETE.stagione, locale }).catch((e) => ({ errore: e.message }));
+  if (!$("#rete-partite")) return;
+  if (r.errore) { box.innerHTML = `<p class="small" style="color:var(--bad)">${esc(r.errore)}</p>`; return; }
+  const L = RETE.partite = r.partite;
+  if (!L.length) { box.innerHTML = `<p>Nessuna partita nella stagione ${esc(RETE.stagione)} di ${esc(RETE.nome)}.</p>`; return; }
+  box.innerHTML = `<div class="imp-lista">${L.map((x, i) => {
+    const [t, c] = STATO_RETE[x.stato] || [x.stato, ""];
+    const pre = x.stato === "nuova" || x.stato === "aggiornata";
+    const lav = x.files.reduce((a, f) => a + f.byte, 0);
+    const vid = !x.video ? `<span class="small">Nessun video</span>`
+      : x.video_stato === "presente" ? `<span class="small">Video già su questo PC</span>`
+        : `<span class="small">Video da copiare · ${mbRete(x.video.byte)}</span>`;
+    return `<label class="imp-r rete-r ${x.stato === "uguale" ? "gia" : ""}"><input type="checkbox" data-i="${i}" ${pre ? "checked" : ""} ${x.stato === "non valida" ? "disabled" : ""}>
+      <span>${esc(x.data)}</span>
+      <span><b>${esc(x.casa)} – ${esc(x.ospite)}</b>${x.set_casa !== "" ? ` <span class="small">${esc(x.set_casa)}-${esc(x.set_ospite)}</span>` : ""}<br>
+        <span class="m-file">${esc(x.cartella ? x.cartella + " · " : "")}${esc(x.partita.split("/").pop())} · ${x.files.length} file, ${mbRete(lav)}</span></span>
+      <span class="rete-stato"><span class="badge ${c}">${esc(t)}</span>${vid}</span></label>`;
+  }).join("")}</div>
+    <p class="small">Le partite si copiano nella stessa sottocartella della stagione <b>${esc(locale)}</b>. Un file di questo PC sostituito resta come copia .bak nella cartella .spikelabs della partita.</p>
+    <div class="row-actions"><button id="rete-tutte">Seleziona tutte</button><button id="rete-nessuna">Nessuna</button>
+      <label class="small"><input type="checkbox" id="rete-video" checked> Copia anche i video</label>
+      <span class="small" id="rete-tot"></span><div class="grow"></div><button class="primary" id="rete-ok">Copia su questo PC</button></div>
+    <div class="small" id="rete-av"></div>`;
+  const tot = () => {
+    const sel = $$("#rete-partite input[data-i]:checked").map((el) => L[+el.dataset.i]);
+    const conV = $("#rete-video").checked;
+    const b = sel.reduce((a, x) => a + x.files.reduce((s, f) => s + f.byte, 0) + (conV && x.video_stato === "da_copiare" ? x.video.byte : 0), 0);
+    $("#rete-tot").textContent = `${sel.length} partite · fino a ${mbRete(b)}`;
+    const avv = sel.filter((x) => x.stato === "piu_recente_qui" || x.stato === "modificata").length;
+    $("#rete-ok").textContent = avv ? `Copia su questo PC (${avv} sostituiscono modifiche di questo PC)` : "Copia su questo PC";
+  };
+  box.querySelectorAll("input").forEach((el) => { el.onchange = tot; });
+  $("#rete-tutte").onclick = () => { $$("#rete-partite input[data-i]:not(:disabled)").forEach((el) => { el.checked = true; }); tot(); };
+  $("#rete-nessuna").onclick = () => { $$("#rete-partite input[data-i]").forEach((el) => { el.checked = false; }); tot(); };
+  tot();
+  $("#rete-ok").onclick = async () => {
+    const partite = $$("#rete-partite input[data-i]:checked").map((el) => L[+el.dataset.i].partita);
+    if (!partite.length) return toast("Nessuna partita selezionata", true);
+    const j = await api("/api/condivisione", { azione: "importa", ip: RETE.ip, stagione: RETE.stagione, locale, partite, video: $("#rete-video").checked })
+      .catch((e) => ({ errore: e.message }));
+    if (j.errore) return toast(j.errore, true);
+    $("#rete-ok").disabled = true;
+    const t = setInterval(async () => {
+      const lav = (await api("/api/lavori").catch(() => ({})))[j.chiave];
+      if (!lav) return;
+      const av = $("#rete-av");
+      if (av) av.textContent = `Copia in corso: ${lav.avanzamento}% · ${lav.messaggio}`;
+      if (lav.stato === "in corso") return;
+      clearInterval(t);
+      if (lav.stato === "fatto") {
+        toast("Copia completata: " + lav.messaggio);
+        if (locale === H.stagione) carica(H.stagione);
+        if ($("#rete-partite")) elencoRete();
+      } else { toast("Copia non riuscita: " + lav.messaggio, true); if ($("#rete-ok")) $("#rete-ok").disabled = false; }
+    }, 1000);
+  };
+}

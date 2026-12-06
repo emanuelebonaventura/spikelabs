@@ -1295,7 +1295,16 @@ async function pannelloTelefono(el, onStato) {
   let elencoAperto = false;
   const registrazione = (s) => {
     const box = $("#tel-rec", el), a = s.app || (Date.now() - tApp < 10000 ? ultimaApp : null);
-    if (!s.collegato || !a || !a.http) { metti(box, ""); if (!a || !a.http) $("#tel-elenco", el).innerHTML = ""; return; }
+    if (!s.collegato || !a || !a.http) {
+      // PC non abbinato o app senza diretta: col cavo e il Debug USB le registrazioni si leggono lo stesso (adb)
+      if (s.adb && s.adb.stato === "collegato") {
+        if (metti(box, `<span class="small">Telefono collegato col cavo (Debug USB)</span>
+          <button type="button" class="ghost small" data-el>${elencoAperto ? "Nascondi registrazioni" : "Registrazioni sul telefono…"}</button>`))
+          $("[data-el]", box).onclick = () => { elencoAperto = !elencoAperto; delete box.dataset.h; registrazione(s); elenco(); };
+        return;
+      }
+      metti(box, ""); if (!a || !a.http) $("#tel-elenco", el).innerHTML = ""; return;
+    }
     const rec = a.rec === "1" || a.rec === "R";
     const cont = $("[data-recs]", box);
     if (cont) cont.textContent = durata(a.recs);           // il contatore cambia ogni secondo: solo il testo
@@ -1320,7 +1329,7 @@ async function pannelloTelefono(el, onStato) {
     if (r.errore) { box.innerHTML = `<div class="small">${esc(r.errore)}</div>`; return; }
     const L = r.registrazioni || [];
     if (!L.length) { box.innerHTML = `<div class="small">Nessuna registrazione sul telefono</div>`; return; }
-    box.innerHTML = `<table class="tel-tab"><thead><tr><th>Inizio</th><th>Durata</th><th>Dimensione</th><th>Tipo</th><th></th></tr></thead><tbody>${
+    box.innerHTML = `${r.via === "cavo" ? `<div class="small">Lettura via cavo USB (Debug USB)${r.libero_gb != null ? ` · spazio libero ${r.libero_gb.toFixed(0)} GB` : ""}</div>` : ""}<table class="tel-tab"><thead><tr><th>Inizio</th><th>Durata</th><th>Dimensione</th><th>Tipo</th><th></th></tr></thead><tbody>${
       L.map((x, i) => { const d = x.inizio_ms ? new Date(x.inizio_ms) : new Date(x.modificato);
         return `<tr data-i="${i}"><td>${d.toLocaleDateString("it-IT")} ${d.toLocaleTimeString("it-IT")}</td><td>${durata(x.secondi)}</td>
           <td>${x.byte >= 1e9 ? (x.byte / 1e9).toFixed(1).replace(".", ",") + " GB" : Math.round(x.byte / 1e6) + " MB"}</td><td>${x.in_corso ? "In corso" : x.motivo === "riserva" ? "Copia di riserva" : "Telefono"}${x.completa === false && !x.in_corso ? " · interrotta" : ""}</td>

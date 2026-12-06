@@ -62,6 +62,7 @@ import panchina  # noqa: E402
 import posizioni  # noqa: E402
 import diario  # noqa: E402
 import foglio_gara  # noqa: E402
+import condivisione  # noqa: E402
 import collections  # noqa: E402
 
 _last_ping = time.time()
@@ -1035,7 +1036,7 @@ def motore_sincronizza(path, cambio_campo="non cambiare", battute="non cambiare"
     return {"ok": True, "chiave": st["chiave"], "file": sync_path(_base_dvw(path))}
 
 
-def collega_video(path, vp):
+def collega_video(path, vp, bak=True):
     """Scrive Camera0=<video> nella sezione [3VIDEO] del .dvw, cambiando solo quella riga
     (o aggiungendo la sezione prima di [3SCOUT]). Copia .bak prima, se non c'è già."""
     with open(path, encoding="cp1252", errors="replace", newline="") as f:
@@ -1049,10 +1050,199 @@ def collega_video(path, vp):
         txt = testa + "[3VIDEO]" + nl + nl.join([riga] + righe) + nl + sep + resto
     else:
         txt = txt.replace("[3SCOUT]", "[3VIDEO]" + nl + riga + nl + "[3SCOUT]", 1)
-    if not os.path.exists(percorsi.bak(path)):
+    if bak and not os.path.exists(percorsi.bak(path)):
         shutil.copyfile(path, percorsi.bak(path))
     with open(path, "w", encoding="cp1252", errors="replace", newline="") as f:
         f.write(txt)
+
+
+# ------------------------------------------------------------------ partite fra PC in rete locale (condivisione.py)
+def _cond_radice(stagione):
+    return os.path.join(stagioni.path_of(stagione), "scout")
+
+
+def _cond_video(stagione, scout):
+    v = dvw_video(scout)
+    return v if v and os.path.isfile(v) else ""
+
+
+def _cond_partite(stagione):
+    """Partite di una stagione per l'altro PC: file della cartella della partita con impronta, video, intestazione."""
+    radice, out = _cond_radice(stagione), []
+    for p in file_stagione(stagione):
+        try:
+            inf = info_dvw(p)
+        except Exception:  # noqa: BLE001
+            inf = {}
+        v = _cond_video(stagione, p)
+        out.append({
+            "partita": os.path.relpath(p, radice).replace(os.sep, "/"),
+            "cartella": percorsi.cartella_utente(p, radice),
+            "files": [{"rel": rel, "byte": os.path.getsize(a), "mod": os.path.getmtime(a), "h": condivisione.impronta(a)}
+                      for a, rel in condivisione.file_partita(p, radice, percorsi)],
+            "video": {"nome": os.path.basename(v), "byte": os.path.getsize(v), "mod": os.path.getmtime(v)} if v else None,
+            **{k: inf.get(k, "") for k in ("data", "ora", "casa", "ospite", "set_casa", "set_ospite", "competizione", "fase")},
+        })
+    return out
+
+
+CONDIVISIONE = condivisione.Condivisione({
+    "stagioni": stagioni.elenco, "partite": _cond_partite, "radice": _cond_radice, "video": _cond_video})
+
+
+def _cond_firewall():
+    """Regola in entrata TCP 8790 presente e attiva (None se non si riesce a leggere)."""
+    cmd = (f"(Get-NetFirewallRule -DisplayName '{condivisione.REGOLA_FW}' -ErrorAction SilentlyContinue"
+           " | Where-Object { $_.Enabled -eq 'True' } | Measure-Object).Count")
+    try:
+        r = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", cmd],
+                           capture_output=True, text=True, timeout=15, creationflags=NO_WINDOW)
+        return r.stdout.strip() not in ("", "0")
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def _cond_firewall_configura():
+    import ctypes
+    cmd = (f"Remove-NetFirewallRule -DisplayName '{condivisione.REGOLA_FW}' -ErrorAction SilentlyContinue; "
+           f"New-NetFirewallRule -DisplayName '{condivisione.REGOLA_FW}' -Direction Inbound -Protocol TCP "
+           f"-LocalPort {condivisione.PORTA} -Action Allow -Profile Any -RemoteAddress LocalSubnet")
+    arg = f'-NoProfile -NonInteractive -WindowStyle Hidden -Command "{cmd}"'
+    return ctypes.windll.shell32.ShellExecuteW(None, "runas", "powershell.exe", arg, None, 0) > 32
+
+
+def _cond_confronta(remote, locale):
+    """Stato di ogni partita dell'altro PC rispetto alla stagione `locale` di questo PC."""
+    radice = _cond_radice(locale)
+    for x in remote:
+        dest = condivisione.rel_sicuro(radice, x["partita"])
+        x["dest"] = dest or ""
+        if not dest:
+            x["stato"] = "non valida"
+            continue
+        if not os.path.isfile(dest):
+            x["stato"] = "nuova"
+        else:
+            loc = {rel: (os.path.getmtime(a), condivisione.impronta(a))
+                   for a, rel in condivisione.file_partita(dest, radice, percorsi)}
+            rem = {f["rel"]: (f["mod"], f["h"]) for f in x["files"]}
+            diversi = [r for r in set(loc) | set(rem) if loc.get(r, (0, None))[1] != rem.get(r, (0, None))[1]]
+            la = any(r in rem and (r not in loc or rem[r][0] > loc[r][0] + 1) for r in diversi)
+            qui = any(r in loc and (r not in rem or loc[r][0] > rem[r][0] + 1) for r in diversi)
+            x["diversi"] = len(diversi)
+            x["stato"] = ("uguale" if not diversi else "aggiornata" if la and not qui
+                          else "piu_recente_qui" if qui and not la else "modificata")
+        v = x.get("video")
+        if not v:
+            x["video_stato"] = "assente"
+        else:
+            vl = dvw_video(dest) if os.path.isfile(dest) else ""
+            accanto = os.path.join(os.path.dirname(dest), v["nome"])
+            trovato = next((c for c in (vl, accanto, percorsi.trova_video(v["nome"]))
+                            if c and os.path.isfile(c) and os.path.getsize(c) == v["byte"]), "")
+            x["video_stato"] = "presente" if trovato else "da_copiare"
+            x["video_qui"] = trovato
+    return remote
+
+
+def cond_importa(body):
+    """Copia dall'altro PC le partite scelte nella stagione `locale` (lavoro in background)."""
+    ip, st, locale = body["ip"], body["stagione"], body["locale"]
+    if locale not in stagioni.elenco():
+        raise ValueError("Stagione di destinazione non trovata")
+    scelte = set(body.get("partite") or [])
+    if not scelte:
+        raise ValueError("Nessuna partita selezionata")
+    con_video = bool(body.get("video"))
+    remote = condivisione.chiedi(ip, "/partite?stagione=" + urllib.parse.quote(st), timeout=60)["partite"]
+    remote = _cond_confronta([x for x in remote if x["partita"] in scelte], locale)
+    radice = _cond_radice(locale)
+    chiave = f"rete:{ip}:{int(time.time())}"
+    with _lock:
+        _jobs[chiave] = {"tipo": "rete", "stato": "in corso", "avanzamento": 0, "messaggio": "avvio…"}
+
+    def agg(**kw):
+        with _lock:
+            _jobs[chiave].update(**kw)
+
+    def run():
+        piano = []                                  # (url, destinazione, byte, mtime, partita)
+        for x in remote:
+            if not x.get("dest"):
+                continue
+            for f in x["files"]:
+                d = condivisione.rel_sicuro(radice, f["rel"])
+                if not d or (os.path.isfile(d) and condivisione.impronta(d) == f["h"]):
+                    continue
+                piano.append(("/file?stagione=" + urllib.parse.quote(st) + "&rel=" + urllib.parse.quote(f["rel"]),
+                              d, f["byte"], f["mod"], x))
+            if con_video and x.get("video_stato") == "da_copiare":
+                d = os.path.join(os.path.dirname(x["dest"]), x["video"]["nome"])
+                piano.append(("/video?stagione=" + urllib.parse.quote(st) + "&partita=" + urllib.parse.quote(x["partita"]),
+                              d, x["video"]["byte"], x["video"]["mod"], x))
+                x["video_qui"] = d
+        tot = sum(p[2] for p in piano) or 1
+        fatto = [0]
+        t0 = [0.0]
+
+        def avanza(n):
+            fatto[0] += n
+            if time.time() - t0[0] > 0.5:
+                t0[0] = time.time()
+                agg(avanzamento=min(99, int(100 * fatto[0] / tot)),
+                    messaggio=f"{fatto[0] / 1e6:,.0f} di {tot / 1e6:,.0f} MB".replace(",", "."))
+        try:
+            for url, d, _b, mt, _x in piano:
+                if os.path.isfile(d) and not d.lower().endswith(condivisione.VIDEO_EXT):
+                    shutil.copy2(d, percorsi.bak(d))        # versione di questo PC, se era diversa
+                condivisione.scarica(ip, url, d, avanza, mt)
+            # video copiato o già su questo PC: Camera0= dei .dvw della partita con il percorso di questo PC
+            for x in remote:
+                v = x.get("video_qui")
+                if not v or not os.path.isfile(v) or not x.get("dest"):
+                    continue
+                for f in x["files"]:
+                    d = condivisione.rel_sicuro(radice, f["rel"])
+                    if d and d.lower().endswith(".dvw") and os.path.isfile(d) and \
+                            os.path.normcase(dvw_video(d) or "") != os.path.normcase(v):
+                        mt = os.path.getmtime(d)
+                        collega_video(d, v, bak=False)     # il file è appena arrivato: niente copia
+                        os.utime(d, (mt, mt))
+            condivisione.ricorda_pc(ip)
+            n = len({p[4]["partita"] for p in piano})
+            agg(stato="fatto", avanzamento=100,
+                messaggio=f"{len(remote)} partite: {n} copiate o aggiornate, {len(remote) - n} già uguali")
+        except Exception as e:                      # noqa: BLE001
+            agg(stato="errore", avanzamento=0, messaggio=f"{e}")
+
+    threading.Thread(target=run, daemon=True).start()
+    return {"chiave": chiave, "partite": len(remote)}
+
+
+def cond_api(body):
+    az = body.get("azione", "")
+    if az == "attiva":
+        return CONDIVISIONE.attiva()
+    if az == "disattiva":
+        return CONDIVISIONE.disattiva()
+    if az == "firewall":
+        return {"ok": _cond_firewall_configura()}
+    if az == "cerca":
+        return {"pc": condivisione.cerca()}
+    if az == "stagioni":
+        ip = body["ip"].strip()
+        try:
+            d = condivisione.chiedi(ip, "/ciao", timeout=4)
+        except (OSError, ValueError) as e:
+            raise ValueError(f"{ip}: nessun SpikeLabs con la condivisione accesa ({e})") from e
+        return {"nome": d.get("nome", ip), "stagioni": condivisione.chiedi(ip, "/stagioni")["stagioni"],
+                "locali": stagioni.elenco()}
+    if az == "elenco":
+        r = condivisione.chiedi(body["ip"], "/partite?stagione=" + urllib.parse.quote(body["stagione"]), timeout=60)
+        return {"partite": _cond_confronta(r["partite"], body["locale"])}
+    if az == "importa":
+        return cond_importa(body)
+    raise ValueError("azione sconosciuta")
 
 
 # ------------------------------------------------------------------ questo PC (due PC, percorsi.py)
@@ -2678,6 +2868,11 @@ class Handler(BaseHTTPRequestHandler):
                 return None
             if u.path == "/api/diario":
                 return self._json(diario.stato())
+            if u.path == "/api/condivisione":
+                st = CONDIVISIONE.stato()
+                if q.get("fw"):
+                    st["firewall"] = _cond_firewall()
+                return self._json(st)
             if u.path == "/api/home":
                 return self._json(home_list(q.get("stagione", "")))
             if u.path == "/api/motore/stato":
@@ -3118,6 +3313,11 @@ class Handler(BaseHTTPRequestHandler):
                     video.CATTURA.anteprima_ferma()
                     return self._json({"ok": True})
                 return self._json(video.CATTURA.anteprima_avvia(ffmpeg(), body.get("cfg") or {}))
+            if u.path == "/api/condivisione":
+                try:
+                    return self._json(cond_api(body))
+                except (ValueError, RuntimeError, OSError) as e:
+                    return self._json({"errore": str(e)})
             if u.path == "/api/telefono":
                 T, azione = telefono.TELEFONO, body.get("azione", "")
                 if azione == "configura-rete":
@@ -3377,7 +3577,18 @@ def main():
         return
     def lavori():
         with _lock:
-            return {"lavori": sorted(_jobs)}
+            out = {"lavori": sorted(_jobs)}
+        try:
+            p = PANCHINA.stato()
+            if p.get("attiva"):
+                h = p.get("hls") or {}
+                out["panchina"] = {"tunnel": p.get("tunnel"), "ping_ms": p.get("ping_ms"), "conn": p.get("tunnel_conn"),
+                                   "spettatori": p.get("spettatori"), "video": p.get("video"),
+                                   "hls_speed": h.get("speed") if isinstance(h, dict) else None,
+                                   "hls_errore": (h.get("errore") or "")[:120] if isinstance(h, dict) else ""}
+        except Exception:  # noqa: BLE001
+            pass
+        return out
     diario.avvia(a.port, lavori)
     # ffmpeg/cloudflared rimasti da un avvio precedente chiuso male tengono le porte del telefono: si chiudono
     threading.Thread(target=video.chiudi_processi_orfani, daemon=True).start()
@@ -3390,6 +3601,11 @@ def main():
         print("riordino della cartella scout non riuscito:", e, flush=True)
     global SERVER
     SERVER = srv
+    if condivisione.era_attiva():           # condivisione delle partite in rete accesa all'ultima uscita
+        try:
+            CONDIVISIONE.attiva()
+        except RuntimeError as e:
+            print("condivisione in rete non avviata:", e, flush=True)
 
     if not a.no_window:
         open_window(url)
@@ -3404,6 +3620,7 @@ def main():
         telefono.TELEFONO.disattiva()        # il ricevitore del telefono non resta in ascolto a server spento
         PANCHINA.ferma()                     # e il tunnel della Panchina (cloudflared) non resta aperto da solo
         video.CATTURA.anteprima_ferma()       # e la webcam dell'anteprima si libera
+        CONDIVISIONE.disattiva(ricorda=False)
 
 
 if __name__ == "__main__":

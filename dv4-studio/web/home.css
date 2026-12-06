@@ -57,3 +57,18 @@
 .pc-manc .cod { font: 11px "Cascadia Mono", Consolas, monospace; overflow-wrap: anywhere; }
 .av-ant { margin: -2px 0 4px 36px; }
 .av-ant img { display: block; width: 320px; max-width: 100%; border-radius: 10px; border: 1px solid var(--line); }
+
+/* partite da un altro PC in rete */
+.modal .card:has(.rete-dlg) { max-width: min(1000px, calc(100vw - 24px)) !important; }
+.rete-dlg { width: min(940px, calc(100vw - 80px)); }
+.rete-qui > div { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.rete-dlg h3 { margin: 14px 0 6px; font-size: 14px; }
+.rete-qui { display: grid; gap: 6px; padding: 10px 12px; border-radius: 14px; background: var(--surface-2, #211F21); }
+.rete-qui button { margin-left: 8px; }
+.rete-pc { display: flex; gap: 8px; align-items: center; }
+.rete-pc input { flex: 1; max-width: 260px; }
+.rete-trovati { margin: 8px 0; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.rete-st { display: flex; gap: 18px; flex-wrap: wrap; margin: 10px 0 4px; }
+.rete-st label { display: flex; gap: 8px; align-items: center; font-size: 13px; }
+.rete-r .rete-stato { display: grid; justify-items: end; gap: 2px; text-align: right; }
+.imp-scelte:has(#imp-rete) { grid-template-columns: 1fr 1fr 1fr; }

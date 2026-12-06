@@ -107,6 +107,7 @@ class Panchina:
         self.lan = False                  # True = ascolta anche sulla rete locale (0.0.0.0) con lo stesso PIN
         self.sessioni = {}                # token → ultimo accesso
         self.errori = {}                  # indirizzo → [tentativi sbagliati, bloccato fino a]
+        self.segnala = {}                 # indirizzo → istanti delle segnalazioni del tablet (limite al minuto)
         self.tunnel = None
         self.tunnel_exe = ""
         self.url = ""
@@ -408,6 +409,8 @@ class Panchina:
                     self.tunnel_stato = "lento" if ms >= 1500 else "attivo"
                     if prec in ("riconnessione", "non raggiungibile"):
                         log_ev = ("panchina-tunnel-ripreso", {"ms": ms})
+                    elif self.tunnel_stato == "lento" and prec != "lento":
+                        log_ev = ("panchina-tunnel-lento", {"ms": ms})
                 else:
                     self.ping_ok = False
                     self.ping_falliti += 1
@@ -417,6 +420,10 @@ class Panchina:
                         log_ev = ("panchina-tunnel-ko", {"errore": err})
             if log_ev:
                 _diario(log_ev[0], **log_ev[1])
+            n = self.stato().get("spettatori", 0)
+            if n != getattr(self, "_spett_log", 0):
+                _diario("panchina-spettatori", prima=getattr(self, "_spett_log", 0), adesso=n)
+                self._spett_log = n
             if stop_ev.wait(3.0 if not self.pubblicato else 15.0):
                 return
 
@@ -567,6 +574,27 @@ class Panchina:
                     self.close_connection = True
                     return self._json({"errore": "richiesta troppo grande"}, 413, {"Connection": "close"})
                 raw = self.rfile.read(cl) if cl > 0 else b""
+                if self.path == "/api/segnala":
+                    # il tablet racconta i suoi buchi di connessione quando torna in linea (lato tablet del diario)
+                    if not self._ok():
+                        return self._json({"errore": "PIN richiesto"}, 401)
+                    ip, ora = self._ip(), time.time()
+                    with pan.lock:
+                        L = [t for t in pan.segnala.get(ip, []) if ora - t < 60]
+                        if len(L) >= 20:
+                            return self._json({"ok": False}, 429)
+                        pan.segnala[ip] = L + [ora]
+                    try:
+                        evs = json.loads(raw[:16000] or b"[]")
+                    except ValueError:
+                        evs = []
+                    for e in (evs if isinstance(evs, list) else [evs])[:20]:
+                        if isinstance(e, dict):
+                            campi = {str(k)[:30]: (v if isinstance(v, (int, float, bool)) or v is None else str(v)[:200])
+                                     for k, v in list(e.items())[:15] if k not in ("tipo", "t", "fonte")}
+                            _diario("panchina-tablet-" + re.sub(r"[^a-z-]", "", str(e.get("tipo", "evento")))[:30],
+                                    fonte="panchina", ip=ip, **campi)
+                    return self._json({"ok": True})
                 if self.path != "/api/login":
                     return self._json({"errore": "non trovato"}, 404)
                 ip, ora = self._ip(), time.time()

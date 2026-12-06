@@ -40,6 +40,27 @@ async function entra() {
 $("#b-pin").onclick = entra;
 $("#pin").addEventListener("keydown", (e) => { if (e.key === "Enter") entra(); });
 
+// ------------------------------------------------------------------ segnalazioni al PC (diario)
+/* Il tablet ricorda i suoi buchi di connessione e gli errori del video e li manda al PC appena torna in linea
+ * (POST /api/segnala → diario di SpikeLabs, eventi "panchina-tablet-…"): così si capisce da che parte era il problema. */
+const SEG = { coda: [], buco: null };
+const rete = () => { const c = navigator.connection || {}; return { online: navigator.onLine, rete: c.effectiveType || "", downlink: c.downlink ?? null, rtt: c.rtt ?? null, visibile: document.visibilityState }; };
+const oraIt = () => new Date().toLocaleTimeString("it-IT", { hour12: false });
+function segnala(tipo, dati) {
+  SEG.coda.push({ tipo, ora_tablet: oraIt(), ...rete(), ...dati });
+  if (SEG.coda.length > 30) SEG.coda.splice(0, SEG.coda.length - 30);
+}
+async function inviaSegnalazioni() {
+  if (!SEG.coda.length) return;
+  const evs = SEG.coda.splice(0, 20);
+  try {
+    const r = await fetch("/api/segnala", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(evs), credentials: "same-origin", keepalive: true });
+    if (!r.ok && r.status !== 401 && r.status !== 429) SEG.coda.unshift(...evs);
+  } catch (e) { SEG.coda.unshift(...evs); }
+}
+document.addEventListener("visibilitychange", () => segnala(document.visibilityState === "visible" ? "visibile" : "nascosta", {}));
+window.addEventListener("offline", () => segnala("offline", {}));
+
 // ------------------------------------------------------------------ aggiornamento
 let giroAttivo = false, eraOffline = false;
 async function giro() {
@@ -52,6 +73,8 @@ async function giro() {
   } catch (e) {
     giroAttivo = false;
     if (e.pin) { clearTimeout(S.timer); S.timer = null; eraOffline = false; return login(); }
+    if (!SEG.buco) SEG.buco = { da: Date.now(), ora: oraIt(), errore: String(e.name === "AbortError" ? "timeout 10 s" : e.message || e), tentativi: 0, ...rete() };
+    SEG.buco.tentativi++;
     eraOffline = true;
     $("#agg").textContent = "Connessione interrotta…";
     if (S.hls && S.live && !S.vidOff) $("#v-stato").textContent = "Connessione interrotta…";
@@ -63,8 +86,15 @@ async function giro() {
     S.voff = Number(j.video_off) || 0;
     const ripreso = eraOffline;
     eraOffline = false;
+    if (SEG.buco) {
+      const b = SEG.buco; SEG.buco = null;
+      segnala("buco", { inizio: b.ora, durata_s: Math.round((Date.now() - b.da) / 1000), errore: b.errore, tentativi: b.tentativi,
+        online_inizio: b.online, rete_inizio: b.rete, rtt_inizio: b.rtt, visibile_inizio: b.visibile });
+    }
+    inviaSegnalazioni();
     if (j.vuota) {
       $("#tabellone").innerHTML = `<div class="small" style="grid-column:1/-1">Nessuna partita in rilevazione.</div>`;
+      $("#agg").textContent = "";
       videoOn(j.video);
     } else {
       if (!j.uguale) { S.v = j; S.versione = j.versione; disegna(); }
@@ -323,6 +353,7 @@ async function videoOn(on) {
     // recupero dolce su reti mobili instabili prima di distruggere e ricostruire il lettore
     S.hls.on(Hls.Events.ERROR, (ev, d) => {
       if (!S.hls || S.vidOff || S.vista !== "partita") return;
+      if (d.fatal) segnala("video", { dettaglio: d.details, tipo_errore: d.type, codice: d.response && d.response.code, live: S.live });
       if (!d.fatal) {
         if (S.live && (d.type === Hls.ErrorTypes.NETWORK_ERROR || d.details === "bufferStalledError")) {
           $("#v-stato").textContent = eraOffline ? "Connessione interrotta…" : "Caricamento video…";

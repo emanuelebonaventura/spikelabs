@@ -203,6 +203,119 @@ def _adb(*arg, timeout=10):
         return None
 
 
+CARTELLA_APP = "/sdcard/Android/data/it.spikelabs.camera/files/Movies/SpikeLabs"
+_NOME_REG = re.compile(r"^[^/\'\"`$]+\.ts$")
+
+
+def adb_seriale():
+    """Primo telefono collegato col cavo e con il Debug USB autorizzato, o ""."""
+    r = _adb("devices", timeout=15)
+    for x in (r.stdout if r else "").splitlines()[1:]:
+        p = x.split("	")
+        if len(p) == 2 and p[1].strip() == "device":
+            return p[0]
+    return ""
+
+
+def _nome_sicuro(nome):
+    if not nome or not _NOME_REG.match(nome) or ".." in nome:
+        raise ValueError("Nome di registrazione non valido")
+    return nome
+
+
+def adb_registrazioni(s):
+    """Elenco come quello del server dell'app: [{nome, byte, modificato, in_corso, …json della registrazione}]."""
+    cmd = (f"cd '{CARTELLA_APP}' 2>/dev/null || exit 0; date +%s; df -k . | tail -n 1; "
+           "for f in *.ts; do [ -f \"$f\" ] || continue; echo \"@@F|$f|$(stat -c '%s|%Y' \"$f\")\"; "
+           "cat \"${f%.ts}.json\" 2>/dev/null; echo; done")
+    r = _adb("-s", s, "shell", cmd, timeout=30)
+    if r is None or r.returncode != 0:
+        raise RuntimeError("Lettura via cavo non riuscita: " + ((r.stderr or "").strip() if r else "adb assente"))
+    righe = r.stdout.splitlines()
+    adesso, libero, L, cur = time.time(), None, [], None
+    if righe and righe[0].strip().isdigit():
+        adesso = int(righe[0].strip())
+    if len(righe) > 1:
+        c = righe[1].split()
+        if len(c) >= 4 and c[3].isdigit():
+            libero = int(c[3]) / 1e6
+    testo = []
+    def chiudi():
+        if cur is None:
+            return
+        try:
+            j = json.loads("".join(testo).strip() or "{}")
+        except ValueError:
+            j = {}
+        j.update(cur)
+        L.append(j)
+    for x in righe[2:]:
+        if x.startswith("@@F|"):
+            chiudi()
+            p = x[4:].rsplit("|", 2)
+            if len(p) != 3:
+                cur = None
+                continue
+            nome, byte, mod = p[0], int(p[1] or 0), int(p[2] or 0)
+            cur, testo = {"nome": nome, "byte": byte, "modificato": mod * 1000}, []
+        elif cur is not None:
+            testo.append(x)
+    chiudi()
+    for j in L:
+        j["in_corso"] = j.get("completa") is False and adesso - j["modificato"] / 1000 < 15
+    L.sort(key=lambda j: j["modificato"], reverse=True)
+    return {"libero_gb": libero, "registrazioni": L, "via": "cavo"}
+
+
+def adb_elimina(s, nome):
+    nome = _nome_sicuro(nome)
+    if not s:
+        raise RuntimeError("Telefono non collegato col cavo")
+    reg = next((x for x in adb_registrazioni(s)["registrazioni"] if x["nome"] == nome), None)
+    if reg is None:
+        raise RuntimeError("Registrazione non trovata")
+    if reg.get("in_corso"):
+        raise RuntimeError("Registrazione in corso")
+    base = nome[:-3]
+    r = _adb("-s", s, "shell", f"rm -f '{CARTELLA_APP}/{nome}' '{CARTELLA_APP}/{base}.json'")
+    if r is None or r.returncode != 0:
+        raise RuntimeError("Eliminazione via cavo non riuscita")
+    return {"ok": True}
+
+
+def adb_scarica(s, nome, dest, avanza=None):
+    """Copia il .ts dal telefono col cavo (adb exec-out, binario), riprendendo da dove era arrivato."""
+    nome = _nome_sicuro(nome)
+    if not s:
+        raise RuntimeError("Telefono non collegato col cavo")
+    reg = next((x for x in adb_registrazioni(s)["registrazioni"] if x["nome"] == nome), None)
+    if reg is None:
+        raise RuntimeError("Registrazione non trovata sul telefono")
+    tot = int(reg["byte"])
+    da = os.path.getsize(dest) if os.path.exists(dest) else 0
+    if da > tot:
+        da = 0
+    p = subprocess.Popen([adb_exe(), "-s", s, "exec-out", f"tail -c +{da + 1} '{CARTELLA_APP}/{nome}'"],
+                         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
+                         creationflags=NO_WINDOW)
+    fatto = da
+    try:
+        with open(dest, "ab" if da else "wb") as f:
+            while fatto < tot:
+                b = p.stdout.read(min(1 << 20, tot - fatto))
+                if not b:
+                    break
+                f.write(b)
+                fatto += len(b)
+                if avanza:
+                    avanza(fatto, tot)
+    finally:
+        p.kill()
+        p.wait()
+    if os.path.getsize(dest) < tot:
+        raise RuntimeError("Scaricamento incompleto (cavo staccato?)")
+
+
 def vicini(ips):
     """Dispositivi nella stessa rete del PC (tabella ARP di Windows, voci dinamiche). In molte reti Wi-Fi il
     broadcast non arriva al telefono (misurato 2026-10-29: 255.255.255.255 e 192.168.1.255 no, invio diretto sì):
@@ -348,7 +461,34 @@ class Telefono:
     def riserva_ferma(self):
         self.comanda(rec="0R")
 
-    # ---- registrazioni sul telefono (server HTTP dell'app 1.4)
+    # ---- registrazioni sul telefono: server HTTP dell'app (PC abbinato col QR) oppure, col cavo e il Debug USB,
+    # lettura diretta della cartella con adb (PC non abbinato: l'autorizzazione del Debug USB vale come conferma,
+    # decisione dell'utente 2026-12-06). Via adb non serve la password del QR né una versione nuova dell'app.
+    def registrazioni(self):
+        try:
+            r = self._registrazioni_http()
+            self.reg_via = "http"
+            return r
+        except Exception as e:                      # noqa: BLE001
+            err_http = e
+        s = adb_seriale()
+        if not s:
+            raise RuntimeError(f"{err_http}; telefono non collegato col cavo con il Debug USB")
+        r = adb_registrazioni(s)
+        self.reg_via = "adb"
+        return r
+
+    def elimina_registrazione(self, nome):
+        if getattr(self, "reg_via", "") == "adb":
+            return adb_elimina(adb_seriale(), nome)
+        with urllib.request.urlopen(self._url("/elimina/" + urllib.parse.quote(nome)), timeout=5) as r:
+            return json.loads(r.read().decode("utf-8"))
+
+    def scarica(self, nome, dest, avanza=None):
+        if getattr(self, "reg_via", "") == "adb":
+            return adb_scarica(adb_seriale(), nome, dest, avanza)
+        return self._scarica_http(nome, dest, avanza)
+
     def _url(self, perc):
         with self.lock:
             ip, app, k = self.ip_app, dict(self.app), self.conf["chiave"]
@@ -357,15 +497,11 @@ class Telefono:
         sep = "&" if "?" in perc else "?"
         return f"http://{ip}:{app['http']}{perc}{sep}k={urllib.parse.quote(k)}"
 
-    def registrazioni(self):
+    def _registrazioni_http(self):
         with urllib.request.urlopen(self._url("/elenco"), timeout=5) as r:
             return json.loads(r.read().decode("utf-8"))
 
-    def elimina_registrazione(self, nome):
-        with urllib.request.urlopen(self._url("/elimina/" + urllib.parse.quote(nome)), timeout=5) as r:
-            return json.loads(r.read().decode("utf-8"))
-
-    def scarica(self, nome, dest, avanza=None):
+    def _scarica_http(self, nome, dest, avanza=None):
         """Scarica una registrazione (.ts) in `dest`, riprendendo da dove era arrivato se il file c'è già."""
         da = os.path.getsize(dest) if os.path.exists(dest) else 0
         req = urllib.request.Request(self._url("/file/" + urllib.parse.quote(nome)),

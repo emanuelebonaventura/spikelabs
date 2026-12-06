@@ -54,6 +54,11 @@ def scrivi(ev, fonte="server"):
         pass
 
 
+def evento(tipo, fonte="server", **dati):
+    """Scorciatoia per i moduli (panchina.py, video.py): evento con tipo e campi liberi."""
+    scrivi({"tipo": tipo, **dati}, fonte)
+
+
 def errore(dove, exc, **extra):
     scrivi({"tipo": "errore", "dove": dove, "errore": f"{type(exc).__name__}: {exc}",
             "traceback": "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))[-6000:], **extra})
