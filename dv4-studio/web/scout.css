@@ -69,7 +69,14 @@
 .live-box { background: #000; border-radius: var(--r-l); overflow: hidden; flex: 0 0 auto; position: relative; }
 .live-box video { width: 100%; max-height: var(--vh, 46vh); min-height: 180px; display: block; margin: 0 auto; background: #000; }
 .live-box .live-msg { position: absolute; top: 40%; left: 0; right: 0; text-align: center; color: var(--muted); }
-.live-box .vbar { flex-wrap: wrap; }
+.live-box .vbar { flex-wrap: wrap; row-gap: 4px; position: relative; }
+/* zoom (2026-12-06): il video ingrandito resta dentro il riquadro, la barra sta sopra */
+.live-box .vbar, .video-box .vbar { position: relative; z-index: 2; }
+.live-box video.zoom, .video-box video.zoom { position: relative; z-index: 1; cursor: grab; }
+.live-box video.zoom.trascina, .video-box video.zoom.trascina { cursor: grabbing; }
+.live-pop { position: absolute; right: 10px; bottom: calc(100% + 6px); z-index: 5; background: var(--card-hi, #2b292b); border: 1px solid var(--line); border-radius: 14px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; width: 300px; box-shadow: 0 8px 24px rgba(0,0,0,.5); }
+.live-pop .muted { color: var(--muted); white-space: normal; }
+.vbar #live-size { min-width: 34px; text-align: center; font-variant-numeric: tabular-nums; cursor: pointer; }
 .live-box .vbar button { padding: 3px 10px; font-size: 13px; }
 .live-stato { min-width: 170px; font-variant-numeric: tabular-nums; }
 .live-stato.diff { color: #ffcf70; }

@@ -99,9 +99,19 @@
         <div class="grow"></div>
         <label class="small" title="Ritardo della visione rispetto alla registrazione: per rivedere le azioni">Ritardo
           <select id="live-rit"><option value="0">minimo (≈ 3 s)</option><option value="5">5 s</option><option value="10">10 s</option><option value="15">15 s</option><option value="20">20 s</option><option value="30">30 s</option><option value="60">60 s</option></select></label>
-        <label class="small" title="Spento: timecode = istante della registrazione (dal vivo). Acceso: timecode = istante del video visualizzato (rilevazione in differita)"><input type="checkbox" id="live-tc"> Timecode dal video visualizzato</label>
+        <button id="live-altro" title="Opzioni della visione: timecode dal video visualizzato, nascondi video">⋯</button>
+        <span class="vsize" id="live-vsize">
+          <button id="live-zoom" title="Zoom del video: 1× → 1,5× → 2× → 3×. Anche Ctrl+rotellina sul video; con lo zoom attivo trascinare per spostarsi">🔍 1×</button>
+          <button id="live-min" title="Video più piccolo">−</button><span class="small" id="live-size">pieno</span><button id="live-piu" title="Video più grande">+</button>
+          <button id="live-wide">⤢</button>
+        </span>
         <button id="live-vis" title="Visione del video durante la registrazione. Spenta: nessun flusso caricato né decodificato; la registrazione su file non cambia">▶ Mostra video</button>
         <button id="live-stop" class="rec">■ Stop</button>
+        <div class="live-pop hidden" id="live-pop">
+          <label class="small" title="Spento: timecode = istante della registrazione (dal vivo). Acceso: timecode = istante del video visualizzato (rilevazione in differita)"><input type="checkbox" id="live-tc"> Timecode dal video visualizzato</label>
+          <div class="small muted">Spento: timecode = istante della registrazione. Acceso: istante del video visualizzato (rilevazione in differita).</div>
+          <button id="live-nascondi">Nascondi video</button>
+        </div>
       </div>
     </div>
     <div class="video-box hidden" id="video-box">
@@ -116,6 +126,7 @@
           <span class="small" id="v-tempo">0:00</span>
           <label class="small" title="Salto dei tasti avanti/indietro (secondi)">salto <input type="number" id="v-salto" min="1" max="60" step="1" value="2"> s</label>
 
+          <button id="v-zoom" title="Zoom del video: 1× → 1,5× → 2× → 3×. Anche Ctrl+rotellina sul video; con lo zoom attivo trascinare per spostarsi">🔍 1×</button>
           <button id="v-min" title="Video più piccolo">−</button><span class="small" id="v-size">46%</span><button id="v-piu" title="Video più grande">+</button>
           <button id="v-wide">⤢</button>
           <button id="v-muto" title="Audio del video: attivo · clic per disattivare">🔊</button>

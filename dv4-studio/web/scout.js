@@ -224,12 +224,14 @@ function applicaVideo() {
   VID.largo = (VID.largo + 3) % 3;
   document.documentElement.style.setProperty("--vh", VID.h + "vh");
   $("#rilev").classList.toggle("vpieno", VID.h === 100);
-  $("#v-size").textContent = VID.h === 100 ? "pieno" : VID.h + "%";
+  for (const id of ["#v-size", "#live-size"]) $(id).textContent = VID.h === 100 ? "pieno" : VID.h + "%";
   $("#rilev").classList.toggle("vwide1", VID.largo === 1);
   $("#rilev").classList.toggle("vwide2", VID.largo === 2);
-  $("#v-wide").classList.toggle("on", VID.largo > 0);
-  $("#v-wide").title = `Larghezza del video: ${LARGO[VID.largo]} → ${LARGO[(VID.largo + 1) % 3]}. ` +
-    "Livello 1 nasconde tabellone e campo, livello 2 anche l'elenco codici. Anche doppio clic sul video.";
+  for (const id of ["#v-wide", "#live-wide"]) {      // stessi comandi per il video e per la diretta
+    $(id).classList.toggle("on", VID.largo > 0);
+    $(id).title = `Larghezza del video: ${LARGO[VID.largo]} → ${LARGO[(VID.largo + 1) % 3]}. ` +
+      "Livello 1 nasconde tabellone e campo, livello 2 anche l'elenco codici. Anche doppio clic sul video.";
+  }
   store.set("scout.videoH2", VID.h); store.set("scout.videoLargo", VID.largo);
 }
 /* ---------------------------------------------------------------- spostarsi nel video
@@ -277,7 +279,8 @@ function videoAlto(d) {
   // da "pieno" il primo − parte dall'altezza attuale del video
   if (VID.h === 100) {
     if (d > 0) return;                                     // già pieno: + non fa niente
-    VID.h = Math.round(($("#video-box:not(.hidden) video") || $("#live")).getBoundingClientRect().height / innerHeight * 100);
+    const vb = $("#video-box"), el = vb.classList.contains("hidden") || vb.classList.contains("coperto") ? $("#live") : video;
+    VID.h = Math.round(el.offsetHeight / innerHeight * 100);   // offsetHeight: senza lo zoom
   }
   VID.h += d; applicaVideo();
 }
@@ -287,6 +290,57 @@ $("#v-min").onclick = () => videoAlto(-6);
 $("#v-wide").onclick = () => videoLargo();
 $("#v-size").onclick = () => { VID.h = 100; applicaVideo(); };   // clic sulla percentuale = video pieno
 $("#v-size").style.cursor = "pointer";
+// diretta (2026-12-06, l'utente su un 15 pollici: "il video in diretta non si vede completamente e non mi hai mai
+// dato possibilità di zoomare"): stessi − / + / pieno / ⤢ del video
+$("#live-piu").onclick = () => videoAlto(6);
+$("#live-min").onclick = () => videoAlto(-6);
+$("#live-wide").onclick = () => videoLargo();
+$("#live-size").onclick = () => { VID.h = 100; applicaVideo(); };
+$("#live-size").title = "Clic: video pieno";
+/* ------------------------------------------------------------------ zoom del video e della diretta
+ * ingrandimento digitale: pulsante 1× → 1,5× → 2× → 3×, Ctrl+rotellina attorno al puntatore (fino a 4×),
+ * trascinare per spostarsi. Il video ingrandito resta dentro il suo riquadro. */
+function zoomabile(el, btn) {
+  const Z = { s: 1, x: 0, y: 0 };
+  const applica = () => {
+    if (Z.s <= 1.001) { Z.s = 1; Z.x = 0; Z.y = 0; }
+    const mx = (Z.s - 1) * el.offsetWidth / 2, my = (Z.s - 1) * el.offsetHeight / 2;
+    Z.x = Math.max(-mx, Math.min(mx, Z.x)); Z.y = Math.max(-my, Math.min(my, Z.y));
+    el.style.transform = Z.s === 1 ? "" : `translate(${Z.x}px, ${Z.y}px) scale(${Z.s})`;
+    el.classList.toggle("zoom", Z.s > 1);
+    btn.textContent = "🔍 " + String(+Z.s.toFixed(2)).replace(".", ",") + "×";
+    btn.classList.toggle("on", Z.s > 1);
+  };
+  const porta = (s, cx, cy) => {                       // il punto sotto il puntatore resta fermo
+    const ns = Math.max(1, Math.min(4, s)), k = ns / Z.s;
+    if (cx !== undefined) {
+      const r = el.getBoundingClientRect(), ox = r.left + r.width / 2, oy = r.top + r.height / 2;
+      Z.x += (cx - ox) * (1 - k); Z.y += (cy - oy) * (1 - k);
+    } else { Z.x *= k; Z.y *= k; }
+    Z.s = ns; applica();
+  };
+  btn.onclick = () => porta([1.5, 2, 3].find((v) => v > Z.s + 0.01) || 1);
+  el.addEventListener("wheel", (e) => {
+    if (!e.ctrlKey) return;                             // senza Ctrl la rotellina resta quella di sempre
+    e.preventDefault(); e.stopPropagation();
+    porta(Z.s * (e.deltaY < 0 ? 1.15 : 1 / 1.15), e.clientX, e.clientY);
+  }, { passive: false });
+  let tr = null;
+  el.addEventListener("pointerdown", (e) => {
+    if (Z.s === 1 || e.button !== 0) return;
+    e.preventDefault(); el.setPointerCapture(e.pointerId);
+    tr = { x: e.clientX, y: e.clientY }; el.classList.add("trascina");
+  });
+  el.addEventListener("pointermove", (e) => {
+    if (!tr) return;
+    Z.x += e.clientX - tr.x; Z.y += e.clientY - tr.y; tr = { x: e.clientX, y: e.clientY }; applica();
+  });
+  const fine = () => { tr = null; el.classList.remove("trascina"); };
+  el.addEventListener("pointerup", fine); el.addEventListener("pointercancel", fine);
+  new ResizeObserver(() => { if (Z.s > 1) applica(); }).observe(el);
+  return { reset: () => porta(1) };
+}
+const ZOOM_VIDEO = zoomabile(video, $("#v-zoom"));
 /* audio del video: preferenza di questo PC (localStorage scout.videoMuto), vale per tutte le partite */
 function applicaMuto() {
   video.muted = !!store.get("scout.videoMuto", false);
@@ -302,7 +356,7 @@ video.ondblclick = () => videoLargo();
 $("#v-salto").onchange = () => cambiaSalto($("#v-salto").value);
 $("#vgrip").onpointerdown = (e) => {                     // trascina per cambiare l'altezza
   e.preventDefault(); $("#vgrip").setPointerCapture(e.pointerId);
-  if (VID.h === 100) VID.h = Math.round(video.getBoundingClientRect().height / innerHeight * 100);
+  if (VID.h === 100) VID.h = Math.round(video.offsetHeight / innerHeight * 100);
   const y0 = e.clientY, h0 = VID.h;
   const mv = (ev) => { VID.h = h0 + 100 * (ev.clientY - y0) / window.innerHeight; applicaVideo(); };
   const up = () => { $("#vgrip").removeEventListener("pointermove", mv); $("#vgrip").removeEventListener("pointerup", up); };
@@ -2542,10 +2596,13 @@ function caricaHls() {
 }
 function liveVisibile() { return LIVE.attivo && live.readyState >= 2; }
 function liveComandi() {
-  $("#live-vis").textContent = LIVE.vede ? "Nascondi video" : "▶ Mostra video";
+  // con il video visibile "Nascondi video" sta nel menu ⋯ (barra più corta sugli schermi piccoli)
+  $("#live-vis").textContent = "▶ Mostra video";
+  $("#live-vis").classList.toggle("hidden", LIVE.vede);
   live.style.display = LIVE.vede ? "" : "none";
-  for (const id of ["#live-m10", "#live-play", "#live-dir"]) $(id).classList.toggle("hidden", !LIVE.vede);
-  for (const id of ["#live-rit", "#live-tc"]) $(id).closest("label").classList.toggle("hidden", !LIVE.vede);
+  for (const id of ["#live-m10", "#live-play", "#live-dir", "#live-altro", "#live-vsize"]) $(id).classList.toggle("hidden", !LIVE.vede);
+  $("#live-rit").closest("label").classList.toggle("hidden", !LIVE.vede);
+  if (!LIVE.vede) $("#live-pop").classList.add("hidden");
   if (!LIVE.vede) { $("#live-stato").textContent = "Visione video disattivata"; $("#live-stato").classList.remove("diff"); }
 }
 async function liveOn(on) {
@@ -2630,7 +2687,12 @@ $("#live-vis").onclick = () => {
   store.set("scout.liveVideo", LIVE.vede);
   liveOn(REC.on && recQui());
 };
-live.addEventListener("dblclick", () => { if (live.paused) live.play().catch(() => {}); else { liveLibera(); live.pause(); } });
+live.addEventListener("dblclick", () => videoLargo());   // come il video: doppio clic = più largo (pausa: ⏸)
+const ZOOM_LIVE = zoomabile(live, $("#live-zoom"));
+$("#live-altro").onclick = (e) => { e.stopPropagation(); $("#live-pop").classList.toggle("hidden"); };
+$("#live-pop").onclick = (e) => e.stopPropagation();
+document.addEventListener("click", () => $("#live-pop").classList.add("hidden"));
+$("#live-nascondi").onclick = () => { $("#live-pop").classList.add("hidden"); $("#live-vis").click(); };
 $("#live-m10").onclick = () => { liveLibera(); liveVai(live.currentTime - 10); };
 $("#live-play").onclick = () => { if (live.paused) live.play().catch(() => {}); else { liveLibera(); live.pause(); } };
 $("#live-dir").onclick = () => { LIVE.segui = true; live.play().catch(() => {}); };
