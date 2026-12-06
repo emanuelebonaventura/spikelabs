@@ -256,3 +256,7 @@
 /* schede più compatte: con Base e Combinazione la colonna resta nello schermo a 1536x864 */
 .cr-prop .cr-pr { padding: 5px 10px 6px; gap: 4px; }
 .cr-prop .cr-pr .vv { gap: 4px; }
+/* alzatore e attaccante sopra il campo */
+.cr-prop-alto { flex-shrink: 0; margin-bottom: 8px; }
+.cr-prop-alto:empty { display: none; }
+.cr-prop-alto .cr-dg button, .cr-prop-campo .cr-in button { min-width: 24px; padding: 2px 4px; }
