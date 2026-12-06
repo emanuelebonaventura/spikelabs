@@ -406,6 +406,7 @@ L'utente (registrazione dal telefono in Wi-Fi, lontano dal telefono: "è stata u
 - **Zoom digitale** per diretta e video (`zoomabile(el, btn)` in `scout.js`, pulsante `#live-zoom` / `#v-zoom`): 1× → 1,5× → 2× → 3×, Ctrl+rotellina attorno al puntatore fino a 4× (senza Ctrl la rotellina resta quella di prima), trascinare per spostarsi; l'immagine resta dentro il riquadro, la barra sopra (`z-index`). Non si salva.
 - Corretto: con lo zoom attivo "−" misurava il video ingrandito e restava su "pieno" (ora `offsetHeight`); stessa cosa nella maniglia del video.
 - Provato (8771) su una copia di AQ26 – GIR senza video con la diretta simulata (video 1280×720 nel lettore): 1366×768 ⤢ → 880×495 (campo nascosto), ⤢⤢ → 1342×427 e barra su una riga; zoom pulsante e Ctrl+rotellina, trascinamento limitato ai bordi, − → 42% / 36%, + fino a pieno; menu ⋯ apre e chiude; 1536×864 diretta 630×354, barra su 2 righe; zoom del video normale. `preferenze.json` e `impostazioni.json` invariati. Solo HTML/JS/CSS: F5. Non provato con la diretta vera.
+- **Pubblicato (2026-12-06, "Sì, pubblica")**: commit `f9b959a`, release `v2026.12.06-1303` (3 file, 97 kB; pacchetto di installazione invariato).
 
 ### Panchina saltata in partita: diario senza gli eventi del tunnel (2026-12-06)
 L'utente: *"mi è capitato ieri in partita che la connessione con la panchina saltasse, puoi capire con qualche log perché?"* (AQ26 – VIL26 del 05/12, portatile EMANUELE-SKYLAB; pacchetto diagnostica `Downloads\SpikeLabs diagnostica 2026-12-06 10.59.zip`). Ora della caduta non indicata.
