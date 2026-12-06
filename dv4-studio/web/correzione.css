@@ -237,3 +237,22 @@
 .cr-pr.cr-s-ok { opacity: .72; }
 .cr-pr.cr-s-ok:hover { opacity: 1; }
 .cr-dopo .cod { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* colpo, arrivo e tocchi dopo l'attacco sotto il campo: il campo si accorcia, la colonna delle domande non scorre */
+.cr-prop-campo { flex-shrink: 0; margin-top: 8px; max-height: 62%; overflow: hidden auto; }
+.cr-prop-campo:empty { display: none; }
+.cr-blk { gap: 4px; }
+.cr-blk + .cr-blk { margin-top: 2px; }
+.cr-prop-campo .cr-dopo { grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "dt cod x" "dg dg dg"; gap: 3px 6px; }
+.cr-prop-campo .cr-dopo .dt { grid-area: dt; }
+.cr-prop-campo .cr-dopo .cod { grid-area: cod; }
+.cr-prop-campo .cr-dopo .cr-dg { grid-area: dg; }
+.cr-prop-campo .cr-dopo .cr-dx0 { grid-area: x; }
+.cr-prop-campo .cr-dg button { min-width: 24px; padding: 2px 4px; }
+.cr-prop-campo .cr-dadd { flex-wrap: wrap; }
+/* scambi lunghi: al massimo 4 righe di codici, il resto scorre; ✎ Rilevazione resta visibile in basso */
+.cr-azione .seq { position: relative; max-height: 64px; overflow: hidden auto; }
+.cr-azione .seq .cr-seqril { position: sticky; bottom: 0; background: var(--panel); }
+/* schede più compatte: con Base e Combinazione la colonna resta nello schermo a 1536x864 */
+.cr-prop .cr-pr { padding: 5px 10px 6px; gap: 4px; }
+.cr-prop .cr-pr .vv { gap: 4px; }

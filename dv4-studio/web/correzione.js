@@ -1424,7 +1424,7 @@ function disegnaElenco() {
 function chipStato(v) { return v === "c" ? `<span class="st c">Confermato</span>` : v === "a" ? `<span class="st a">Automatico</span>` : v === "f" ? `<span class="st c">Da scout</span>` : v === "u" ? `<span class="st c">Scout = stima motore</span>` : `<span class="st">Da completare</span>`; }
 function disegnaAzione() {
   const it = items()[C.cur];
-  if (!it) { $("#azione").innerHTML = `<span class="small">Nessun ${C.pass === "A" ? "attacco" : "battuta"} nel file.</span>`; $("#proposte").innerHTML = ""; return; }
+  if (!it) { $("#azione").innerHTML = `<span class="small">Nessun ${C.pass === "A" ? "attacco" : "battuta"} nel file.</span>`; $("#proposte").innerHTML = $("#proposte-campo").innerHTML = ""; return; }
   const c = it.x.c, r = regDi(it), L = items();
   // codici dello scambio: clic = video a quel codice, doppio clic = Rilevazione sul file corretto a quella riga
   const seq = it.sc.codes.map((y) => `<span class="sq-c${y === it.x ? " on" : ""}" data-i="${y.i}" title="${esc(y.f[0])}${tempo(y.f) === null ? "" : " · " + fmtT(tempo(y.f))} · clic: video · doppio clic: modifica in Rilevazione">${esc(codBreve(y.f[0]))}</span>`).join(" ");
@@ -1463,8 +1463,8 @@ function disegnaAzione() {
   if (C.campi.t || daDecidereT(it)) {
     const a = it, m = tMotore(a);
     const sc = sceltaT(a), SC = { A: "A · scout", B: "B · stima motore", F12: "manuale (F12)" };
-    const st = r.t === "a" ? "Selezionato B · stima motore (automatico, affidabilità alta)"
-      : sc ? `Selezionato ${SC[sc]}` : "In riproduzione B · stima motore · Invio conferma B";
+    const st = r.t === "a" ? "B automatico (affidabilità alta)"
+      : sc ? `Scelto ${SC[sc]}` : "In riproduzione B · Invio conferma B";
     const tv = tVisto(a);
     const sposta = tv === null ? "" : `<span class="cr-tsp"><button id="t-meno" title="Timecode un secondo prima, con i codici collegati (F10)">−1 s</button>`
       + `<b>${fmtT(tv)}</b><button id="t-piu" title="Timecode un secondo dopo, con i codici collegati (F11)">+1 s</button></span>`;
@@ -1476,7 +1476,7 @@ function disegnaAzione() {
       : `<div class="small">${tUguale(a) && !r.t ? "Scout = stima motore · " : bDiPartenza(a) ? "Stima motore · Invio conferma · " : ""}F12 timecode manuale${m !== null && m !== t && !bDiPartenza(a) ? ` · ⇧F12 stima motore` : ""}</div>`;
     momento = scheda("Timecode", sposta, chipStato(fatto(a, "t")), ab, stato("t"));
   }
-  let h = blocco("Momento", momento);
+  let h = blocco("Momento", momento), hc = "";
   if (C.pass === "A") {
     const a = it, campi = campiDi(a);
     // ---- alzata: alzatore (palleggiatore in campo proposto) e base
@@ -1484,7 +1484,8 @@ function disegnaAzione() {
     if (a.e) alz += scheda("Alzatore", chi(a.e), "", numeri(a.e, "data-alz", setterDi(a.e.f, a.e.c.team)), "", "Clic sul numero (Shift+G: elenco della rosa)");
     if (C.campi.base) {
       const k = a.e && a.e.c.combo;
-      if (!campi.includes("base")) alz += scheda("Base", `<span class="small">non richiesta (${a.fase === "r" ? "ricezione " + esc(a.rq || "—") : "contrattacco"})</span>`, "", "");
+      // base non richiesta (contrattacco, ricezione scarsa): nessuna scheda
+      if (!campi.includes("base")) { /* niente */ }
       else if (!a.e) alz += scheda("Base", `<span class="small err">alzata mancante: Preparazione automatica</span>`, "", "", "da");
       else alz += scheda("Base", `<b>${esc(k || "—")}</b> ${esc(k && C.call.get(k) ? C.call.get(k).descrizione : "")}`, chipStato(r.base),
         `<div class="cr-gl">${bott(opzCall(a), 4, { on: (v) => v === k, d: (v) => (C.call.get(v) || {}).descrizione || "" })}</div>`, stato("base"));
@@ -1498,12 +1499,15 @@ function disegnaAzione() {
         `<div class="cr-gl">${bott(opzComb(a), 1, { on: (v) => v === a.x.c.combo, d: (v) => (C.combo.get(v) || {}).descrizione || "" })}</div>`, stato("comb"));
     }
     att += valutaz;
-    if (C.campi.est) att += scheda("Colpo", "", chipStato(fatto(a, "est")), `<div class="cr-in">${["H", "P", "T"].map((x) => `<button data-est="${x}" class="${a.x.c.ext === x ? "on" : ""}" title="${x} · ${EST[x]}"><b>${x}</b></button>`).join("")}</div>`, stato("est"));
+    h += blocco("Attacco", att);
+    // ---- sotto il campo: colpo, arrivo e tocchi dopo l'attacco (quello che si vede e si clicca sul campo)
+    let sulCampo = "";
+    if (C.campi.est) sulCampo += scheda("Colpo", "", chipStato(fatto(a, "est")), `<div class="cr-in">${["H", "P", "T"].map((x) => `<button data-est="${x}" class="${a.x.c.ext === x ? "on" : ""}" title="${x} · ${EST[x]}"><b>${x}</b></button>`).join("")}</div>`, stato("est"));
     if (C.campi.arr) {
       const f = a.x.f;
-      att += scheda("Arrivo", `<b>${esc(a.x.c.end ? a.x.c.end + (a.x.c.sub || "") : "—")}</b> <span class="small">${f[6] ? "direzione presente" : a.x.c.end ? "direzione dal centro della zona" : "clic sul campo"}</span>`, chipStato(r.arr), "", stato("arr", r.arr));
+      sulCampo += scheda("Arrivo", `<b>${esc(a.x.c.end ? a.x.c.end + (a.x.c.sub || "") : "—")}</b> <span class="small">${f[6] ? "direzione presente" : a.x.c.end ? "direzione dal centro della zona" : "clic sul campo"}</span>`, chipStato(r.arr), "", stato("arr", r.arr));
     }
-    h += blocco("Attacco", att);
+    hc += blocco("Colpo e arrivo", sulCampo);
     // ---- dopo l'attacco: muro e difesa degli avversari, coperture
     if (C.campi.dopo && serveDopo(a)) {
       const avv = avvDi(a), D = a.dopo;
@@ -1517,7 +1521,7 @@ function disegnaAzione() {
       const manca = [];
       if (!D.some((y) => y.c.skill === "B")) { const p = chiDifende(a, avv, MURO_DI_FRONTE[a.x.c.start]); manca.push(`<button data-dadd="B" title="Muro di ${esc(sq(avv))} (quadro: B${p || "11"})">＋ Muro${p ? " " + p : ""}</button>`); }
       if (!D.some((y) => y.c.skill === "D" && y.c.team === avv)) { const p = a.x.c.end ? chiDifende(a, avv, a.x.c.end) : 0; manca.push(`<button data-dadd="D" title="Difesa di ${esc(sq(avv))} (quadro: D${p || "7"})">＋ Difesa${p ? " " + p : ""}</button>`); }
-      h += blocco("Dopo l'attacco", scheda(D.length ? `${D.length} ${D.length === 1 ? "tocco" : "tocchi"}` : "Nessun tocco", "", chipStato(fatto(a, "dopo")),
+      hc += blocco("Dopo l'attacco", scheda(D.length ? `${D.length} ${D.length === 1 ? "tocco" : "tocchi"}` : "Nessun tocco", "", chipStato(fatto(a, "dopo")),
         `${righe}${manca.length ? `<div class="cr-dadd">${manca.join("")}</div>` : ""}`, stato("dopo"),
         "Quadro: B11 muro · D7 difesa (anche B11+) · Invio = giocatore proposto sui 00 · Ins: coperture e altri tocchi"));
     }
@@ -1525,15 +1529,17 @@ function disegnaAzione() {
     const b = it;
     const ZN = { 1: "posto 1", 5: "posto 5", 6: "posto 6", 7: "fra 5 e 6", 9: "fra 6 e 1" };
     let bat = scheda("Battitore", chi(b.x), "", numeri(b.x, "data-gx"), "", "Clic sul numero (G: elenco della rosa)") + valutaz;
-    bat += scheda("Partenza", `<b>${esc(b.x.c.start || "—")}</b>`, chipStato(fatto(b, "zp")),
+    let zone = scheda("Partenza", `<b>${esc(b.x.c.start || "—")}</b>`, chipStato(fatto(b, "zp")),
       `<div class="cr-gl">${bott(propZp(b), 4, { on: (v) => v === b.x.c.start, d: (v) => ZN[v] || "" })}</div>`, stato("zp"));
-    bat += scheda(`Arrivo${senzaArrivo(b) ? " (facoltativo)" : ""}`, `<b>${esc(b.x.c.end ? b.x.c.end + (b.x.c.sub || "") : "—")}</b>`, senzaArrivo(b) && !r.arr ? "" : chipStato(r.arr),
+    zone += scheda(`Arrivo${senzaArrivo(b) ? " (facoltativo)" : ""}`, `<b>${esc(b.x.c.end ? b.x.c.end + (b.x.c.sub || "") : "—")}</b>`, senzaArrivo(b) && !r.arr ? "" : chipStato(r.arr),
       `<div class="cr-gl cr-gl3">${bott(propBatt(b), 1, { on: (v) => v === b.x.c.end, d: () => "" })}</div>`, stato("arr", r.arr));
     h += blocco("Battuta", bat);
+    hc += blocco("Zone", zone);
   }
   $("#proposte").innerHTML = h;
+  $("#proposte-campo").innerHTML = hc;
   $("#q").placeholder = C.pass === "A" ? "X5 K1 P + · Invio conferma" : (senzaArrivo(it) ? "5 (partenza) o 5 1 (partenza arrivo) · Invio conferma" : "5 1 (partenza arrivo) · Invio conferma");
-  $$("#proposte [data-k]").forEach((el) => el.onclick = () => { scegli(Number(el.dataset.k)); $("#q").focus(); });
+  $$(".cr-prop [data-k]").forEach((el) => el.onclick = () => { scegli(Number(el.dataset.k)); $("#q").focus(); });
   $("#b-ril").onclick = () => apriRilevazione();
   const sp = sospettoDi(it);
   if (sp) {
@@ -1541,6 +1547,9 @@ function disegnaAzione() {
     $("#ps-ril").onclick = () => { const L = sp.sc.codes, x = L.filter((y) => (tempo(y.f) ?? 0) <= sp.t).pop() || L[0]; video.currentTime = Math.max(0, sp.t - 2); apriRilevazione(x.i); };
     $("#ps-no").onclick = () => { nessunMancante(sp); if (C.filtro === "persi") avanti(); };
   }
+  // scambi lunghi: l'elenco dei codici ha un'altezza massima e scorre da solo; si parte dalla riga del codice in revisione
+  const sqOn = $("#azione .sq-c.on");
+  if (sqOn) sqOn.parentElement.scrollTop = Math.max(0, sqOn.offsetTop - 16);
   $$("#azione .sq-c").forEach((el) => {
     const i = Number(el.dataset.i), t = tempo(C.righe[i]);
     el.onclick = () => { if (t === null) return; C.clip = null; video.currentTime = Math.max(0, t - 1); video.play().catch(() => {}); };
@@ -1556,16 +1565,16 @@ function disegnaAzione() {
   const ga = $("#guarda-a"), gb = $("#guarda-b");
   if (ga) ga.onclick = () => { guardaDa(tFile(it)); $("#q").focus(); };
   if (gb) gb.onclick = () => { guardaDa(tMotore(it)); $("#q").focus(); };
-  $$("#proposte [data-val]").forEach((el) => el.onclick = () => { impostaValutazione(it, el.dataset.val); disegnaTutto(); $("#q").focus(); });
-  $$("#proposte [data-dt]").forEach((el) => el.onclick = () => {
+  $$(".cr-prop [data-val]").forEach((el) => el.onclick = () => { impostaValutazione(it, el.dataset.val); disegnaTutto(); $("#q").focus(); });
+  $$(".cr-prop [data-dt]").forEach((el) => el.onclick = () => {
     if (giocatoreTocco(it, Number(el.dataset.dt), Number(el.dataset.n))) avantiSeCompleto();
     $("#q").focus();
   });
-  $$("#proposte [data-gx]").forEach((el) => el.onclick = () => { if (impostaGiocatore(it, Number(el.dataset.gx), "x")) disegnaTutto(); $("#q").focus(); });
-  $$("#proposte [data-alz]").forEach((el) => el.onclick = () => { if (impostaGiocatore(it, Number(el.dataset.alz), "e")) disegnaTutto(); $("#q").focus(); });
-  $$("#proposte [data-dtx]").forEach((el) => el.onclick = () => { togliTocco(it, Number(el.dataset.dtx)); disegnaTutto(); $("#q").focus(); });
-  $$("#proposte [data-dadd]").forEach((el) => el.onclick = () => { if (aggiungiTocco(it, el.dataset.dadd)) disegnaTutto(); $("#q").focus(); });
-  $$("#proposte [data-est]").forEach((el) => el.onclick = () => {
+  $$(".cr-prop [data-gx]").forEach((el) => el.onclick = () => { if (impostaGiocatore(it, Number(el.dataset.gx), "x")) disegnaTutto(); $("#q").focus(); });
+  $$(".cr-prop [data-alz]").forEach((el) => el.onclick = () => { if (impostaGiocatore(it, Number(el.dataset.alz), "e")) disegnaTutto(); $("#q").focus(); });
+  $$(".cr-prop [data-dtx]").forEach((el) => el.onclick = () => { togliTocco(it, Number(el.dataset.dtx)); disegnaTutto(); $("#q").focus(); });
+  $$(".cr-prop [data-dadd]").forEach((el) => el.onclick = () => { if (aggiungiTocco(it, el.dataset.dadd)) disegnaTutto(); $("#q").focus(); });
+  $$(".cr-prop [data-est]").forEach((el) => el.onclick = () => {
     cambia(it.x, (c) => { c.ext = el.dataset.est; }); setReg(it, "est", "c"); sporca(); avantiSeCompleto(); $("#q").focus();
   });
 }
