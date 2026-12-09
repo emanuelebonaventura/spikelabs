@@ -29,6 +29,8 @@ import time
 import telefono
 
 NO_WINDOW = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+# unione delle parti a registrazione finita: sotto il normale (la cattura e la diretta restano a priorità normale)
+SOTTOFONDO = NO_WINDOW | (subprocess.BELOW_NORMAL_PRIORITY_CLASS if os.name == "nt" else 0)
 
 # risoluzioni e fps proposti dalla pagina (altezza, etichetta)
 RISOLUZIONI = [("originale", 0), ("1080p (1920x1080)", 1080), ("720p (1280x720)", 720), ("480p (854x480)", 480)]
@@ -254,7 +256,7 @@ def unisci(ff, parti, out, altezza=0, fps="originale", qualita=20, aggiorna=None
             cmd += ["-movflags", "+faststart", tmp]
             avanza(2, "riconverto…")
 
-        p = subprocess.Popen(cmd, stderr=subprocess.PIPE, text=True, errors="ignore", creationflags=NO_WINDOW)
+        p = subprocess.Popen(cmd, stderr=subprocess.PIPE, text=True, errors="ignore", creationflags=SOTTOFONDO)
         coda = []
         for riga in p.stderr:
             coda = (coda + [riga.strip()])[-12:]

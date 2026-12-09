@@ -45,6 +45,10 @@ if not os.path.isdir(CACHE) and os.path.isdir(os.path.join(HERE, "cache")):
 VENV_PY = percorsi.python_exe()
 PORT = 8765
 NO_WINDOW = 0x08000000 | 0x00000200          # CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP
+# lavori in sottofondo (motore, addestramento, conversioni): priorità sotto il normale (BELOW_NORMAL_PRIORITY_CLASS,
+# ereditata dai loro ffmpeg) perché, con il PC carico, Chrome (Rilevazione, Post-scout) e la registrazione vengano
+# prima; senza contesa vanno alla stessa velocità
+SOTTOFONDO = NO_WINDOW | 0x00004000
 
 sys.path.insert(0, TRACKER)
 from dvw import Match  # noqa: E402
@@ -220,7 +224,7 @@ def start_conversion(name, info):
         # mancanti il conteggio non coincide con l'orologio del video, che è quello di DV4)
         cmd = [ffmpeg(), "-hide_banner", "-y", "-i", src, "-map", "0:v:0", "-an", "-c:v", "libx264", "-preset", "veryfast",
                "-crf", "23", "-pix_fmt", "yuv420p", "-fps_mode", "passthrough", "-movflags", "+faststart", tmp]
-        p = subprocess.Popen(cmd, stderr=subprocess.PIPE, text=True, errors="ignore", creationflags=NO_WINDOW)
+        p = subprocess.Popen(cmd, stderr=subprocess.PIPE, text=True, errors="ignore", creationflags=SOTTOFONDO)
         for line in p.stderr:
             m = re.search(r"time=(\d+):(\d+):([\d.]+)", line)
             if m:
@@ -253,7 +257,7 @@ def start_sync(name, dopo=None, mancanti=False):
     def run():
         p = subprocess.Popen([VENV_PY, "-u", os.path.join(TRACKER, "sincronizza.py"), name] + (["--mancanti"] if mancanti else []), cwd=TRACKER,
                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="ignore",
-                             creationflags=NO_WINDOW, env={**os.environ, "PYTHONIOENCODING": "utf-8"})
+                             creationflags=SOTTOFONDO, env={**os.environ, "PYTHONIOENCODING": "utf-8"})
         last = ""
         for line in p.stdout:
             s = line.strip()
@@ -719,7 +723,7 @@ def modello_addestra():
     def run():
         p = subprocess.Popen([VENV_PY, "-u", os.path.join(TRACKER, "sincronizza.py"), "--addestra"], cwd=TRACKER,
                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="ignore",
-                             creationflags=NO_WINDOW, env={**os.environ, "PYTHONIOENCODING": "utf-8"})
+                             creationflags=SOTTOFONDO, env={**os.environ, "PYTHONIOENCODING": "utf-8"})
         last = ""
         for line in p.stdout:
             last = line.strip() or last
@@ -3382,6 +3386,9 @@ class Handler(BaseHTTPRequestHandler):
                 for ev in (body.get("eventi") or [])[:500]:
                     if isinstance(ev, dict):
                         diario.scrivi(ev, "pagina")
+                        lento = ev.get("tipo") == "input-lento" and (ev.get("durata_ms") or 0) >= 500
+                        if lento or ev.get("tipo") == "pagina-ferma":
+                            diario.carico_pc(f"{ev.get('pagina', '')} {ev.get('tipo')}")
                 return self._json({"ok": True})
             if u.path == "/api/diario/pacchetto":
                 return self._json(diario.pacchetto(int(body.get("giorni") or 3)))

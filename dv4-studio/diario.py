@@ -108,11 +108,18 @@ class _Tee:
             pass
 
 
+_proc = None          # psutil.Process del server: cpu_percent(None) misura dall'ultima chiamata sullo stesso oggetto
+
+
 def _risorse():
+    global _proc
     r = {"fili": threading.active_count(), "attivo_da_min": round((time.time() - _avvio) / 60, 1)}
     try:
         import psutil
-        p = psutil.Process()
+        if _proc is None:
+            _proc = psutil.Process()
+            _proc.cpu_percent(None)
+        p = _proc
         r.update(memoria_mb=round(p.memory_info().rss / 2**20), cpu_proc=p.cpu_percent(None),
                  cpu_pc=psutil.cpu_percent(None), ram_libera_mb=round(psutil.virtual_memory().available / 2**20))
         figli = p.children(recursive=True)
@@ -121,6 +128,48 @@ def _risorse():
     except Exception:  # noqa: BLE001
         pass
     return r
+
+
+_carico = {"ultimo": 0.0}
+CARICO_OGNI = 60          # al massimo una fotografia del carico al minuto
+
+
+def carico_pc(motivo):
+    """La pagina ha segnalato un tasto lento o una pagina ferma: fotografia di chi usa il PC (CPU di tutti i processi
+    misurata su 1 s, i 6 più pesanti), in un filo a parte. Evento "carico-pc" con il motivo: dice se il lag veniva da
+    Chrome, dal motore, da ffmpeg o da un programma esterno."""
+    ora = time.monotonic()
+    if ora - _carico["ultimo"] < CARICO_OGNI:
+        return
+    _carico["ultimo"] = ora
+
+    def foto():
+        try:
+            import psutil
+            procs = list(psutil.process_iter(["name", "pid"]))
+            for p in procs:
+                try:
+                    p.cpu_percent(None)
+                except Exception:  # noqa: BLE001
+                    pass
+            psutil.cpu_percent(None)
+            time.sleep(1.0)
+            cpu_pc = psutil.cpu_percent(None)
+            righe = []
+            for p in procs:
+                try:
+                    righe.append((p.cpu_percent(None), p.info["name"], p.info["pid"], p.memory_info().rss))
+                except Exception:  # noqa: BLE001
+                    pass
+            righe.sort(reverse=True)
+            n = psutil.cpu_count() or 1
+            scrivi({"tipo": "carico-pc", "motivo": motivo, "cpu_pc": cpu_pc,
+                    "ram_libera_mb": round(psutil.virtual_memory().available / 2**20),
+                    "processi": [{"nome": nm, "pid": pid, "cpu": round(c / n, 1), "mb": round(m / 2**20)}
+                                 for c, nm, pid, m in righe[:6] if nm != "System Idle Process"]})
+        except Exception:  # noqa: BLE001
+            pass
+    threading.Thread(target=foto, daemon=True, name="diario-carico").start()
 
 
 def _giro_stato(stato_extra):

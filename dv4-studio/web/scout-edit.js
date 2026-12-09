@@ -64,16 +64,21 @@ function portaInVista(el, sempre = false) {
 function vaiAlCodice(t) {
   video.currentTime = Math.max(0, t - (Number(IMP.secondiPrima) || 0));
 }
+/* clic e doppio clic sulle righe: un solo ascoltatore sull'elenco (le righe si ridisegnano anche una per una in
+ * renderCodes); la riga di intestazione non ha data-i e non si seleziona */
 function wireCodes() {
-  $$("#codes .r[data-i]").forEach((el) => {          // la riga di intestazione non si seleziona
-    // il clic porta il fuoco sull'elenco: da lì ↑ ↓ passano al codice prima o dopo
-    el.onclick = () => {
-      const k = Number(el.dataset.i);
-      if (R.asg && RE_00.test(R.P.rows[k].code)) return asgVai(k);
-      selectRow(k, false); $("#codes").focus({ preventScroll: true });
-    };
-    el.ondblclick = () => { selectRow(Number(el.dataset.i), false); modifica(Number(el.dataset.i)); };
+  const box = $("#codes");
+  if (box.dataset.clic) return;
+  box.dataset.clic = "1";
+  const rigaDi = (e) => { const el = e.target.closest(".r[data-i]"); return el && box.contains(el) ? Number(el.dataset.i) : null; };
+  // il clic porta il fuoco sull'elenco: da lì ↑ ↓ passano al codice prima o dopo
+  box.addEventListener("click", (e) => {
+    const k = rigaDi(e);
+    if (k === null) return;
+    if (R.asg && RE_00.test(R.P.rows[k].code)) return asgVai(k);
+    selectRow(k, false); box.focus({ preventScroll: true });
   });
+  box.addEventListener("dblclick", (e) => { const k = rigaDi(e); if (k !== null) { selectRow(k, false); modifica(k); } });
 }
 /* tasti dell'elenco codici: Pag↑/Pag↓ scorrono, il resto passa dal layout (tasti.js) */
 document.addEventListener("keydown", (e) => {
@@ -1059,6 +1064,7 @@ function asgMuro(n, ev, pref) {
   if (A.i >= q.pos) A.i++;
   A.storia.push({ i: q.pos, ins: true });
   // solo la riga nuova nell'elenco, come asgRiga
+  R.codiciChiavi = null;
   $$("#codes .r[data-i]").forEach((el) => { if (Number(el.dataset.i) >= q.pos) el.dataset.i = Number(el.dataset.i) + 1; });
   const att = $(`#codes .r[data-i="${q.k}"]`), dopo = $(`#codes .r[data-i="${q.pos + 1}"]`);
   if (att && dopo) {
@@ -1141,7 +1147,7 @@ function asgAssegna(n, squadra, ev) {
  * (le altezze tornano stime). L'elenco intero si ridisegna uscendo. */
 function asgRiga(i) {
   const r = R.P.rows[i], el = $(`#codes .r[data-i="${i}"]`);
-  R.dirty = true; R.asgRidisegna = true;
+  R.dirty = true; R.asgRidisegna = true; R.codiciChiavi = null;
   $("#save-state").textContent = "da salvare"; $("#save-state").classList.add("dirty");
   const b = $("#n-rows .n-00");
   if (b) b.textContent = `${asgElenco().length} da assegnare (00)`;
@@ -1155,6 +1161,7 @@ function asgAnnulla() {
   if (!u) return toast("Nessuna assegnazione da annullare");
   if (u.ins) {                                   // muro inserito: si toglie la riga
     R.P.rows.splice(u.i, 1);
+    R.codiciChiavi = null;
     const el = $(`#codes .r[data-i="${u.i}"]`);
     if (el) el.remove();
     $$("#codes .r[data-i]").forEach((x) => { if (Number(x.dataset.i) > u.i) x.dataset.i = Number(x.dataset.i) - 1; });

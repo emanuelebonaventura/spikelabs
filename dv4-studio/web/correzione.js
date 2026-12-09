@@ -876,6 +876,7 @@ function applicaCombo(a, code) {
   a.z = R.z0;
   // la partenza della direzione è il punto della combinazione
   if (cb.punto && C.righe[a.x.i][6]) C.righe[a.x.i][4] = cb.punto;
+  collegatiA(a);                                      // partenza cambiata: muro di fronte e difese
   return true;
 }
 /* basi compatibili con il primo tempo del centrale (l'utente 2026-10-15): X1 → K1 o KM (spostata in 2),
@@ -940,7 +941,32 @@ function direzioneA(a, p2, p1) {
   if (!arr) return false;
   f[4] = partenzaA(a) || f[4]; f[6] = arr;
   f[5] = p1 !== undefined ? p1 : f[5] || "-1-1";
+  collegatiA(a);
   return true;
+}
+/* Direzioni collegate, come la Rilevazione a ogni salvataggio (direzioniCollegate in scout-edit.js, stessa preferenza
+ * "Direzioni collegate" di impostazioni.json): i muri e le difese subito dopo l'attacco seguono la sua direzione.
+ * Muro → zona a rete di fronte alla partenza (MURO_DI_FRONTE); difesa (di tutte e due le squadre, come nei file di
+ * DV4) → partenza, arrivo, sottozona e coordinate (campi 4-6) dell'attacco. Solo se l'attacco ha una direzione: un
+ * attacco senza zone non cancella quelle dei tocchi. Il giocatore non si cambia (lo decide "Dopo l'attacco"). */
+let DIREZIONI_COLLEGATE = true;
+api("/api/impostazioni").then((j) => { DIREZIONI_COLLEGATE = ((j && j.valori) || {}).direzioniCollegate !== false; }).catch(() => {});
+function collegatiA(a) {
+  if (!DIREZIONI_COLLEGATE || !a || !a.sc) return;
+  const fa = C.righe[a.x.i], c0 = a.x.c;
+  if (!(c0.start || c0.end || fa[4] || fa[6])) return;
+  const L = a.sc.codes, k = L.indexOf(a.x);
+  if (k < 0) return;
+  for (let j = k + 1; j < L.length && "BD".includes(L[j].c.skill); j++) {
+    const y = L[j];
+    if (y.c.skill === "B") {
+      if (MURO_DI_FRONTE[c0.start]) cambia(y, (c) => { c.end = MURO_DI_FRONTE[c0.start]; });
+    } else {
+      cambia(y, (c) => { c.start = c0.start; c.end = c0.end; c.sub = c0.sub; });
+      const g = C.righe[y.i];
+      g[4] = fa[4]; g[5] = fa[5]; g[6] = fa[6];
+    }
+  }
 }
 function arrivoS(b, zona, sub, p2) {
   const z = p2 ? SE.zonaArrivo(p2) : { zona, sub: sub || "" };
@@ -1656,7 +1682,7 @@ function disegnaCampo() {
     const k = punto(ev);
     if (C.pass === "A") {
       // come nella Rilevazione: Ctrl+clic = punto del muro (deviazione) in qualsiasi ordine; di solito prima il muro, poi il clic dell'arrivo
-      if (ev.ctrlKey) { const g = C.righe[it.x.i]; g[4] = partenzaA(it) || g[4]; g[5] = k; }
+      if (ev.ctrlKey) { const g = C.righe[it.x.i]; g[4] = partenzaA(it) || g[4]; g[5] = k; collegatiA(it); }
       else { direzioneA(it, k); setReg(it, "arr", "c"); }
     } else { arrivoS(it, null, null, k); setReg(it, "arr", "c"); }
     tabellePartita(); sporca();
