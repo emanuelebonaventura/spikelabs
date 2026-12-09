@@ -153,16 +153,34 @@ class Match:
 
     # --------------------------------------------------------------- scrittura
     def set_video_time(self, row, seconds):
-        """Cambia il tempo video di una riga (Row o Touch). Riscrive solo quel campo."""
+        """Cambia il tempo video di una riga (Row o Touch). Tronca a intero >= 0 e aggiorna campo 11."""
         row = row.row if isinstance(row, Touch) else row
-        row.fields[F_VIDEO_TIME] = "" if seconds is None else str(int(round(seconds)))
+        if seconds is None:
+            row.fields[F_VIDEO_FILE] = ""
+            row.fields[F_VIDEO_TIME] = ""
+        else:
+            row.fields[F_VIDEO_FILE] = row.fields[F_VIDEO_FILE] or "1"
+            row.fields[F_VIDEO_TIME] = str(max(0, int(seconds)))
         old = self.lines[row.index]
         ending = old[len(self._strip(old)):]
         self.lines[row.index] = ";".join(row.fields) + ending
 
     def save(self, path):
-        with open(path, "wb") as f:
-            f.write("".join(self.lines).encode(ENC))
+        import os, tempfile
+        d = os.path.dirname(os.path.abspath(path))
+        os.makedirs(d, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(prefix=".dvw_", suffix=".tmp", dir=d)
+        try:
+            with os.fdopen(fd, "wb") as f:
+                f.write("".join(self.lines).encode(ENC))
+            os.replace(tmp, path)
+        except Exception:
+            if os.path.exists(tmp):
+                try:
+                    os.remove(tmp)
+                except OSError:
+                    pass
+            raise
 
     # --------------------------------------------------------------- controlli
     def anomalies(self, max_after_serve=30):

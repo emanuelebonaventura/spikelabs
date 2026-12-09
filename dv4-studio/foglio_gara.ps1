@@ -6,11 +6,17 @@
 # se no si apre in un Excel nascosto, si salva e si chiude.
 param([string]$Dati, [switch]$Misura)
 $ErrorActionPreference = 'Stop'
+$xl = $null; $wb = $null; $aperto = $false; $nuovo = $false
+function ChiudiExcel() {
+  try { if (-not $aperto -and $wb) { $wb.Close($false) } } catch {}
+  try { if ($nuovo -and $xl) { $xl.Quit() } } catch {}
+  try { if ($nuovo -and $xl) { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($xl) } } catch {}
+  $script:wb = $null; $script:xl = $null
+}
 function Fine($o) { $o | ConvertTo-Json -Compress -Depth 5 | Write-Output; exit 0 }
 try {
   $d = Get-Content -LiteralPath $Dati -Raw -Encoding UTF8 | ConvertFrom-Json
   $file = [System.IO.Path]::GetFullPath($d.file)
-  $xl = $null; $wb = $null; $aperto = $false; $nuovo = $false
   try { $xl = [Runtime.InteropServices.Marshal]::GetActiveObject('Excel.Application') } catch { $xl = $null }
   if ($xl) {
     foreach ($w in $xl.Workbooks) { if ($w.FullName -ieq $file) { $wb = $w; $aperto = $true; break } }
@@ -21,24 +27,24 @@ try {
     $xl.Visible = $false
     $xl.DisplayAlerts = $false
     $wb = $xl.Workbooks.Open($file, 0, $false)
-    if ($wb.ReadOnly) { $wb.Close($false); $xl.Quit(); Fine @{ errore = "Il file e' aperto in sola lettura (forse in un'altra finestra di Excel o da un altro utente)" } }
+    if ($wb.ReadOnly) { ChiudiExcel; Fine @{ errore = "Il file e' aperto in sola lettura (forse in un'altra finestra di Excel o da un altro utente)" } }
   }
   if ($Misura) {                                                     # solo le misure delle aree (punti)
     $m = @()
     foreach ($p in $d.posti) {
       $ws = $null
       foreach ($s in $wb.Worksheets) { if ($s.Name -eq $p.scheda) { $ws = $s; break } }
-      if (-not $ws) { Fine @{ errore = "Scheda non trovata nel file: $($p.scheda)" } }
+      if (-not $ws) { ChiudiExcel; Fine @{ errore = "Scheda non trovata nel file: $($p.scheda)" } }
       $r = $ws.Range($p.area); $m += ,@([double]$r.Width, [double]$r.Height)
     }
-    if (-not $aperto) { $wb.Close($false); if ($nuovo) { $xl.Quit() } }
+    ChiudiExcel
     Fine @{ ok = $true; misure = $m }
   }
   $fatti = @(); $tolte = 0
   foreach ($p in $d.posti) {
     $ws = $null
     foreach ($s in $wb.Worksheets) { if ($s.Name -eq $p.scheda) { $ws = $s; break } }
-    if (-not $ws) { Fine @{ errore = "Scheda non trovata nel file: $($p.scheda)" } }
+    if (-not $ws) { ChiudiExcel; Fine @{ errore = "Scheda non trovata nel file: $($p.scheda)" } }
     $r = $ws.Range($p.area)
     $r0 = $r.Row; $c0 = $r.Column; $r1 = $r0 + $r.Rows.Count - 1; $c1 = $c0 + $r.Columns.Count - 1
     $via = @()
@@ -50,6 +56,9 @@ try {
     foreach ($sh in $via) { $sh.Delete(); $tolte++ }
     $m = 3.0                                                           # margine dai bordi del riquadro
     $W = [double]$r.Width - 2 * $m; $H = [double]$r.Height - 2 * $m
+    if ($W -le 0 -or $H -le 0 -or [double]$p.w -le 0 -or [double]$p.h -le 0) {
+      ChiudiExcel; Fine @{ errore = "Area o immagine con dimensioni non valide: $($p.scheda) $($p.area)" }
+    }
     $k = [Math]::Min($W / [double]$p.w, $H / [double]$p.h)
     $iw = [double]$p.w * $k; $ih = [double]$p.h * $k
     $x = [double]$r.Left + $m + ($W - $iw) / 2; $y = [double]$r.Top + $m + ($H - $ih) / 2    # centrata
@@ -65,12 +74,9 @@ try {
     Fine @{ ok = $true; aperto = $true; inseriti = $fatti.Count; tolte = $tolte; posti = $fatti }
   }
   $wb.Save()
-  $wb.Close($false)
-  if ($nuovo) { $xl.Quit() }
-  [void][Runtime.InteropServices.Marshal]::ReleaseComObject($xl)
+  ChiudiExcel
   Fine @{ ok = $true; aperto = $false; inseriti = $fatti.Count; tolte = $tolte; posti = $fatti }
 } catch {
-  try { if ($nuovo -and $wb) { $wb.Close($false) } } catch {}
-  try { if ($nuovo -and $xl) { $xl.Quit() } } catch {}
+  ChiudiExcel
   Fine @{ errore = "Excel: " + $_.Exception.Message }
 }

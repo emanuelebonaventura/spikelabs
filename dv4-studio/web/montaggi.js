@@ -849,12 +849,10 @@ $("#t-qui").onclick = () => cambiaTempo(Math.floor(video.currentTime));
 $("#t-tutti").onclick = async () => {
   const c = clipOra();
   if (!c) return toast("Nessuno spezzone selezionato", true);
-  const pr = prompt(`Di quanti secondi sposto TUTTI i tempi di questa partita?
-(${c.a.partita})
-Numero negativo = prima, positivo = dopo.`,
-    String(T.ultimoScarto || 1));
-  if (pr === null) return;
-  const dt = Number(String(pr).replace(",", "."));
+  const val = await Salvati.chiediNome("Sposta tutti i timecode", String(T.ultimoScarto || 1),
+    `${esc(c.a.partita)} — Secondi di spostamento (negativo = prima, positivo = dopo).`, "Sposta");
+  if (val === null) return;
+  const dt = Number(String(val).replace(",", "."));
   if (!dt) return;
   try {
     const vecchio = c.a.path;
@@ -865,7 +863,7 @@ Numero negativo = prima, positivo = dopo.`,
     rimappa(vecchio, r.salvato);
     calcola();
     const pr = testoPropagato(r.propagato);
-    toast(`Spostati ${r.righe} tempi di ${dt > 0 ? "+" : ""}${dt} s in ${nomeFile(r.salvato)}${pr.testo}`, pr.errore);
+    toast(`Spostati ${r.righe} timecode di ${dt > 0 ? "+" : ""}${dt} s in ${nomeFile(r.salvato)}${pr.testo}`, pr.errore);
   } catch (e) { toast("Operazione non riuscita: " + e.message, true); }
 };
 

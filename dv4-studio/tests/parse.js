@@ -53,3 +53,4 @@ for (const [txt, win, exp, auto, difese, squadre] of casi) {
   console.log(`${pass ? "OK " : "NO "} ${txt}\n     noi: ${got.join(" ")}${pass ? "" : "\n     att: " + exp.join(" ")}`);
 }
 console.log(`${ok}/${casi.length} esempi giusti`);
+process.exit(ok === casi.length ? 0 : 1);

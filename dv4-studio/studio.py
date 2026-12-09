@@ -21,6 +21,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.parse
@@ -1081,7 +1082,19 @@ def _cond_radice(stagione):
 
 def _cond_video(stagione, scout):
     v = dvw_video(scout)
-    return v if v and os.path.isfile(v) else ""
+    return v if v and os.path.isfile(v) and v.lower().endswith(condivisione.VIDEO_EXT) else ""
+
+
+def _nome_video_sicuro(nome):
+    """Restituisce il solo nome file se è un video valido (niente percorsi relativi o traversal)."""
+    if not isinstance(nome, str):
+        return ""
+    base = os.path.basename(nome.replace("\\", "/")).strip()
+    if not base or base in (".", "..") or "/" in base or "\\" in base or ":" in base:
+        return ""
+    if not base.lower().endswith(condivisione.VIDEO_EXT):
+        return ""
+    return base
 
 
 def _cond_partite(stagione):
@@ -1154,9 +1167,14 @@ def _cond_confronta(remote, locale):
         if not v:
             x["video_stato"] = "assente"
         else:
+            vnome = _nome_video_sicuro(v.get("nome"))
+            if not vnome:
+                x["video_stato"] = "assente"
+                continue
+            v["nome"] = vnome
             vl = dvw_video(dest) if os.path.isfile(dest) else ""
-            accanto = os.path.join(os.path.dirname(dest), v["nome"])
-            trovato = next((c for c in (vl, accanto, percorsi.trova_video(v["nome"]))
+            accanto = condivisione.rel_sicuro(os.path.dirname(dest), vnome) or ""
+            trovato = next((c for c in (vl, accanto, percorsi.trova_video(vnome))
                             if c and os.path.isfile(c) and os.path.getsize(c) == v["byte"]), "")
             x["video_stato"] = "presente" if trovato else "da_copiare"
             x["video_qui"] = trovato
@@ -1166,6 +1184,8 @@ def _cond_confronta(remote, locale):
 def cond_importa(body):
     """Copia dall'altro PC le partite scelte nella stagione `locale` (lavoro in background)."""
     ip, st, locale = body["ip"], body["stagione"], body["locale"]
+    if not condivisione.privato(ip):
+        raise ValueError("Indirizzo non consentito (solo rete locale)")
     if locale not in stagioni.elenco():
         raise ValueError("Stagione di destinazione non trovata")
     scelte = set(body.get("partite") or [])
@@ -1195,7 +1215,10 @@ def cond_importa(body):
                 piano.append(("/file?stagione=" + urllib.parse.quote(st) + "&rel=" + urllib.parse.quote(f["rel"]),
                               d, f["byte"], f["mod"], x))
             if con_video and x.get("video_stato") == "da_copiare":
-                d = os.path.join(os.path.dirname(x["dest"]), x["video"]["nome"])
+                vnome = _nome_video_sicuro((x.get("video") or {}).get("nome"))
+                d = condivisione.rel_sicuro(os.path.dirname(x["dest"]), vnome) if vnome else None
+                if not d:
+                    continue
                 piano.append(("/video?stagione=" + urllib.parse.quote(st) + "&partita=" + urllib.parse.quote(x["partita"]),
                               d, x["video"]["byte"], x["video"]["mod"], x))
                 x["video_qui"] = d
@@ -1768,17 +1791,78 @@ def scout_nuova(body):
     return path
 
 
+_salva_attivi = {}
+_salva_locks = {}
+
+
+def _salva_lock_di(target):
+    chiave = os.path.normcase(os.path.abspath(target))
+    with _lock:
+        lk = _salva_locks.get(chiave)
+        if lk is None:
+            lk = threading.Lock()
+            _salva_locks[chiave] = lk
+        return lk
+
+
+def _salva_traccia_inizio(dove, target):
+    chiave = os.path.normcase(os.path.abspath(target))
+    with _lock:
+        n = _salva_attivi.get(chiave, 0) + 1
+        _salva_attivi[chiave] = n
+    if n > 1:
+        diario.evento("salvataggio-concorrente", "server", dove=dove, path=target, attivi=n)
+    return chiave
+
+
+def _salva_traccia_fine(chiave):
+    with _lock:
+        n = _salva_attivi.get(chiave, 1) - 1
+        if n <= 0:
+            _salva_attivi.pop(chiave, None)
+        else:
+            _salva_attivi[chiave] = n
+
+
+def _tmp_accanto(path, suffix=".tmp"):
+    d = os.path.dirname(os.path.abspath(path))
+    os.makedirs(d, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=".spikelabs_", suffix=suffix, dir=d)
+    os.close(fd)
+    return tmp
+
+
 def scout_salva(body):
     path = body["path"]
-    if os.path.exists(path) and not os.path.exists(percorsi.bak(path)):
-        shutil.copyfile(path, percorsi.bak(path))
-    prima = propaga.righe(path)
-    tmp = path + ".tmp"
-    # il file che c'è già fa da base: si cambia solo quello che SpikeLabs gestisce, il resto resta com'era
-    dvw_scrivi.scrivi(tmp, body["partita"], base=path if os.path.exists(path) else None)
-    os.replace(tmp, path)
-    # le modifiche allo scout valgono anche per il file corretto e il file sync (propaga.py)
-    return {"salvato": path, "righe": len(body["partita"].get("righe", [])), "propagato": propaga.dopo_salvataggio(path, prima)}
+    t0 = time.perf_counter()
+    chiave = _salva_traccia_inizio("scout_salva", path)
+    tmp = None
+    try:
+        with _salva_lock_di(path):
+            if os.path.exists(path) and not os.path.exists(percorsi.bak(path)):
+                shutil.copyfile(path, percorsi.bak(path))
+            prima = propaga.righe(path)
+            tmp = _tmp_accanto(path, ".dvw.tmp")
+            # il file che c'è già fa da base: si cambia solo quello che SpikeLabs gestisce, il resto resta com'era
+            dvw_scrivi.scrivi(tmp, body["partita"], base=path if os.path.exists(path) else None)
+            os.replace(tmp, path)
+            tmp = None
+            # le modifiche allo scout valgono anche per il file corretto e il file sync (propaga.py)
+            esito = {"salvato": path, "righe": len(body["partita"].get("righe", [])), "propagato": propaga.dopo_salvataggio(path, prima)}
+        diario.evento("salvataggio", "server", dove="scout_salva", path=os.path.basename(path),
+                      righe=esito["righe"], durata_ms=round((time.perf_counter() - t0) * 1000))
+        return esito
+    except Exception as e:
+        if tmp and os.path.exists(tmp):
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+        diario.evento("salvataggio-errore", "server", dove="scout_salva", path=os.path.basename(path),
+                      errore=f"{type(e).__name__}: {e}", durata_ms=round((time.perf_counter() - t0) * 1000))
+        raise
+    finally:
+        _salva_traccia_fine(chiave)
 
 
 def scout_squadra(body):
@@ -1926,16 +2010,41 @@ def correzione_apri(path):
 def correzione_salva(body):
     path = body["path"]
     cp = corretto_path(path)
-    if not os.path.exists(cp):
-        shutil.copyfile(path, cp)                       # si parte dallo scout: il resto del file resta com'era
-    elif not os.path.exists(percorsi.bak(cp)):
-        shutil.copyfile(cp, percorsi.bak(cp))
-    tmp = cp + ".tmp"
-    dvw_scrivi.scrivi(tmp, body["partita"], base=cp)
-    os.replace(tmp, cp)
-    with open(registro_path(cp), "w", encoding="utf-8") as f:
-        json.dump(body.get("registro", {}), f, ensure_ascii=False)
-    return {"salvato": cp}
+    t0 = time.perf_counter()
+    chiave = _salva_traccia_inizio("correzione_salva", cp)
+    tmp = None
+    rtmp = None
+    try:
+        with _salva_lock_di(cp):
+            if not os.path.exists(cp):
+                shutil.copyfile(path, cp)                       # si parte dallo scout: il resto del file resta com'era
+            elif not os.path.exists(percorsi.bak(cp)):
+                shutil.copyfile(cp, percorsi.bak(cp))
+            tmp = _tmp_accanto(cp, ".dvw.tmp")
+            dvw_scrivi.scrivi(tmp, body["partita"], base=cp)
+            os.replace(tmp, cp)
+            tmp = None
+            rp = registro_path(cp)
+            rtmp = _tmp_accanto(rp, ".json.tmp")
+            with open(rtmp, "w", encoding="utf-8") as f:
+                json.dump(body.get("registro", {}), f, ensure_ascii=False)
+            os.replace(rtmp, rp)
+            rtmp = None
+        diario.evento("salvataggio", "server", dove="correzione_salva", path=os.path.basename(cp),
+                      righe=len(body["partita"].get("righe", [])), durata_ms=round((time.perf_counter() - t0) * 1000))
+        return {"salvato": cp}
+    except Exception as e:
+        for t in (tmp, rtmp):
+            if t and os.path.exists(t):
+                try:
+                    os.remove(t)
+                except OSError:
+                    pass
+        diario.evento("salvataggio-errore", "server", dove="correzione_salva", path=os.path.basename(cp),
+                      errore=f"{type(e).__name__}: {e}", durata_ms=round((time.perf_counter() - t0) * 1000))
+        raise
+    finally:
+        _salva_traccia_fine(chiave)
 
 
 # ------------------------------------------------------------------ posizioni in ricezione e difesa
@@ -2379,9 +2488,10 @@ def timecode_telefono(body):
     if not body.get("conferma"):
         return {"modo": "orario", "inizio": inizio.strftime("%H:%M:%S"), "righe": len(dentro),
                 "fuori": len(calc) - len(dentro), "gia": len(con_tc)}
-    shutil.copyfile(path, percorsi.bak(path))
+    if not os.path.exists(percorsi.bak(path)):
+        shutil.copyfile(path, percorsi.bak(path))
     for r, t in dentro:
-        m.set_video_time(r, max(0, int(round(t))))
+        m.set_video_time(r, max(0, int(t)))
     m.save(path)
     return {"modo": "orario", "righe": len(dentro), "fatto": True}
 
@@ -2390,14 +2500,15 @@ def montaggio_tempo(body):
     """changes: {riga: secondi}. Nei Montaggi si lavora a file (decisione dell'utente): il tempo
     si scrive nel .dvw aperto, dopo averne fatto la copia .bak; cambia solo il campo del tempo."""
     path = body["path"]
-    shutil.copyfile(path, percorsi.bak(path))
+    if not os.path.exists(percorsi.bak(path)):
+        shutil.copyfile(path, percorsi.bak(path))
     prima = propaga.righe(path)
     m = Match(path)
     by_index = {r.index: r for r in m.rows}
     n = 0
     for k, v in body.get("changes", {}).items():
         r = by_index.get(int(k))
-        if r is not None and r.video_time != (None if v is None else int(v)):
+        if r is not None and r.video_time != (None if v is None else max(0, int(v))):
             m.set_video_time(r, v)
             n += 1
     m.save(path)
@@ -2406,14 +2517,15 @@ def montaggio_tempo(body):
 
 def _sposta_file(path, dt):
     """Sposta di dt secondi tutti i tempi video di un .dvw (con copia .bak prima). Ritorna le righe spostate."""
-    shutil.copyfile(path, percorsi.bak(path))
+    if not os.path.exists(percorsi.bak(path)):
+        shutil.copyfile(path, percorsi.bak(path))
     m = Match(path)
     n = 0
     for r in m.rows:
         t = r.video_time
         if t is None:
             continue
-        m.set_video_time(r, max(0, int(round(t + dt))))
+        m.set_video_time(r, max(0, int(t + dt)))
         n += 1
     m.save(path)
     return n
@@ -2429,9 +2541,11 @@ def _sposta_stime(sync_path, dt):
     d = read_json(p, {})
     for v in (d.get("righe") or {}).values():
         if isinstance(v.get("scritto"), (int, float)):
-            v["scritto"] = max(0, int(round(v["scritto"] + dt)))
-    with open(p, "w", encoding="utf-8") as f:
+            v["scritto"] = max(0, int(v["scritto"] + dt))
+    tmp = _tmp_accanto(p, ".json.tmp")
+    with open(tmp, "w", encoding="utf-8") as f:
         json.dump(d, f)
+    os.replace(tmp, p)
 
 
 def montaggio_sposta(body):
@@ -2454,7 +2568,7 @@ def montaggio_sposta(body):
                 rp = registro_path(dest) if dest.endswith(" - corretto.dvw") else None
                 if rp and os.path.exists(rp):
                     reg = read_json(rp, {})
-                    sp = lambda v: v if v in (None, "") else str(max(0, int(round(int(v) + dt)))) if isinstance(v, str) else max(0, int(round(v + dt)))
+                    sp = lambda v: v if v in (None, "") else str(max(0, int(int(v) + dt))) if isinstance(v, str) else max(0, int(v + dt))
                     for r in reg.get("A", {}).values():
                         t0 = r.get("t0")
                         if t0:
@@ -2818,26 +2932,49 @@ class Handler(BaseHTTPRequestHandler):
         size = os.path.getsize(path)
         ctype = ctype or mimetypes.guess_type(path)[0] or "application/octet-stream"
         rng = self.headers.get("Range")
-        start, end = 0, size - 1
+        start, end = 0, max(0, size - 1)
+        parziale = False
         if rng:
-            m = re.match(r"bytes=(\d*)-(\d*)", rng)
-            if m:
-                if m.group(1):
-                    start = int(m.group(1))
-                    end = int(m.group(2)) if m.group(2) else size - 1
-                else:
-                    start = size - int(m.group(2))
+            m = re.fullmatch(r"bytes=(\d*)-(\d*)", rng.strip())
+            if not m or (not m.group(1) and not m.group(2)):
+                self.send_response(416)
+                self.send_header("Content-Range", f"bytes */{size}")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            if m.group(1):
+                start = int(m.group(1))
+                end = int(m.group(2)) if m.group(2) else size - 1
+            else:
+                suffix = int(m.group(2))
+                if suffix <= 0:
+                    self.send_response(416)
+                    self.send_header("Content-Range", f"bytes */{size}")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                start = max(0, size - suffix)
+                end = size - 1
             end = min(end, size - 1)
+            if size == 0 or start < 0 or start >= size or start > end:
+                self.send_response(416)
+                self.send_header("Content-Range", f"bytes */{size}")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            parziale = True
             self.send_response(206)
             self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
         else:
             self.send_response(200)
         self.send_header("Content-Type", ctype)
         self.send_header("Accept-Ranges", "bytes")
-        self.send_header("Content-Length", str(end - start + 1))
+        self.send_header("Content-Length", str(0 if size == 0 else end - start + 1))
         # pagine, script e stili dell'app: sempre la versione su disco (senza doppio header Cache-Control)
         self.send_header("Cache-Control", "no-store" if ctype.startswith(("text/", "application/javascript")) else "max-age=3600")
         self.end_headers()
+        if size == 0:
+            return
         with open(path, "rb") as f:
             f.seek(start)
             left = end - start + 1
@@ -2848,7 +2985,7 @@ class Handler(BaseHTTPRequestHandler):
                         break
                     self.wfile.write(chunk)
                     left -= len(chunk)
-            except (ConnectionResetError, ConnectionAbortedError, BrokenPipeError):
+            except (ConnectionResetError, ConnectionAbortedError, BrokenPipeError, TimeoutError):
                 pass
 
     # richieste che durano per natura (video, flussi): non contano come lente
@@ -2865,6 +3002,9 @@ class Handler(BaseHTTPRequestHandler):
             percorso = self.path.split("?")[0]
             if d >= diario.LENTA_S and not any(x in percorso for x in self._LUNGHE):
                 diario.scrivi({"tipo": "richiesta-lenta", "metodo": metodo, "percorso": percorso,
+                               "durata_ms": round(d * 1000), "codice": self._codice})
+            if 400 <= self._codice < 500 and percorso.startswith("/api/"):
+                diario.scrivi({"tipo": "http-errore", "metodo": metodo, "percorso": percorso,
                                "durata_ms": round(d * 1000), "codice": self._codice})
 
     def send_response(self, code, message=None):
@@ -2895,6 +3035,8 @@ class Handler(BaseHTTPRequestHandler):
                 return None
             if u.path == "/api/diario":
                 return self._json(diario.stato())
+            if u.path == "/api/diario/eventi":
+                return self._json(diario.ultimi(q.get("n", 50), q.get("tipo")))
             if u.path == "/api/condivisione":
                 st = CONDIVISIONE.stato()
                 if q.get("fw"):
@@ -2911,7 +3053,10 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/salvati":
                 return self._json({"voci": salvati_leggi(q["tipo"], q["stagione"])})
             if u.path == "/api/foglio/schede":
-                return self._json({"schede": foglio_gara.schede(q["path"])})
+                try:
+                    return self._json({"schede": foglio_gara.schede(q["path"])})
+                except FileNotFoundError:
+                    return self._json({"errore": "File Excel non trovato"}, 404)
             if u.path == "/api/foglio/spec":
                 sp = foglio_gara.SPEC.get(q.get("t", ""))
                 if not sp:
@@ -2920,8 +3065,9 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/foglio/stato":
                 return self._json(foglio_gara.STATO)
             if u.path.startswith("/web/"):
-                p = os.path.normpath(os.path.join(WEB, u.path[5:]))
-                if p.startswith(WEB) and os.path.isfile(p):
+                web_abs = os.path.abspath(WEB)
+                p = os.path.abspath(os.path.join(web_abs, u.path[5:].lstrip("/\\")))
+                if os.path.commonpath([p, web_abs]) == web_abs and os.path.isfile(p):
                     return self._file(p)
                 return self._json({"errore": "non trovato"}, 404)
             if u.path == "/api/ping":
@@ -3039,7 +3185,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"grafica": grafica_leggi()})
             if u.path == "/api/montaggio/logo":         # solo il logo scelto nelle impostazioni
                 logo = grafica_leggi().get("logo", "")
-                if not logo or not os.path.isfile(logo):
+                if not logo or not os.path.isfile(logo) or not logo.lower().endswith((".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg", ".bmp")):
                     return self._json({"errore": "nessun logo"}, 404)
                 return self._file(logo)
             if u.path == "/api/tasti/dv4":
@@ -3099,7 +3245,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.end_headers()
                 try:
                     self.wfile.write(img)
-                except (ConnectionResetError, ConnectionAbortedError, BrokenPipeError):
+                except (ConnectionResetError, ConnectionAbortedError, BrokenPipeError, TimeoutError):
                     pass
                 return None
             if u.path == "/api/lavori":
@@ -3116,13 +3262,41 @@ class Handler(BaseHTTPRequestHandler):
             diario.errore(self.command + " " + self.path.split("?")[0], e)
             return self._json({"errore": f"{type(e).__name__}: {e}"}, 500)
 
+    def _origine_locale_ok(self):
+        """Blocca richieste POST cross-site (CSRF da altri siti aperti nel browser) e Host esterni."""
+        porta = self.server.server_port
+        host = (self.headers.get("Host") or "").strip().lower()
+        if host and host not in (f"127.0.0.1:{porta}", f"localhost:{porta}", "127.0.0.1", "localhost"):
+            return False, f"Host non consentito: {host}"
+        sec = (self.headers.get("Sec-Fetch-Site") or "").strip().lower()
+        if sec and sec not in ("same-origin", "none"):
+            return False, f"Sec-Fetch-Site non consentito: {sec}"
+        origin = (self.headers.get("Origin") or "").strip().lower()
+        if origin and origin not in (f"http://127.0.0.1:{porta}", f"http://localhost:{porta}"):
+            return False, f"Origin non consentito: {origin}"
+        return True, ""
+
     def _post(self):
         u = urllib.parse.urlparse(self.path)
-        n = int(self.headers.get("Content-Length") or 0)
+        ok_orig, motivo = self._origine_locale_ok()
+        if not ok_orig:
+            self.close_connection = True
+            diario.evento("csrf-bloccato", "server", percorso=u.path, motivo=motivo)
+            return self._json({"errore": "origine non consentita"}, 403)
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            self.close_connection = True
+            return self._json({"errore": "Content-Length non valido"}, 400)
+        if n < 0 or n > 64 * 1024 * 1024:
+            self.close_connection = True
+            return self._json({"errore": "richiesta troppo grande"}, 413)
         try:
             body = json.loads(self.rfile.read(n) or b"{}")
         except ValueError as e:
             return self._json({"errore": f"richiesta non valida: {e}"}, 400)
+        if not isinstance(body, dict):
+            return self._json({"errore": "richiesta non valida: atteso oggetto JSON"}, 400)
         try:
             if u.path == "/api/diario":
                 for ev in (body.get("eventi") or [])[:500]:

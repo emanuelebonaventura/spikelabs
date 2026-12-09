@@ -27,9 +27,12 @@ NO_WINDOW = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
 
 def _esegui(cmd, cwd=ROOT, timeout=60):
     t0 = time.monotonic()
-    r = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, errors="replace",
-                       timeout=timeout, creationflags=NO_WINDOW)
-    return r.returncode == 0, round(time.monotonic() - t0, 2), (r.stdout + "\n" + r.stderr).strip()
+    try:
+        r = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, errors="replace",
+                           timeout=timeout, creationflags=NO_WINDOW)
+        return r.returncode == 0, round(time.monotonic() - t0, 2), (r.stdout + "\n" + r.stderr).strip()
+    except subprocess.TimeoutExpired:
+        return False, round(time.monotonic() - t0, 2), f"timeout dopo {timeout}s"
 
 
 def controllo_py():
@@ -55,7 +58,7 @@ def controllo_py():
 def controllo_js():
     node = shutil.which("node")
     if not node:
-        return {"nome": "Sintassi JavaScript", "ok": True, "s": 0.0, "dettaglio": "node non trovato (saltato)"}
+        return {"nome": "Sintassi JavaScript", "ok": False, "s": 0.0, "dettaglio": "node non trovato nel PATH"}
     t0 = time.monotonic()
     errori, n = [], 0
     for fn in sorted(os.listdir(WEB)):
@@ -73,10 +76,10 @@ def controllo_js():
 
 def controllo_cdn():
     t0 = time.monotonic()
-    rx = re.compile(r"cdn\.jsdelivr\.net|unpkg\.com|cdnjs\.cloudflare\.com", re.I)
+    rx = re.compile(r"cdn\.jsdelivr\.net|unpkg\.com|cdnjs\.cloudflare\.com|fonts\.googleapis\.com|esm\.sh|ajax\.googleapis\.com", re.I)
     trovati = []
     for fn in sorted(os.listdir(WEB)):
-        if not fn.endswith((".html", ".js")):
+        if not fn.endswith((".html", ".js", ".css")):
             continue
         with open(os.path.join(WEB, fn), encoding="utf-8", errors="ignore") as f:
             for i, line in enumerate(f, 1):
@@ -99,7 +102,8 @@ def esegui():
             passi.append({"nome": f"Test {t}", "ok": ok, "s": dt,
                           "dettaglio": (ultima[-1] if ultima else "") if ok else out[-400:]})
     # compatibilita_dv4: i .dvw aperti e salvati restano identici a quelli di DV4; tabellino: 165 numeri uguali a DV4
-    for py_name, to in (("live_e_distro.py", 30), ("distro_delta.py", 60),("compatibilita_dv4.py", 120), ("tabellino.py", 60),
+    for py_name, to in (("live_e_distro.py", 30), ("distro_delta.py", 60), ("sicurezza_rete.py", 30),
+                        ("motore_e_dvw.py", 30), ("compatibilita_dv4.py", 120), ("tabellino.py", 60),
                         ("smoke_web.py", 60)):
         py_test = os.path.join(TESTS, py_name)
         if os.path.isfile(py_test):

@@ -4,7 +4,7 @@
 Git nella cartella `Aquila`, remoto GitHub privato `emanuelebonaventura/spikelabs`. `.gitignore` esclude `.dvw`, video, `.npz`, venv, cache, `stagioni/`, `Doc/`, configurazioni personali, `.jks`, binari pesanti (`.exe`, `.onnx`, `.apk`).
 
 ## Verifica (`strumenti/verifica.py`)
-Sintassi di tutti i `.py` e `.js`, nessun riferimento CDN, test Node (`parse.js`, `arrivo_base.js`, `colpo_muro.js`, `annulla.js`, `orario_codici.js`), Python (`tests/live_e_distro.py`, `distro_delta.py`, `tabellino.py`, `compatibilita_dv4.py`, `smoke_web.py`: server su porta effimera, API, asset, 12 pagine in Chrome headless). Gira prima di ogni pubblicazione e la blocca se fallisce.
+Sintassi di tutti i `.py` e `.js`, nessun riferimento CDN, test Node (`parse.js`, `arrivo_base.js`, `colpo_muro.js`, `annulla.js`, `orario_codici.js`), Python (`tests/live_e_distro.py`, `distro_delta.py`, `sicurezza_rete.py`, `motore_e_dvw.py`, `tabellino.py`, `compatibilita_dv4.py`, `smoke_web.py`: server su porta effimera, API, asset, 12 pagine in Chrome headless). Gira prima di ogni pubblicazione e la blocca se fallisce.
 
 ## Aggiornamenti (`strumenti/distro.py`)
 - Release `v<AAAA.MM.GG-HHMM>`: `manifest.json` + `codice.zip` con **solo i file leggeri cambiati**; un file invariato ha `pack: "codice@<tag>"` (release dove è cambiato l'ultima volta; `zip_di`). Pesanti (> 2 MB: cloudflared, ONNX, modelli) nella release fissa `assets-pesanti` come `h_<sha256>.bin`. **Le release vecchie non si cancellano.**

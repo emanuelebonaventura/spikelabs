@@ -28,14 +28,18 @@ async function avvio() {
   }
   if (qs.get("path")) { if (!R.incorporato) history.replaceState(null, "", "/scout"); apriPartita(qs.get("path")); }
   else if (qs.get("nuova")) { history.replaceState(null, "", "/scout"); $("#btn-nuova").click(); }
-  else if (store.get("scout.ultima", "")) apriPartita(store.get("scout.ultima", ""), true);   // si riprende la partita aperta
-  else location.replace("/");   // nessuna partita aperta: l'elenco è la schermata Partite (l'utente 2026-11-23)
+  else {
+    const ultima = store.get("scout.ultima", "");
+    if (ultima && (R.elenco || []).some((x) => x.path === ultima)) apriPartita(ultima, true);   // si riprende solo se della stagione scelta
+    else location.replace("/");   // nessuna partita aperta nella stagione: l'elenco è la schermata Partite
+  }
 }
 async function caricaStagione(nome) {
-  if (!nome) { $("#partite").innerHTML = `<div class="empty">Nessuna stagione: creazione in <a href="/squadre" style="color:var(--accent)">Stagioni e squadre</a>.</div>`; return; }
+  if (!nome) { R.elenco = []; $("#partite").innerHTML = `<div class="empty">Nessuna stagione: creazione in <a href="/squadre" style="color:var(--accent)">Stagioni e squadre</a>.</div>`; return; }
   R.nome = nome; store.set("stagione", nome);
   R.st = await api("/api/stagione?nome=" + encodeURIComponent(nome));
   const L = await api("/api/scout/elenco?stagione=" + encodeURIComponent(nome));
+  R.elenco = L;
   $("#partite").innerHTML = L.map((x) => `<div class="item" data-p="${esc(x.path)}"><div><div>${esc(x.titolo)}</div><div class="small">${esc(x.data)} · ${esc(doveFile(x))}</div></div></div>`).join("") ||
     `<div class="empty">Nessuna partita rilevata in questa stagione.</div>`;
   $$("#partite .item").forEach((el) => el.onclick = () => apriPartita(el.dataset.p));
@@ -45,11 +49,11 @@ async function caricaStagione(nome) {
 $("#btn-apri").onclick = async () => {
   const { path } = await api("/api/scegli", { tipo: "dvw" });
   if (!path) return;
-  if (/[\/]dv4-studio[\/]stagioni[\/]/i.test(path) || !R.nome) return apriPartita(path);
+  if (/[\\/]dv4-studio[\\/]stagioni[\\/]/i.test(path) || !R.nome) return apriPartita(path);
   dialog(`<h2>File fuori dalla stagione</h2>
-    <p class="note"><b>${esc(path.split(/[\/]/).pop())}</b> non è nella stagione <b>${esc(R.nome)}</b>.
+    <p class="note"><b>${esc(path.split(/[\\/]/).pop())}</b> non è nella stagione <b>${esc(R.nome)}</b>.
       Importandolo si copia nella cartella delle partite della stagione e si lavora sulla copia: l'originale non si tocca,
-      e la partita compare in Partite, Revisione, Analisi e Montaggi.</p>
+      e la partita compare in Partite, Post-scout, Analisi e Montaggi.</p>
     <div class="row-actions"><button id="ap-no">Annulla</button><div class="grow"></div>
       <button id="ap-cosi">Apri senza importare</button><button class="primary" id="ap-imp">Importa nella stagione e apri</button></div>`);
   $("#ap-no").onclick = chiudiDialog;
@@ -185,12 +189,18 @@ $("#nav").addEventListener("click", async (e) => {
   const a = e.target.closest("a[href]");
   if (!a || !R.P || !R.dirty) return;
   e.preventDefault();
-  await salva(true);
-  location.href = a.href;
+  const ok = await salva(true);
+  if (ok) location.href = a.href;
 });
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") salvaSessione(); });
 // "Esci da SpikeLabs" (comune.js): prima si salva la partita aperta
-window.primaDiUscire = async () => { salvaSessione(); if (R.P && R.dirty) await salva(true); };
+window.primaDiUscire = async () => {
+  salvaSessione();
+  if (R.P && R.dirty) {
+    const ok = await salva(true);
+    if (!ok) throw new Error("salvataggio Rilevazione non riuscito");
+  }
+};
 /* Da dove viene il tempo dei codici: dal video aperto, oppure — se si sta registrando
  * dalla telecamera (pagina Video o pulsante qui sotto) — dai secondi passati dall'inizio
  * della registrazione. Così rilevando dal vivo il .dvw esce già sincronizzato col file. */
@@ -1026,7 +1036,10 @@ Object.assign(Tasti.azioni, {
   "v-piu": () => videoAlto(6), "v-min": () => videoAlto(-6), "v-wide": () => videoLargo(), "v-muto": () => videoMuto(),
 });
 function conVideo(fn) { if (R.dati && R.dati.video_ok) fn(); }
-function ruotaSubito(team, verso) { R.P.ruota(team, verso); R.dirty = true; render(); salva(true); input.focus(); }
+function ruotaSubito(team, verso) {
+  if (!R.P.inSet || (R.P.lineup[team] || []).length < 6) return toast("Set non avviato", true);
+  R.P.ruota(team, verso); R.dirty = true; render(); salva(true); input.focus();
+}
 /* difesa del libero: mette nel quadro il codice del libero in campo, pronto per la valutazione */
 function difesaLibero(team, i) {
   const n = (R.P.liberi(team) || [])[i];
@@ -1037,10 +1050,14 @@ function difesaLibero(team, i) {
 }
 document.addEventListener("keydown", (e) => {
   if (!R.P || !$("#dlg").classList.contains("hidden")) return;       // nei dialoghi i tasti sono normali
+  if (!$("#help").classList.contains("hidden")) {
+    if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); $("#help").classList.add("hidden"); }
+    return;
+  }
   const dentro = document.activeElement === input;
   const ae = document.activeElement;
   if (!dentro && ae && /^(INPUT|SELECT|TEXTAREA)$/.test(ae.tagName)) return;
-  if (e.key === "Escape") { $("#help").classList.add("hidden"); if (R.ins) fineInserisci(); asgFine(); return; }
+  if (e.key === "Escape") { if (R.ins) fineInserisci(); asgFine(); return; }
   if (R.asg && asgTasto(e, dentro)) return;
   // nell'elenco dei codici frecce, Inizio/Fine e Invio servono per muoversi e modificare (scout-edit.js)
   if (ae && ae.id === "codes" && !e.ctrlKey && !e.shiftKey && !e.altKey && ["ArrowUp", "ArrowDown", "Home", "End", "Enter"].includes(e.key)) return;
@@ -1471,7 +1488,9 @@ function dialog(html) {
   $("#dlg-card").innerHTML = html; $("#dlg").classList.remove("hidden");
 }
 function chiudiDialog() {
-  $("#dlg").classList.add("hidden"); $("#dlg-card").classList.remove("edit", "imp-dlg");
+  if (typeof Tasti !== "undefined" && Tasti._fermaCap) Tasti._fermaCap();
+  $("#dlg").classList.add("hidden"); $("#dlg-card").classList.remove("edit", "imp-dlg", "tasti", "fg-dlg");
+  $("#dlg-card").style.maxWidth = "";
   if (typeof dialogoMenu !== "undefined" && dialogoMenu) { dialogoMenu.via(); dialogoMenu = null; }
   if (R.tornaElenco) { R.tornaElenco = false; $("#codes").focus({ preventScroll: true }); } else input.focus();
   if (!R.path && !R.inApertura) location.href = "/";   // nuova partita annullata: niente schermata vuota, si torna alle Partite
@@ -2192,17 +2211,25 @@ function salva(auto = false) {
   return p;
 }
 async function salvaOra(auto) {
-  if (!R.P || !R.path) return;
+  if (!R.P || !R.path) return true;
+  const t0 = performance.now();
   const partita = { meta: R.dati.meta, squadre: R.dati.squadre, combinazioni: R.dati.combinazioni, chiamate: R.dati.chiamate,
     video: R.dati.video || "", righe: R.P.rows.map((r) => r.f), durate: R.dati.durate || {}, autore: R.dati.squadre["*"].nome };
+  R.dirty = false;
   try {
     const esito = await api("/api/scout/salva", { path: R.path, partita });
-    R.dirty = false;
+    Diario.evento("salvataggio", { file: R.path.split(/[\\/]/).pop(), auto: !!auto, righe: esito.righe, durata_ms: Math.round(performance.now() - t0) });
     // in assegnazione rapida l'elenco non si ridisegna a ogni salvataggio: spostava la riga appena centrata
-    if (R.asg) { $("#save-state").textContent = "salvato"; $("#save-state").classList.remove("dirty"); } else render();
+    if (R.asg) { if (!R.dirty) { $("#save-state").textContent = "salvato"; $("#save-state").classList.remove("dirty"); } } else render();
     const pr = testoPropagato(esito.propagato);
     if (!auto || pr.errore) toast("Salvato: " + R.path.split(/[\\/]/).pop() + pr.testo, pr.errore);
-  } catch (e) { toast("Salvataggio non riuscito: " + e.message, true); }
+    return true;
+  } catch (e) {
+    R.dirty = true;
+    Diario.evento("salvataggio-errore", { file: R.path.split(/[\\/]/).pop(), auto: !!auto, errore: String(e.message || e), durata_ms: Math.round(performance.now() - t0) }, true);
+    toast("Salvataggio non riuscito: " + e.message, true);
+    return false;
+  }
 }
 $("#btn-save").onclick = () => salva();
 /* ------------------------------------------------------------------ ricerca codice a caselle (sotto l'elenco)
@@ -2430,7 +2457,7 @@ document.addEventListener("keydown", (e) => {
     cgCasella(primo < 0 ? 0 : primo).focus();
   }
 }, true);
-window.addEventListener("beforeunload", (e) => { if (R.dirty) { e.preventDefault(); e.returnValue = ""; } });
+window.addEventListener("beforeunload", (e) => { if (R.dirty && !window._spikelabsUscita) { e.preventDefault(); e.returnValue = ""; } });
 avvio().catch((e) => toast(e.message, true));
 
 // ------------------------------------------------------------------ collegare un video alla partita

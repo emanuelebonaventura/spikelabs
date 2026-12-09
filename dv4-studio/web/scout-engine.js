@@ -565,6 +565,7 @@
     /* rotazione a mano (correzione dello scoutman): verso +1 = come al cambio palla, -1 = indietro */
     ruota(team, verso = 1) {
       const L = this.lineup[team];
+      if (!this.inSet || !L || L.length < 6) return;
       this.lineup[team] = verso > 0 ? [...L.slice(1), L[0]] : [L[5], ...L.slice(0, 5)];
       this.pushRow(`${team}z${this.setterPos(team)}`, { time: this.videoTime() });
     }

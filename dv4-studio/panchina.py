@@ -241,7 +241,10 @@ class Panchina:
             try:
                 tun.wait(timeout=3)
             except Exception:
-                pass
+                try:
+                    tun.kill()
+                except Exception:
+                    pass
         if srv is not None:
             threading.Thread(target=lambda: (srv.shutdown(), srv.server_close()), daemon=True).start()
         return self.stato()
@@ -568,7 +571,12 @@ class Panchina:
                 pass
 
             def _ip(self):
-                return self.headers.get("CF-Connecting-IP") or self.client_address[0]
+                # CF-Connecting-IP è affidabile solo quando la connessione locale arriva da cloudflared (127.0.0.1)
+                if self.client_address[0] == "127.0.0.1":
+                    cf = (self.headers.get("CF-Connecting-IP") or "").strip()
+                    if cf:
+                        return cf
+                return self.client_address[0]
 
             def _token(self):
                 for parte in (self.headers.get("Cookie") or "").split(";"):
@@ -579,9 +587,17 @@ class Panchina:
 
             def _ok(self):
                 t = self._token()
+                ora = time.time()
                 with pan.lock:
+                    if len(pan.sessioni) > 256:
+                        scad = [k for k, v in pan.sessioni.items() if ora - v > 43200]
+                        for k in scad:
+                            pan.sessioni.pop(k, None)
                     if t and t in pan.sessioni:
-                        pan.sessioni[t] = time.time()
+                        if ora - pan.sessioni[t] > 43200:
+                            pan.sessioni.pop(t, None)
+                            return False
+                        pan.sessioni[t] = ora
                         return True
                 return False
 
@@ -693,59 +709,75 @@ class Panchina:
                     cl = int(self.headers.get("Content-Length") or 0)
                 except ValueError:
                     cl = 0
-                if cl > 65536:
+                if cl < 0 or cl > 65536:
                     self.close_connection = True
                     return self._json({"errore": "richiesta troppo grande"}, 413, {"Connection": "close"})
                 raw = self.rfile.read(cl) if cl > 0 else b""
-                if self.path == "/api/segnala":
-                    # il tablet racconta i suoi buchi di connessione quando torna in linea (lato tablet del diario)
-                    if not self._ok():
-                        return self._json({"errore": "PIN richiesto"}, 401)
-                    ip, ora = self._ip(), time.time()
-                    with pan.lock:
-                        L = [t for t in pan.segnala.get(ip, []) if ora - t < 60]
-                        if len(L) >= 20:
-                            return self._json({"ok": False}, 429)
-                        pan.segnala[ip] = L + [ora]
-                    try:
-                        evs = json.loads(raw[:16000] or b"[]")
-                    except ValueError:
-                        evs = []
-                    for e in (evs if isinstance(evs, list) else [evs])[:20]:
-                        if isinstance(e, dict):
-                            campi = {str(k)[:30]: (v if isinstance(v, (int, float, bool)) or v is None else str(v)[:200])
-                                     for k, v in list(e.items())[:15] if k not in ("tipo", "t", "fonte")}
-                            _diario("panchina-tablet-" + re.sub(r"[^a-z-]", "", str(e.get("tipo", "evento")))[:30],
-                                    fonte="panchina", ip=ip, **campi)
-                    return self._json({"ok": True})
-                if self.path != "/api/login":
-                    return self._json({"errore": "non trovato"}, 404)
-                ip, ora = self._ip(), time.time()
-                with pan.lock:
-                    e = pan.errori.get(ip, [0, 0.0])
-                    if e[1] > ora:
-                        return self._json({"errore": f"Troppi tentativi: accesso bloccato per {int(e[1] - ora) // 60 + 1} minuti"}, 429)
                 try:
-                    pin = str(json.loads(raw[:2000] or b"{}").get("pin", ""))
-                except ValueError:
-                    pin = ""
-                with pan.lock:
-                    giusto = bool(pan.pin) and secrets.compare_digest(pin, pan.pin)
+                    if self.path == "/api/segnala":
+                        # il tablet racconta i suoi buchi di connessione quando torna in linea (lato tablet del diario)
+                        if not self._ok():
+                            return self._json({"errore": "PIN richiesto"}, 401)
+                        ip, ora = self._ip(), time.time()
+                        with pan.lock:
+                            if len(pan.segnala) > 512:
+                                for k in [k for k, v in pan.segnala.items() if not v or ora - v[-1] >= 60]:
+                                    pan.segnala.pop(k, None)
+                            L = [t for t in pan.segnala.get(ip, []) if ora - t < 60]
+                            if len(L) >= 20:
+                                return self._json({"ok": False}, 429)
+                            pan.segnala[ip] = L + [ora]
+                        try:
+                            evs = json.loads(raw[:16000] or b"[]")
+                        except ValueError:
+                            evs = []
+                        for e in (evs if isinstance(evs, list) else [evs])[:20]:
+                            if isinstance(e, dict):
+                                campi = {str(k)[:30]: (v if isinstance(v, (int, float, bool)) or v is None else str(v)[:200])
+                                         for k, v in list(e.items())[:15] if k not in ("tipo", "t", "fonte", "ip")}
+                                _diario("panchina-tablet-" + re.sub(r"[^a-z-]", "", str(e.get("tipo", "evento")))[:30],
+                                        fonte="panchina", ip=ip, **campi)
+                        return self._json({"ok": True})
+                    if self.path != "/api/login":
+                        return self._json({"errore": "non trovato"}, 404)
+                    ip, ora = self._ip(), time.time()
+                    try:
+                        dati_in = json.loads(raw[:2000] or b"{}")
+                    except ValueError:
+                        dati_in = {}
+                    pin = str(dati_in.get("pin", "")) if isinstance(dati_in, dict) else ""
+                    bloccato_min = 0
+                    with pan.lock:
+                        if len(pan.errori) > 512:
+                            for k in [k for k, v in pan.errori.items() if v[1] <= ora and v[0] == 0]:
+                                pan.errori.pop(k, None)
+                        e = pan.errori.get(ip)
+                        if e and e[1] > ora:
+                            bloccato_min = int(e[1] - ora) // 60 + 1
+                        else:
+                            giusto = bool(pan.pin) and secrets.compare_digest(pin, pan.pin)
+                            if not giusto:
+                                cur = pan.errori.setdefault(ip, [0, 0.0])
+                                cur[0] += 1
+                                if cur[0] >= 5:
+                                    cur[0], cur[1] = 0, ora + 300
+                                    _diario("panchina-blocco-pin", fonte="panchina", ip=ip)
+                            else:
+                                pan.errori.pop(ip, None)
+                                tok = secrets.token_urlsafe(24)
+                                pan.sessioni[tok] = ora
+                    if bloccato_min:
+                        return self._json({"errore": f"Troppi tentativi: accesso bloccato per {bloccato_min} minuti"}, 429)
                     if not giusto:
-                        e[0] += 1
-                        if e[0] >= 5:
-                            e = [0, ora + 300]
-                        pan.errori[ip] = e
-                    else:
-                        pan.errori.pop(ip, None)
-                        tok = secrets.token_urlsafe(24)
-                        pan.sessioni[tok] = ora
-                if not giusto:
-                    time.sleep(0.6)
-                    return self._json({"errore": "PIN sbagliato"}, 403)
-                https = (self.headers.get("X-Forwarded-Proto") == "https") or bool(self.headers.get("CF-Connecting-IP"))
-                cookie = f"{COOKIE}={tok}; Path=/; HttpOnly; SameSite=Lax; Max-Age=43200" + ("; Secure" if https else "")
-                return self._json({"ok": True}, 200, {"Set-Cookie": cookie})
+                        time.sleep(0.6)
+                        return self._json({"errore": "PIN sbagliato"}, 403)
+                    https = (self.headers.get("X-Forwarded-Proto") == "https") or (
+                        self.client_address[0] == "127.0.0.1" and bool(self.headers.get("CF-Connecting-IP")))
+                    cookie = f"{COOKIE}={tok}; Path=/; HttpOnly; SameSite=Lax; Max-Age=43200" + ("; Secure" if https else "")
+                    return self._json({"ok": True}, 200, {"Set-Cookie": cookie})
+                except Exception as exc:  # noqa: BLE001
+                    _diario("panchina-post-errore", fonte="panchina", percorso=self.path, errore=f"{type(exc).__name__}: {exc}")
+                    return self._json({"errore": "errore interno"}, 500)
 
         return H
 
@@ -851,11 +883,12 @@ def _scarica_in(req, tmp, stato):
 
 def _verifica_firma_cf(tmp):
     if os.name == "nt":
-        ps = (f"$s = Get-AuthenticodeSignature -LiteralPath '{tmp}'; "
+        qtmp = tmp.replace("'", "''")
+        ps = (f"$s = Get-AuthenticodeSignature -LiteralPath '{qtmp}'; "
               "\"$($s.Status)|$($s.SignerCertificate.Subject)\"")
         out = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps], capture_output=True,
                              text=True, timeout=60, creationflags=NO_WINDOW).stdout.strip()
-        if not (out.startswith("Valid|") and "Cloudflare" in out):
+        if not (out.startswith("Valid|") and "O=Cloudflare" in out):
             os.remove(tmp)
             raise RuntimeError(f"firma di cloudflared non valida: {out[:120]}")
 

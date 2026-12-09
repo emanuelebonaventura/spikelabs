@@ -27,7 +27,7 @@ async function partite(stagione, path) {
     || `<option value="">(nessuna partita in questa stagione)</option>`;
   $("#sel-partita").onchange = () => { store.set("partita.attiva", $("#sel-partita").value); carica($("#sel-partita").value); };
   if (path && !T.partite.some((x) => x.path === path))      // aperta da un file fuori dalla stagione scelta
-    $("#sel-partita").insertAdjacentHTML("afterbegin", `<option value="${esc(path)}">${esc(path.split(/[\/]/).pop())} (fuori dalla stagione)</option>`);
+    $("#sel-partita").insertAdjacentHTML("afterbegin", `<option value="${esc(path)}">${esc(path.split(/[\\/]/).pop())} (fuori dalla stagione)</option>`);
   // la partita: quella passata, se no l'ultima aperta (Partite, Rilevazione, Revisione), se no la più recente
   const attiva = store.get("partita.attiva", "");
   const recente = T.partite.slice().sort((a, b) => dataNum(b) - dataNum(a))[0];

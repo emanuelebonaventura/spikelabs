@@ -152,6 +152,18 @@ def addestra():
                                is_unbalance=True, verbose=-1)
     model.fit(X, y)
     os.makedirs(os.path.dirname(MODEL_TXT), exist_ok=True)
+    # regola CLAUDE.md: prima di sovrascrivere, copia datata dei modelli e .bak di partite.json
+    import shutil
+    oggi = datetime.date.today().isoformat()
+    for src in (MODEL_TXT, MODEL_INFO, os.path.join(os.path.dirname(MODEL_TXT), "battute_lgbm.txt")):
+        if os.path.isfile(src):
+            base, ext = os.path.splitext(src)
+            dst = f"{base}.{oggi}{ext}"
+            if not os.path.exists(dst):
+                shutil.copy2(src, dst)
+    pj = os.path.join(HERE, "dati", "partite.json")
+    if os.path.isfile(pj):
+        shutil.copy2(pj, pj + ".bak")
     model.booster_.save_model(MODEL_TXT)
     info = dict(partite=names, n_features=X.shape[1], creato=datetime.datetime.now().isoformat(timespec="minutes"),
                 attacchi=int(sum(len(rally_actions(ra)) for n in names for ra in P[n].m.rallies
@@ -216,7 +228,8 @@ def correzioni_utente(name):
     # stime scritte dal 2026-10-25: abbinate per ordine dell'attacco (o free ball) e codice, non per numero di riga.
     # Con il numero di riga, righe inserite nel file (muri, alzate) e spostamenti in blocco dei tempi facevano
     # sembrare "corretti a mano" tempi mai toccati (AQ26 – PAL27: 28 attacchi tenuti con il tempo dello scout).
-    per_n = {v["n"]: v for v in prev.values() if "n" in v}
+    # solo le stime di attacchi/free ball (evita collisioni su `n` con le battute S)
+    per_n = {v["n"]: v for v in prev.values() if "n" in v and len(str(v.get("codice", ""))) >= 4 and str(v["codice"])[3] in "AF"}
     keep = {}
     af = [t for ra in Match(out).rallies for t in ra.touches if t.skill in "AF"]
     for n, t in enumerate(af):
@@ -266,11 +279,15 @@ def riallinea_battute(p, info, forza=False):
               f"ricerca delle battute nel video…", flush=True)
     rs = [ra for ra in p.m.rallies if ra.serve and ra.serve.video_time is not None]
     trovate = battute.riallinea(p, model)
+    if not trovate:
+        return 0
     mosse = 0
     for n, ra in enumerate(rs):
         s = ra.serve
+        if s.row.index not in trovate:
+            continue
         t, sc = trovate[s.row.index]
-        nuovo = int(np.floor(t))
+        nuovo = max(0, int(np.floor(t)))
         info[s.row.index] = dict(stima=round(t, 2), scritto=nuovo, n=n, codice=s.row.code[:4],
                                  punteggio=round(sc, 2), livello=battute.livello(sc), scout=s.video_time)
         mosse += nuovo != s.video_time
@@ -279,6 +296,9 @@ def riallinea_battute(p, info, forza=False):
         if r is not None:
             p.m.set_video_time(r, nuovo)
     p.near_team = p._near_team_per_set()          # i lati si ricavano dalle battute: rifatti con quelle nuove
+    if not getattr(p, "cambio_campo", True):
+        team = "*" if sum(p._side_score.values()) > 0 else "a"
+        p.near_team = {s: team for s in p.near_team}
     p.clock = {}                                  # l'orologio dello scout non vale
     liv = [v["livello"] for v in info.values()]
     print(f"  {mosse} battute spostate su {len(rs)} (stima alta {liv.count('alta')}, media {liv.count('media')}, "
@@ -391,6 +411,7 @@ def sincronizza(name, solo_mancanti=False):
     for g, meglio, salto in ([] if battute_mosse else correggi_lati(p, model)):
         print(f"  lati del campo invertiti nei set {g}: il modello riconosce meglio le azioni così "
               f"({meglio:.0%} delle azioni, +{salto:.2f})", flush=True)
+    mosse_controllo = 0
     if not battute_mosse:
         # Automatico: controllo di ogni battuta nel video (lati già corretti); scout rotto → ricerca completa
         mosse_controllo, completa = controlla_battute(p, info)
@@ -444,19 +465,24 @@ def sincronizza(name, solo_mancanti=False):
         if (k + 1) % 10 == 0 or k + 1 == len(rs) or now - ultimo_log >= 0.4:
             ultimo_log = now
             print(f"  {k + 1}/{len(rs)} scambi ({now - t0:.0f} s)", flush=True)
-    if battute_mosse:
+    if battute_mosse or mosse_controllo:
         allinea_altre_righe(m)
     print("  salvataggio file sync…", flush=True)
     out = output_path(name)
     m.save(out)
     # per DV4 Studio: quanto è sicura ogni stima (riga del file → dati), per controllare prima le dubbie
-    with open(percorsi.accessorio(os.path.splitext(out)[0] + ".stime.json", crea=True), "w", encoding="utf-8") as f:
-        json.dump({"creato": datetime.datetime.now().isoformat(timespec="minutes"), "righe": info}, f)
+    def _scrivi_json_atomico(p_dest, obj):
+        tmp_p = p_dest + ".tmp"
+        with open(tmp_p, "w", encoding="utf-8") as f:
+            json.dump(obj, f)
+        os.replace(tmp_p, p_dest)
+    _scrivi_json_atomico(percorsi.accessorio(os.path.splitext(out)[0] + ".stime.json", crea=True),
+                         {"creato": datetime.datetime.now().isoformat(timespec="minutes"), "righe": info})
     # scambi con un probabile attacco non scritto (Post-scout, filtro "Possibili attacchi mancanti")
     manc = cerca_mancanti(p, model, rs, lambda s: print(s, flush=True))
-    with open(mancanti_path(name), "w", encoding="utf-8") as f:
-        json.dump({"creato": datetime.datetime.now().isoformat(timespec="minutes"), "soglia": SOGLIA_MANCANTE,
-                   "scambi": manc}, f)
+    _scrivi_json_atomico(mancanti_path(name),
+                         {"creato": datetime.datetime.now().isoformat(timespec="minutes"), "soglia": SOGLIA_MANCANTE,
+                          "scambi": manc})
     print(f"scritto {out} ({changed} tempi aggiornati, {len(manc)} scambi con un possibile attacco non scritto, "
           f"{time.time() - t0:.1f} s)", flush=True)
 

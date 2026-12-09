@@ -88,6 +88,8 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private var permessiChiesto = false
+
     private val permessi = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) avvia()
         else errore = "Permesso camera negato"
@@ -110,7 +112,11 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         val mancano = listOf(Manifest.permission.CAMERA, Manifest.permission.POST_NOTIFICATIONS)
             .filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
-        if (mancano.isEmpty()) avvia() else permessi.launch(mancano.toTypedArray())
+        if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) avvia()
+        if (mancano.isNotEmpty() && !permessiChiesto) {
+            permessiChiesto = true
+            permessi.launch(mancano.toTypedArray())
+        }
         ui.post(aggiorna)
     }
 

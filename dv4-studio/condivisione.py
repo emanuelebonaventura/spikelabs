@@ -19,6 +19,7 @@ import hashlib
 import ipaddress
 import json
 import os
+import re
 import socket
 import threading
 import time
@@ -144,9 +145,10 @@ class Condivisione:
 
     def stato(self):
         adesso = time.time()
+        with self.lock:
+            collegati = sorted(ip for ip, t in self.richieste.items() if adesso - t < 60)
         return {"attiva": self.srv is not None, "porta": PORTA, "nome": socket.gethostname(),
-                "indirizzi": indirizzi(), "errore": self.errore,
-                "collegati": sorted(ip for ip, t in self.richieste.items() if adesso - t < 60)}
+                "indirizzi": indirizzi(), "errore": self.errore, "collegati": collegati}
 
     def _handler(self):
         cond = self
@@ -167,29 +169,47 @@ class Condivisione:
 
             def _file(self, p):
                 size = os.path.getsize(p)
-                da, a = 0, size - 1
-                rng = self.headers.get("Range") or ""
-                if rng.startswith("bytes="):
-                    x, _, y = rng[6:].partition("-")
-                    try:
-                        da = int(x) if x else 0
-                        a = min(int(y), size - 1) if y else size - 1
-                    except ValueError:
-                        da, a = 0, size - 1
-                if da >= size and size:
-                    self.send_response(416)
-                    self.send_header("Content-Range", f"bytes */{size}")
-                    self.send_header("Content-Length", "0")
-                    self.end_headers()
-                    return
-                self.send_response(206 if rng else 200)
+                da, a = 0, max(0, size - 1)
+                rng = (self.headers.get("Range") or "").strip()
+                parziale = False
+                if rng:
+                    m = re.fullmatch(r"bytes=(\d*)-(\d*)", rng)
+                    if not m or (not m.group(1) and not m.group(2)):
+                        self.send_response(416)
+                        self.send_header("Content-Range", f"bytes */{size}")
+                        self.send_header("Content-Length", "0")
+                        self.end_headers()
+                        return
+                    if m.group(1):
+                        da = int(m.group(1))
+                        a = min(int(m.group(2)), size - 1) if m.group(2) else size - 1
+                    else:
+                        suf = int(m.group(2))
+                        if suf <= 0:
+                            self.send_response(416)
+                            self.send_header("Content-Range", f"bytes */{size}")
+                            self.send_header("Content-Length", "0")
+                            self.end_headers()
+                            return
+                        da = max(0, size - suf)
+                        a = size - 1
+                    if size == 0 or da < 0 or da >= size or da > a:
+                        self.send_response(416)
+                        self.send_header("Content-Range", f"bytes */{size}")
+                        self.send_header("Content-Length", "0")
+                        self.end_headers()
+                        return
+                    parziale = True
+                self.send_response(206 if parziale else 200)
                 self.send_header("Content-Type", "application/octet-stream")
                 self.send_header("Accept-Ranges", "bytes")
-                self.send_header("Content-Length", str(max(0, a - da + 1)))
+                self.send_header("Content-Length", str(0 if size == 0 else a - da + 1))
                 self.send_header("X-Mtime", str(os.path.getmtime(p)))
-                if rng:
+                if parziale:
                     self.send_header("Content-Range", f"bytes {da}-{a}/{size}")
                 self.end_headers()
+                if size == 0:
+                    return
                 with open(p, "rb") as f:
                     f.seek(da)
                     resto = a - da + 1
@@ -204,7 +224,8 @@ class Condivisione:
                 ip = self.client_address[0]
                 if not privato(ip):
                     return self._json({"errore": "solo rete locale"}, 403)
-                cond.richieste[ip] = time.time()
+                with cond.lock:
+                    cond.richieste[ip] = time.time()
                 u = urllib.parse.urlparse(self.path)
                 q = {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}
                 try:
@@ -226,11 +247,11 @@ class Condivisione:
                     if u.path == "/video":
                         scout = rel_sicuro(radice, q.get("partita", ""))
                         v = cond.dati["video"](st, scout) if scout and os.path.isfile(scout) else ""
-                        if not v or not os.path.isfile(v):
+                        if not v or not os.path.isfile(v) or not v.lower().endswith(VIDEO_EXT):
                             return self._json({"errore": "video non trovato"}, 404)
                         return self._file(v)
                     return self._json({"errore": "non trovato"}, 404)
-                except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, TimeoutError):
                     self.close_connection = True
                 except Exception as e:                      # noqa: BLE001
                     try:
@@ -239,8 +260,11 @@ class Condivisione:
                         self.close_connection = True
 
             def do_POST(self):
-                n = int(self.headers.get("Content-Length") or 0)
-                if n:
+                try:
+                    n = int(self.headers.get("Content-Length") or 0)
+                except ValueError:
+                    n = 0
+                if n > 0:
                     self.rfile.read(min(n, 65536))
                 self.close_connection = True
                 self._json({"errore": "sola lettura"}, 405)

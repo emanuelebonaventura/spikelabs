@@ -46,10 +46,13 @@ def step_status(step, name, info):
     err = os.path.join(LOG_DIR, f"{step}_{name}.err")
     if os.path.exists(out) and not _log_running(log):
         return "fatto", 100, "fatto"
+    err_uni = os.path.join(LOG_DIR, f"unificato_{name}.err")
     if os.path.exists(err) and os.path.getsize(err) and "Traceback" in _read(err):
         return "errore", 0, "errore (vedi dati/log)"
     if os.path.exists(log):
         txt = _read(log)
+        if txt.startswith("avvio analisi unificata") and os.path.exists(err_uni) and os.path.getsize(err_uni) and "Traceback" in _read(err_uni):
+            return "errore", 0, "errore (vedi dati/log)"
         m = PROGRESS_RE.findall(txt)
         age = time.time() - os.path.getmtime(log)
         if "scritto" in txt:
@@ -57,8 +60,8 @@ def step_status(step, name, info):
         if age < 600:  # il log si aggiorna ogni pochi minuti
             if m:
                 done, tot, sec = map(int, m[-1])
-                pct = 100 * done / tot
-                left = sec * (tot - done) / max(done, 1) - age
+                pct = max(0.0, min(100.0, 100 * done / tot)) if tot > 0 else 0.0
+                left = sec * max(tot - done, 0) / max(done, 1) - age if tot > 0 else 0.0
                 return "incorso", pct, f"{pct:.0f}% · fine tra ~{max(left, 0) / 60:.0f} min"
             return "incorso", 1, "avvio…"
     for key, _, _, needs_cal in STEPS:
@@ -113,8 +116,14 @@ def launch_unificato(passi, name):
                 os.remove(err_p)
             except OSError:
                 pass
+    err_uni = os.path.join(LOG_DIR, f"unificato_{name}.err")
+    if os.path.exists(err_uni):
+        try:
+            os.remove(err_uni)
+        except OSError:
+            pass
     with open(os.path.join(LOG_DIR, f"unificato_{name}.txt"), "w", encoding="utf-8") as out, \
-            open(os.path.join(LOG_DIR, f"{passi[0]}_{name}.err"), "w", encoding="utf-8") as err:
+            open(err_uni, "w", encoding="utf-8") as err:
         subprocess.Popen(
             [py, "-u", os.path.join(HERE, "analizza_video.py"), name, "--passi", ",".join(passi)],
             cwd=HERE, stdout=out, stderr=err, creationflags=DETACHED,

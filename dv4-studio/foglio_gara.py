@@ -44,54 +44,56 @@ def _col(n):
 
 def schede(path):
     """Nomi delle schede e, per ognuna, le aree delle immagini già incollate (es. A6:X20), per proporre i riquadri."""
-    z = zipfile.ZipFile(path)
-    n = set(z.namelist())
-    ss = []
-    if "xl/sharedStrings.xml" in n:
-        for si in re.findall(r"<si>(.*?)</si>", z.read("xl/sharedStrings.xml").decode("utf-8", "replace"), re.S):
-            ss.append(re.sub(r"<[^>]+>", "", si))
-    wb = z.read("xl/workbook.xml").decode("utf-8", "replace")
-    rels = z.read("xl/_rels/workbook.xml.rels").decode("utf-8", "replace")
-    out = []
-    for nome, rid in re.findall(r'<sheet [^>]*?name="([^"]+)"[^>]*?r:id="([^"]+)"', wb):
-        nome = (nome.replace("&amp;", "&").replace("&apos;", "'").replace("&quot;", '"').replace("&lt;", "<").replace("&gt;", ">"))
-        t = re.search(r'<Relationship [^>]*Id="%s"[^>]*Target="([^"]+)"' % re.escape(rid), rels) or \
-            re.search(r'<Relationship [^>]*Target="([^"]+)"[^>]*Id="%s"' % re.escape(rid), rels)
-        aree, testo, righe, ultima = [], [], {}, 0
-        if t:
-            sh = "xl/" + t.group(1).replace("/xl/", "").lstrip("/")
-            if sh in n:                    # testi delle prime righe (intestazione: es. "11 DIPASQUALE")
-                xml = z.read(sh).decode("utf-8", "replace")
-                dm = re.search(r'<dimension ref="[A-Z]+\d+:[A-Z]+(\d+)"', xml)
-                ultima = int(dm.group(1)) if dm else 0
-                for rr, attr, dentro in re.findall(r'<c r="[A-Z]+(\d+)"([^>]*?)(?:/>|>(.*?)</c>)', xml, re.S):
-                    tipo = (re.search(r'\bt="(\w+)"', attr) or [None, ""])[1]
-                    v = (re.search(r"<v>([^<]*)</v>", dentro or "") or [None, ""])[1]
-                    if tipo == "inlineStr":
-                        v = re.sub(r"<[^>]+>", "", dentro or "")
-                    val = ss[int(v)] if tipo == "s" and v.isdigit() and int(v) < len(ss) else v
-                    val = val.replace("&amp;", "&").replace("&apos;", "'").replace("&quot;", '"').replace("&lt;", "<").replace("&gt;", ">")
-                    if int(rr) <= 8:
-                        testo.append(val)
-                    if int(rr) <= 200 and val.strip():           # testi per riga: intestazioni sopra i riquadri
-                        righe[int(rr)] = (righe.get(int(rr), "") + "  " + val).strip()
-            srel = sh.replace("worksheets/", "worksheets/_rels/") + ".rels"
-            if srel in n:
-                d = re.search(r'Target="\.\./drawings/(drawing\d+\.xml)"', z.read(srel).decode("utf-8", "replace"))
-                if d and "xl/drawings/" + d.group(1) in n:
-                    s = z.read("xl/drawings/" + d.group(1)).decode("utf-8", "replace")
-                    for blk in re.findall(r"<xdr:twoCellAnchor.*?</xdr:twoCellAnchor>", s, re.S):
-                        if "<xdr:pic>" not in blk:
-                            continue
-                        fr = re.search(r"<xdr:from><xdr:col>(\d+)</xdr:col>.*?<xdr:row>(\d+)</xdr:row>", blk, re.S)
-                        to = re.search(r"<xdr:to><xdr:col>(\d+)</xdr:col>.*?<xdr:row>(\d+)</xdr:row>", blk, re.S)
-                        if fr and to:
-                            c0, r0, c1, r1 = int(fr.group(1)), int(fr.group(2)), int(to.group(1)), int(to.group(2))
-                            if (c1 - c0) >= 4 and (r1 - r0) >= 4:             # il logo e le icone piccole no
-                                aree.append(f"{_col(c0)}{r0 + 1}:{_col(c1)}{r1 + 1}")
-        aree.sort(key=lambda a: (int(re.sub(r"[A-Z]+", "", a.split(":")[0])), a))   # dall'alto in basso
-        out.append({"nome": nome, "immagini": aree, "testo": " · ".join(x for x in testo if x), "righe": righe, "ultima": ultima})
-    return out
+    if not path or not os.path.isfile(path):
+        raise FileNotFoundError(f"File Excel non trovato: {path}")
+    with zipfile.ZipFile(path) as z:
+        n = set(z.namelist())
+        ss = []
+        if "xl/sharedStrings.xml" in n:
+            for si in re.findall(r"<si>(.*?)</si>", z.read("xl/sharedStrings.xml").decode("utf-8", "replace"), re.S):
+                ss.append(re.sub(r"<[^>]+>", "", si))
+        wb = z.read("xl/workbook.xml").decode("utf-8", "replace")
+        rels = z.read("xl/_rels/workbook.xml.rels").decode("utf-8", "replace")
+        out = []
+        for nome, rid in re.findall(r'<sheet [^>]*?name="([^"]+)"[^>]*?r:id="([^"]+)"', wb):
+            nome = (nome.replace("&amp;", "&").replace("&apos;", "'").replace("&quot;", '"').replace("&lt;", "<").replace("&gt;", ">"))
+            t = re.search(r'<Relationship [^>]*Id="%s"[^>]*Target="([^"]+)"' % re.escape(rid), rels) or \
+                re.search(r'<Relationship [^>]*Target="([^"]+)"[^>]*Id="%s"' % re.escape(rid), rels)
+            aree, testo, righe, ultima = [], [], {}, 0
+            if t:
+                sh = "xl/" + t.group(1).replace("/xl/", "").lstrip("/")
+                if sh in n:                    # testi delle prime righe (intestazione: es. "11 DIPASQUALE")
+                    xml = z.read(sh).decode("utf-8", "replace")
+                    dm = re.search(r'<dimension ref="[A-Z]+\d+:[A-Z]+(\d+)"', xml)
+                    ultima = int(dm.group(1)) if dm else 0
+                    for rr, attr, dentro in re.findall(r'<c r="[A-Z]+(\d+)"([^>]*?)(?:/>|>(.*?)</c>)', xml, re.S):
+                        tipo = (re.search(r'\bt="(\w+)"', attr) or [None, ""])[1]
+                        v = (re.search(r"<v>([^<]*)</v>", dentro or "") or [None, ""])[1]
+                        if tipo == "inlineStr":
+                            v = re.sub(r"<[^>]+>", "", dentro or "")
+                        val = ss[int(v)] if tipo == "s" and v.isdigit() and int(v) < len(ss) else v
+                        val = val.replace("&amp;", "&").replace("&apos;", "'").replace("&quot;", '"').replace("&lt;", "<").replace("&gt;", ">")
+                        if int(rr) <= 8:
+                            testo.append(val)
+                        if int(rr) <= 200 and val.strip():           # testi per riga: intestazioni sopra i riquadri
+                            righe[int(rr)] = (righe.get(int(rr), "") + "  " + val).strip()
+                srel = sh.replace("worksheets/", "worksheets/_rels/") + ".rels"
+                if srel in n:
+                    d = re.search(r'Target="\.\./drawings/(drawing\d+\.xml)"', z.read(srel).decode("utf-8", "replace"))
+                    if d and "xl/drawings/" + d.group(1) in n:
+                        s = z.read("xl/drawings/" + d.group(1)).decode("utf-8", "replace")
+                        for blk in re.findall(r"<xdr:twoCellAnchor.*?</xdr:twoCellAnchor>", s, re.S):
+                            if "<xdr:pic>" not in blk:
+                                continue
+                            fr = re.search(r"<xdr:from><xdr:col>(\d+)</xdr:col>.*?<xdr:row>(\d+)</xdr:row>", blk, re.S)
+                            to = re.search(r"<xdr:to><xdr:col>(\d+)</xdr:col>.*?<xdr:row>(\d+)</xdr:row>", blk, re.S)
+                            if fr and to:
+                                c0, r0, c1, r1 = int(fr.group(1)), int(fr.group(2)), int(to.group(1)), int(to.group(2))
+                                if (c1 - c0) >= 4 and (r1 - r0) >= 4:             # il logo e le icone piccole no
+                                    aree.append(f"{_col(c0)}{r0 + 1}:{_col(c1)}{r1 + 1}")
+            aree.sort(key=lambda a: (int(re.sub(r"[A-Z]+", "", a.split(":")[0])), a))   # dall'alto in basso
+            out.append({"nome": nome, "immagini": aree, "testo": " · ".join(x for x in testo if x), "righe": righe, "ultima": ultima})
+        return out
 
 
 # ------------------------------------------------------------------ Chrome senza finestra (DevTools Protocol)

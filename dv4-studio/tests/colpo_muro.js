@@ -31,3 +31,4 @@ for (const [o, testo, vince, atteso] of casi) {
   console.log(giusto ? "OK " : "NO ", testo, JSON.stringify(o), "\n     noi:", a, giusto ? "" : "\n     att: " + atteso);
 }
 console.log(`${ok}/${casi.length}`);
+process.exit(ok === casi.length ? 0 : 1);

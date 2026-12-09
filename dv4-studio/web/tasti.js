@@ -161,8 +161,13 @@ const Tasti = {
     el.dispatchEvent(new Event("input", { bubbles: true }));
   },
 
+  _capH: null,
+  _fermaCap() {
+    if (this._capH) { document.removeEventListener("keydown", this._capH, true); this._capH = null; }
+  },
   /* ------------------------------------------------------------ finestra del layout */
   dialogo() {
+    this._fermaCap();
     const gruppi = [...new Set(this.FUNZIONI.map((f) => f.g))];
     const riga = (f) => `<tr><td>${esc(f.et)}</td>
       <td class="kcell"><button class="kb" data-id="${esc(f.id)}">${esc(this.etichetta(this.tastoDi(f.id)))}</button><button class="ghost icon kx" data-id="${esc(f.id)}" title="Rimuovi il tasto">✕</button></td></tr>`;
@@ -176,14 +181,16 @@ const Tasti = {
     $("#dlg-card").classList.add("tasti");
     const ridisegna = () => $$("#dlg .kb").forEach((b) => b.textContent = this.etichetta(this.tastoDi(b.dataset.id)));
     $$("#dlg .kb").forEach((b) => b.onclick = () => {
+      this._fermaCap();
       $$("#dlg .kb").forEach((x) => x.classList.remove("cap"));
+      ridisegna();
       b.classList.add("cap"); b.textContent = "tasto…";
       const h = (e) => {
-        if (e.key === "Escape") { document.removeEventListener("keydown", h, true); b.classList.remove("cap"); ridisegna(); return; }
+        if (e.key === "Escape") { this._fermaCap(); b.classList.remove("cap"); ridisegna(); return; }
         e.preventDefault(); e.stopPropagation();
         const k = this.idTasto(e);
         if (!k) return;
-        document.removeEventListener("keydown", h, true);
+        this._fermaCap();
         const vecchia = this.layout[k];
         for (const kk of Object.keys(this.layout)) if (this.layout[kk] === b.dataset.id) delete this.layout[kk];
         this.layout[k] = b.dataset.id;
@@ -192,6 +199,7 @@ const Tasti = {
           ? `${this.etichetta(k)} → ${(this.fn(b.dataset.id) || {}).et} (rimosso da "${(this.fn(vecchia) || {}).et || vecchia}")`
           : `${this.etichetta(k)} → ${(this.fn(b.dataset.id) || {}).et}`;
       };
+      this._capH = h;
       document.addEventListener("keydown", h, true);
     });
     $$("#dlg .kx").forEach((b) => b.onclick = () => {

@@ -20,7 +20,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(
 import percorsi  # noqa: E402
 import stagioni  # noqa: E402
 
-ACCESSORI = (".stime.json", ".revisione.json", ".correzione.json")
+ACCESSORI = (".stime.json", ".revisione.json", ".correzione.json",
+             ".posizioni.json", ".partita.json", ".telefono.json", ".mancanti.json")
 
 
 def _cambia_camera(dvw, vecchio, nuovo):

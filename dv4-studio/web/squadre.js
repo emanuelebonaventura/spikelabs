@@ -225,9 +225,9 @@ $("#btn-save").onclick = async () => {
   } catch (e) { toast("Salvataggio non riuscito: " + e.message, true); }
 };
 $("#st-nuova").onclick = async () => {
-  const n = prompt("Nome della nuova stagione (es. Serie B 2026/27):");
+  const n = await Salvati.chiediNome("Nuova stagione", "", "Nome della nuova stagione (es. Serie B 2026/27).", "Crea");
   if (!n) return;
-  try { await api("/api/stagioni/nuova", { nome: n.trim() }); T.st = null; T.nome = n.trim(); await carica(); apri(n.trim()); toast("Stagione creata con le tabelle predefinite"); }
+  try { await api("/api/stagioni/nuova", { nome: n }); T.st = null; T.nome = n; await carica(); apri(n); toast("Stagione creata con le tabelle predefinite"); }
   catch (e) { toast(e.message, true); }
 };
 $("#st-importa").onclick = () => {
@@ -255,11 +255,11 @@ $("#st-importa").onclick = () => {
     } catch (e) { toast(e.message, true); }
   };
 };
-$("#sq-nuova").onclick = () => {
+$("#sq-nuova").onclick = async () => {
   if (!T.st) return toast("Nessuna stagione selezionata", true);
-  const c = prompt("Codice della squadra (3 lettere, es. AQU):");
+  const c = await Salvati.chiediNome("Nuova squadra", "", "Codice della squadra (3 lettere, es. AQU).", "Crea");
   if (!c) return;
-  const k = c.trim().toUpperCase();
+  const k = c.toUpperCase();
   if (T.st.squadre[k]) return toast("Codice già in uso", true);
   T.st.squadre[k] = { codice: k, nome: "Nuova squadra", allenatore: "", assistente: "", colore: 32896, giocatori: [] };
   T.sq = k; dirty(); elencoSquadre(); editorSquadra(); $("#t-nome").select();

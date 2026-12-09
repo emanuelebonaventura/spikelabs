@@ -406,6 +406,13 @@ def _gh_ultima_release(repo, token):
     """Restituisce (release_json, manifest_dict, rel_pesanti_json_o_None)."""
     _, rels = _gh_api(f"/repos/{repo}/releases?per_page=20", token)
     pesanti = next((r for r in rels if r.get("tag_name") == TAG_PESANTI), None)
+    if pesanti is None:
+        try:
+            _, pesanti = _gh_api(f"/repos/{repo}/releases/tags/{TAG_PESANTI}", token)
+        except RuntimeError as e:
+            if "HTTP 404" not in str(e):
+                raise
+            pesanti = None
     for r in rels:
         if r.get("draft") or r.get("tag_name") in (TAG_PESANTI, TAG_INSTALLAZIONE):
             continue
@@ -530,7 +537,7 @@ def crea_github(repo, nota="", verifica_prima=True, log=print, completo=False):
     if pesanti_da_caricare:
         rel_pesanti = rel_pesanti or _gh_ensure_release(
             repo, TAG_PESANTI, "Asset binari condivisi",
-            "File binari pesanti condivisi fra le versioni di SpikeLabs (ONNX, cloudflared).", token,
+            "File binari pesanti condivisi fra le versioni di SpikeLabs (ONNX, cloudflared).", token, ultima=False,
         )
         esistenti = {a["name"]: a["size"] for a in rel_pesanti.get("assets", [])}
         for pack, src, n in pesanti_da_caricare:
@@ -975,25 +982,40 @@ def python_venv(inst, completo=True):
     return p if os.path.isfile(p) else None
 
 
+def _percorso_sicuro(base, rel):
+    """Risolve una chiave relativa del manifest dentro `base`, rifiutando traversal o percorsi assoluti."""
+    if not isinstance(rel, str) or not rel or "\\" in rel or rel.startswith("/"):
+        raise ValueError(f"Percorso non valido nel manifest: {rel!r}")
+    parti = rel.split("/")
+    if any(p in ("", ".", "..") or ":" in p for p in parti):
+        raise ValueError(f"Percorso non valido nel manifest: {rel!r}")
+    base_abs = os.path.abspath(base)
+    p = os.path.abspath(os.path.join(base_abs, *parti))
+    if os.path.commonpath([p, base_abs]) != base_abs or p == base_abs:
+        raise ValueError(f"Percorso fuori dalla cartella di destinazione: {rel!r}")
+    return p
+
+
 def _applica_piano(inst, man, installato, copia, togli, modello_locale, scrivi_file_fn, dom=None):
     """Salva backup, applica i file copiati/rimossi, aggiorna versione.json e pip se serve."""
     bk = os.path.join(BACKUP, "prima di " + man["versione"])
     shutil.rmtree(bk, ignore_errors=True)
     for r in copia + togli:
-        p = os.path.join(inst, *r.split("/"))
+        p = _percorso_sicuro(inst, r)
         if os.path.isfile(p):
-            os.makedirs(os.path.dirname(os.path.join(bk, *r.split("/"))), exist_ok=True)
-            shutil.copy2(p, os.path.join(bk, *r.split("/")))
+            dst_bk = _percorso_sicuro(bk, r)
+            os.makedirs(os.path.dirname(dst_bk), exist_ok=True)
+            shutil.copy2(p, dst_bk)
     scrivi_json(os.path.join(bk, "_aggiornamento.json"),
                 {"installazione": inst, "versione_prima": installato, "copiati": copia, "tolti": togli,
-                 "nuovi": [r for r in copia if not os.path.isfile(os.path.join(inst, *r.split("/")))]})
+                 "nuovi": [r for r in copia if not os.path.isfile(_percorso_sicuro(inst, r))]})
     req_prima = impronta(os.path.join(inst, "strumenti", "requirements.txt")) \
         if os.path.isfile(os.path.join(inst, "strumenti", "requirements.txt")) else None
 
     # file dati cambiati su questo PC dall'ultimo aggiornamento: si tiene il locale e si aggiunge solo ciò che manca
     locali = {}
     for r in copia:
-        p = os.path.join(inst, *r.split("/"))
+        p = _percorso_sicuro(inst, r)
         if _e_dati_sync(r) and os.path.isfile(p) and impronta(p) != installato.get("file", {}).get(r, {}).get("h"):
             locali[r] = leggi_json(p, None)
 
@@ -1002,16 +1024,16 @@ def _applica_piano(inst, man, installato, copia, togli, modello_locale, scrivi_f
     for r, loc in locali.items():
         if loc is None:
             continue
-        p = os.path.join(inst, *r.split("/"))
+        p = _percorso_sicuro(inst, r)
         dati, n = _unisci_dati(r, loc, leggi_json(p, None))
         scrivi_json(p, dati)
         uniti.append((r, n))
     for r in copia:
         if _e_stagione(r):
-            os.makedirs(os.path.join(os.path.dirname(os.path.join(inst, *r.split("/"))), "scout"), exist_ok=True)
+            os.makedirs(os.path.join(os.path.dirname(_percorso_sicuro(inst, r)), "scout"), exist_ok=True)
     for r in togli:
         try:
-            os.remove(os.path.join(inst, *r.split("/")))
+            os.remove(_percorso_sicuro(inst, r))
         except OSError:
             pass
 
@@ -1147,7 +1169,7 @@ def aggiorna(repo=None, cartella=None, inst=None, si=False, avvio=False):
                     for r in lista:
                         meta = man["file"][r]
                         pack = meta.get("pack", "codice")
-                        p = os.path.join(inst, *r.split("/"))
+                        p = _percorso_sicuro(inst, r)
                         os.makedirs(os.path.dirname(p), exist_ok=True)
                         ptmp = p + ".tmp"
                         if pack.startswith("codice"):
@@ -1220,7 +1242,7 @@ def aggiorna(repo=None, cartella=None, inst=None, si=False, avvio=False):
     def copia_da_cartella(lista):
         for r in lista:
             x = man["file"][r]
-            p = os.path.join(inst, *r.split("/"))
+            p = _percorso_sicuro(inst, r)
             os.makedirs(os.path.dirname(p), exist_ok=True)
             shutil.copyfile(os.path.join(cartella_file, x["h"][:2], x["h"]), p + ".tmp")
             os.replace(p + ".tmp", p)
@@ -1231,7 +1253,7 @@ def aggiorna(repo=None, cartella=None, inst=None, si=False, avvio=False):
     return 0
 
 
-def ripristina(si=False):
+def ripristina(si=False, inst=None):
     dom = Domande(si)
     vs = sorted(n for n in (os.listdir(BACKUP) if os.path.isdir(BACKUP) else []) if n.startswith("prima di "))
     if not vs:
@@ -1239,7 +1261,7 @@ def ripristina(si=False):
         return 1
     bk = os.path.join(BACKUP, vs[-1])
     info = leggi_json(os.path.join(bk, "_aggiornamento.json"), {}) or {}
-    inst = info.get("installazione") or trova_installazione()
+    inst = inst or info.get("installazione") or trova_installazione()
     if not inst or not os.path.isdir(inst):
         return 1
     if server_acceso():
@@ -1248,7 +1270,7 @@ def ripristina(si=False):
     if not dom.chiedi("Ripristino SpikeLabs", f"Rimettere i file di prima dell'aggiornamento ({vs[-1]})?", True):
         return 0
     for r in info.get("nuovi", []):
-        p = os.path.join(inst, *r.split("/"))
+        p = _percorso_sicuro(inst, r)
         if _e_stagione(r):
             sc = os.path.join(os.path.dirname(p), "scout")
             if os.path.isdir(sc) and os.listdir(sc):
@@ -1258,9 +1280,11 @@ def ripristina(si=False):
         except OSError:
             pass
     for r in info.get("copiati", []) + info.get("tolti", []):
-        s = os.path.join(bk, *r.split("/"))
+        s = _percorso_sicuro(bk, r)
         if os.path.isfile(s):
-            shutil.copy2(s, os.path.join(inst, *r.split("/")))
+            dst = _percorso_sicuro(inst, r)
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            shutil.copy2(s, dst)
     if info.get("versione_prima"):
         scrivi_json(os.path.join(inst, "versione.json"), info["versione_prima"])
     else:
@@ -1408,7 +1432,7 @@ def main(argv):
     if cmd == "ripristina-e-riavvia":
         inst = trova_installazione(opz("--installazione")) or QUI
         if _attendi_chiusura(15.0):
-            rc = ripristina(si=True)
+            rc = ripristina(si=True, inst=inst)
             scrivi_json(ESITO_FILE, {"ok": rc == 0, "quando": _quando(),
                                      "msg": "Versione precedente ripristinata." if rc == 0 else "Ripristino non riuscito."})
         _riavvia_app(inst)

@@ -145,7 +145,7 @@ def candidati(grid, sc, soglia=-1.0, sopp=2.0):
             break
         if all(abs(grid[i] - grid[j]) > sopp for j in keep[-400:]) and all(abs(grid[i] - grid[j]) > sopp for j in keep):
             keep.append(i)
-    return np.array(sorted(keep))
+    return np.array(sorted(keep), dtype=np.int64)
 
 
 def riallinea(p, model, log=print):
@@ -155,15 +155,17 @@ def riallinea(p, model, log=print):
     rilevatore + distanza dalla battuta prima (minimo rigido, attesa morbida dal numero di attacchi; al cambio di
     set almeno l'intervallo) + attrazione debole verso il tempo scritto."""
     rs = [ra for ra in p.m.rallies if ra.serve and ra.serve.video_time is not None]
-    if not rs:
+    if not rs or not len(p.pt):
         return {}
-    fine = float(min(p.pt[-1], max(t.video_time for ra in rs for t in ra.touches if t.video_time is not None) + 120))
+    fine = float(p.pt[-1])
     grid, vic, lon = punteggi(p, model, rs, fine, log=log)
     sc = np.maximum(vic, lon)
     ci = candidati(grid, sc)
     T = grid[ci]
     V, L = W_EM * vic[ci], W_EM * lon[ci]
     C, K = len(T), len(rs)
+    if C == 0:
+        return {}
     # emissione per scambio e orientamento (o = 0: casa nella metà vicina, o = 1: ospite vicina)
     def em(ra, o):
         vicina = (ra.serve.team == "*") == (o == 0)
@@ -182,7 +184,7 @@ def riallinea(p, model, log=print):
             mn, med = _attese(a)
             tr = np.where(G < mn, -1e18,
                           np.where(G < med, -0.5 * ((G - med) / SD_CORTO) ** 2, -0.5 * ((G - med) / 60.0) ** 2) * W_GAP)
-        cambio = p.side_key(a) != p.side_key(b)     # il lato può cambiare solo fra set (o a 8 punti nel 5°)
+        cambio = getattr(p, "cambio_campo", True) and (p.side_key(a) != p.side_key(b))     # il lato cambia solo se previsto
         for o in (0, 1):
             fonti = [o, 1 - o] if cambio else [o]
             tot = np.vstack([best[k - 1, f][:, None] + tr for f in fonti])      # (len(fonti)·C, C)

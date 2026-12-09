@@ -450,6 +450,7 @@ class Cattura:
         self.hls_lento_da = 0.0       # da quando speed < 0.9x
         self._hls_lento_log = False
         self._scarto_log = False
+        self._op_lock = threading.Lock()  # serializza avvia/ferma contro race TOCTOU e doppi ffmpeg
 
     # ---- stato
     def stato(self):
@@ -516,6 +517,10 @@ class Cattura:
     def avvia(self, ff, cfg):
         """cfg: periferica, formato, tipo, larghezza, altezza, fps, qualita, file, partita
         e, se si vuole che si fermi da sola, `fine_ts` (orologio del PC) oppure `durata_min`."""
+        with self._op_lock:
+            return self._avvia_interno(ff, cfg)
+
+    def _avvia_interno(self, ff, cfg):
         with self.lock:
             if self.proc is not None and self.proc.poll() is None:
                 return {"ok": False, "errore": "Registrazione già in corso"}
@@ -1012,6 +1017,10 @@ class Cattura:
 
     # ---- stop
     def ferma(self, ff):
+        with self._op_lock:
+            return self._ferma_interno(ff)
+
+    def _ferma_interno(self, ff):
         with self.lock:
             p, tmp, out = self.proc, self.tmp, self.file
             secondi = time.time() - (self.t0_video or self.t0) if p else 0

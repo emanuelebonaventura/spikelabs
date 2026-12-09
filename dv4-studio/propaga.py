@@ -151,8 +151,9 @@ def propaga(vecchie, nuove, dest, registro=None, delta_tempi=False):
                         d[k] = w[k]
                     campi.add(k)
             # prima del cambio (per capire quali caratteri del codice sono cambiati)
-            cambiate.setdefault(j, set()).update(campi | ({("c", p) for p in range(max(len(v[0]), len(w[0])))
-                                                             if (v[0] + "~" * 20)[p] != (w[0] + "~" * 20)[p]}))
+            mlen = max(len(v[0]), len(w[0]))
+            v0, w0 = v[0].ljust(mlen, "~"), w[0].ljust(mlen, "~")
+            cambiate.setdefault(j, set()).update(campi | ({("c", p) for p in range(mlen) if v0[p] != w0[p]}))
         elif tipo == "del":
             j = mp.get(a)
             if j is None:

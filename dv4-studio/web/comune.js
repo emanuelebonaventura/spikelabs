@@ -53,15 +53,16 @@ const Diario = (() => {
         if (m !== minuto) { minuto = m; nelMinuto = 0; }
         if (++nelMinuto > 120 && tipo !== "segnalazione") return;          // tetto: una pagina impazzita non riempie il disco
         const chiave = tipo + "|" + (dati.messaggio || dati.percorso || dati.funzioni || "");
+        const sempre = /^(segnalazione|errore-js|promessa|salvataggio-errore|salvataggio-concorrente|uscita-)/.test(tipo);
         const pr = visti.get(chiave);
-        if (pr && Date.now() - pr.t < 10000 && tipo !== "segnalazione") { pr.n++; return; }   // stesso evento ripetuto: si conta
+        if (!sempre && pr && Date.now() - pr.t < 10000) { pr.n++; return; }   // stesso evento ripetuto: si conta
         visti.set(chiave, { t: Date.now(), n: 0 });
         const ev = { t: ora(), tipo, pagina: PAG, ...dati };
         if (pr && pr.n) ev.ripetuti_prima = pr.n;
         if (D.contesto) { try { ev.ctx = D.contesto(); } catch (e) { ev.ctx = { errore: String(e) }; } }
         if (conUltimi) ev.ultime_azioni = ultimi.slice();
         coda.push(ev); if (coda.length > 400) coda.shift();
-        if (tipo === "segnalazione" || /errore|promessa/.test(tipo)) D.invia();
+        if (sempre || /errore|promessa/.test(tipo)) D.invia();
       } catch (e) { /* mai */ }
     },
     invia(beacon) {
@@ -89,8 +90,10 @@ const Diario = (() => {
       D.evento("promessa", { messaggio: String(r.message || r).slice(0, 500), stack: r.stack ? String(r.stack).slice(0, 2000) : "" }, true);
     });
     const ce = console.error.bind(console);
-    console.error = (...a) => { ce(...a); D.evento("console-errore", { messaggio: a.map((x) => (x && x.stack) || (typeof x === "object" ? JSON.stringify(x) : String(x))).join(" ").slice(0, 1000) }); };
+    const fmtLog = (x) => { if (x && x.stack) return x.stack; if (typeof x === "object" && x !== null) { try { return JSON.stringify(x); } catch (_) { return String(x); } } return String(x); };
+    console.error = (...a) => { ce(...a); D.evento("console-errore", { messaggio: a.map(fmtLog).join(" ").slice(0, 1000) }); };
     document.addEventListener("keydown", (e) => {
+      if (e.repeat && /^(Control|Shift|Alt|Meta)$/.test(e.key)) return;
       ultimoTasto = { tasto: (e.ctrlKey ? "Ctrl+" : "") + (e.altKey ? "Alt+" : "") + (e.shiftKey && e.key.length > 1 ? "Shift+" : "") + e.key, dove: descrivi(e.target), ts: e.timeStamp };
       azione({ tasto: ultimoTasto.tasto, dove: ultimoTasto.dove });
     }, true);
@@ -208,7 +211,7 @@ function toast(msg, err) {
   el.textContent = msg; el.classList.toggle("err", !!err); el.classList.remove("hidden");
   clearTimeout(toast._t); toast._t = setTimeout(() => el.classList.add("hidden"), err ? 6000 : 2600);
 }
-const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 /* ------------------------------------------------------------------ preferenze
  * Pagina Preferenze (richiesta dell'utente 2026-11-12: "tutto modificabile, piano piano riguardiamo tutto").
  * Le scelte dell'utente stanno in preferenze.json accanto a studio.py (viaggiano con la cartella); qui
@@ -563,7 +566,12 @@ function scelta(titolo, testo, voci, annulla = "Annulla") {
 /* conferma sì / no con il tema dell'app */
 const confermaTema = (titolo, testo, si = "Conferma", pericolo = false) =>
   scelta(titolo, testo, [{ v: true, t: si, primaria: true, pericolo }]).then((v) => v === true);
-function chiudiDialog() { $("#dlg").classList.add("hidden"); }
+function chiudiDialog() {
+  if (typeof Tasti !== "undefined" && Tasti._fermaCap) Tasti._fermaCap();
+  const c = $("#dlg-card");
+  if (c) { c.classList.remove("tasti", "fg-dlg"); c.style.maxWidth = ""; }
+  $("#dlg").classList.add("hidden");
+}
 
 /* Stop della registrazione con la finestra del salvataggio (richiesta dell'utente 2026-11-29: allo stop di una
  * registrazione da 15 GB "ha perso circa due minuti a convertire un file .rec.mp4 … e non avevo nessun
@@ -1110,10 +1118,14 @@ document.addEventListener("click", async (e) => {
     ...(st.panchina ? ["La Panchina viene fermata e il collegamento pubblico chiuso."] : [])];
   if (!(await confermaTema("Esci da SpikeLabs", ["Il programma viene chiuso. Per riaprirlo: collegamento SpikeLabs sul Desktop.", ...avvisi].join("<br>"),
     "Esci", avvisi.length > 0))) return;
+  Diario.evento("uscita-pagina", { con_prima_di_uscire: !!window.primaDiUscire });
   try { if (window.primaDiUscire) await window.primaDiUscire(); }
-  catch (err) { return toast("Salvataggio non riuscito, uscita annullata: " + err.message, true); }
+  catch (err) { Diario.evento("uscita-errore", { errore: String(err.message || err) }, true); return toast("Salvataggio non riuscito, uscita annullata: " + err.message, true); }
+  await Diario.invia();
   try { await api("/api/esci", {}); } catch (err) { return toast(err.message, true); }
+  window._spikelabsUscita = true;
   window.onbeforeunload = null;
+  $$("video").forEach((v) => { try { v.pause(); } catch (_) {} });
   document.body.innerHTML = `<div class="uscito"><div class="brand">Spike<span>Labs</span></div>
     <p>SpikeLabs è chiuso.</p><p class="small">La finestra si può chiudere. Per riaprire: collegamento SpikeLabs sul Desktop.</p></div>`;
   setTimeout(() => window.close(), 400);

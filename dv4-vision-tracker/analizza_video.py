@@ -114,11 +114,20 @@ def run(name, passi=None, limit_s=None, ball_model_name="V4c", out_dir=None, log
         stop_ev = threading.Event()
         err_reader = []
 
+        def _put(item):
+            while not stop_ev.is_set():
+                try:
+                    q.put(item, timeout=0.5)
+                    return True
+                except queue.Full:
+                    continue
+            return False
+
         def reader():
-            i, bad, next_5, last_frame = 0, 0, 0.0, None
+            i, bad, next_5, last_frame, last_t = 0, 0, 0.0, None, 0.0
             try:
                 while not stop_ev.is_set():
-                    if limit_s and i / fps > limit_s:
+                    if limit_s and last_t > limit_s:
                         break
                     take_pal = do_pal and (i % passo_pal == 0)
                     take_5 = (do_per or do_seg) and (i >= next_5)
@@ -137,25 +146,32 @@ def run(name, passi=None, limit_s=None, ball_model_name="V4c", out_dir=None, log
                     if not ok:
                         bad += 1
                         if i < n_frames - 30 and bad < 300:
+                            t_est = last_t + (1.0 / fps if fps > 0 else 0.0)
                             cap.set(cv2.CAP_PROP_POS_FRAMES, i + 1)
                             if take_pal and last_frame is not None:
-                                t_ms = cap.get(cv2.CAP_PROP_POS_MSEC) / 1000.0
-                                q.put((i, t_ms, last_frame, True, False))
+                                if not _put((i, t_est, last_frame, True, False)):
+                                    break
+                            last_t = t_est
                             i += 1
                             continue
                         break
                     bad = 0
                     last_frame = frame
                     t_sec = cap.get(cv2.CAP_PROP_POS_MSEC) / 1000.0
+                    last_t = t_sec
                     if take_5:
                         next_5 += step_5
-                    q.put((i, t_sec, frame, take_pal, take_5))
+                    if not _put((i, t_sec, frame, take_pal, take_5)):
+                        break
                     i += 1
             except Exception as e:
                 err_reader.append(e)
             finally:
                 cap.release()
-                q.put(None)
+                try:
+                    q.put(None, timeout=0.5)
+                except queue.Full:
+                    pass
 
         tr = threading.Thread(target=reader, daemon=True)
         tr.start()
@@ -192,7 +208,7 @@ def run(name, passi=None, limit_s=None, ball_model_name="V4c", out_dir=None, log
                         if seg_prev is not None:
                             changed = cv2.absdiff(g, seg_prev) > mod_segnali.DIFF_THR
                             seg_t.append(t_sec)
-                            seg_v.append([changed[masks[k]].mean() for k in seg_names])
+                            seg_v.append([float(changed[masks[k]].mean()) if masks[k].any() else 0.0 for k in seg_names])
                         seg_prev = g
                     if do_per:
                         people, balls = mod_persone.detect(yolo_sess, frame, with_ball=True)
@@ -210,6 +226,11 @@ def run(name, passi=None, limit_s=None, ball_model_name="V4c", out_dir=None, log
                     _scrivi_log(log_files, riga)
         finally:
             stop_ev.set()
+            while True:
+                try:
+                    q.get_nowait()
+                except queue.Empty:
+                    break
             tr.join(timeout=5)
 
         if err_reader:
@@ -217,12 +238,25 @@ def run(name, passi=None, limit_s=None, ball_model_name="V4c", out_dir=None, log
 
         dt = time.time() - t0
         # salvataggio atomico dei .npz (stesso formato identico a persone.py / palla.py / segnali.py)
+        def _salva_npz(p_out, **arr):
+            tmp_out = p_out[:-4] + ".tmp.npz"
+            try:
+                np.savez_compressed(tmp_out, **arr)
+                os.replace(tmp_out, p_out)
+            except Exception:
+                if os.path.exists(tmp_out):
+                    try:
+                        os.remove(tmp_out)
+                    except OSError:
+                        pass
+                raise
+
         if do_per:
             p_out = os.path.join(out_dir, f"persone_{name}.npz")
             boxes = np.vstack(per_b) if any(per_n) else np.zeros((0, 5), np.float32)
             bballs = np.vstack(per_bb) if any(per_bn) else np.zeros((0, 3), np.float32)
-            np.savez_compressed(p_out, t=np.array(per_ts, np.float32), n=np.array(per_n, np.int32),
-                                boxes=boxes, bn=np.array(per_bn, np.int32), balls=bballs)
+            _salva_npz(p_out, t=np.array(per_ts, np.float64), n=np.array(per_n, np.int32),
+                       boxes=boxes, n_ball=np.array(per_bn, np.int32), balls=bballs)
             msg = f"scritto {p_out} ({len(per_ts)} campioni, {dt:.0f} s)"
             print(msg, flush=True)
             log_files["persone"].write(msg + "\n"); log_files["persone"].flush()
@@ -230,15 +264,15 @@ def run(name, passi=None, limit_s=None, ball_model_name="V4c", out_dir=None, log
         if do_pal:
             p_out = os.path.join(out_dir, f"palla_{name}.npz")
             res = np.vstack(pal_out) if pal_out else np.zeros((0, 4), np.float32)
-            np.savez_compressed(p_out, t=np.asarray(pal_t[:len(res)]), v=res[:, 0], x=res[:, 1], y=res[:, 2], conf=res[:, 3])
+            _salva_npz(p_out, t=np.asarray(pal_t[:len(res)]), v=res[:, 0], x=res[:, 1], y=res[:, 2], conf=res[:, 3])
             msg = f"scritto {p_out} ({len(res)} fotogrammi, palla vista {res[:, 0].mean() if len(res) else 0:.0%}, {dt:.0f} s)"
             print(msg, flush=True)
             log_files["palla"].write(msg + "\n"); log_files["palla"].flush()
 
         if do_seg:
             p_out = os.path.join(out_dir, f"segnali_{name}.npz")
-            np.savez_compressed(p_out, t=np.array(seg_t), v=np.array(seg_v, np.float32),
-                                names=np.array(seg_names), masks=np.array([masks[k] for k in seg_names]))
+            _salva_npz(p_out, t=np.array(seg_t), v=np.array(seg_v, np.float32),
+                       names=np.array(seg_names), masks=np.array([masks[k] for k in seg_names]))
             msg = f"scritto {p_out} ({len(seg_t)} campioni, {dt:.0f} s)"
             print(msg, flush=True)
             log_files["segnali"].write(msg + "\n"); log_files["segnali"].flush()

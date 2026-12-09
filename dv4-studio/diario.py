@@ -171,6 +171,25 @@ def stato():
     return {"cartella": DIR, "file": oggi, "eventi_oggi": eventi, "tipi_oggi": tipi}
 
 
+def ultimi(n=50, tipo=None, giorno=None):
+    """Restituisce gli ultimi `n` eventi (1..500) del diario del giorno, filtrabili per `tipo`."""
+    n = max(1, min(500, int(n or 50)))
+    out = []
+    try:
+        with open(file_di(giorno), encoding="utf-8", errors="replace") as f:
+            for riga in f:
+                try:
+                    ev = json.loads(riga)
+                except ValueError:
+                    continue
+                if tipo and ev.get("tipo") != tipo:
+                    continue
+                out.append(ev)
+    except OSError:
+        pass
+    return {"file": file_di(giorno), "totale": len(out), "eventi": out[-n:]}
+
+
 def pacchetto(giorni=3, dest=None):
     """Zip dei file del diario degli ultimi `giorni` (e di impostazioni / tasti / preferenze) in Download."""
     dest = dest or os.path.join(os.path.expanduser("~"), "Downloads")

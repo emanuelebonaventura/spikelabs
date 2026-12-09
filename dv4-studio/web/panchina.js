@@ -3,7 +3,7 @@
  * Si aggiorna da sola ogni 2 s; il video dal vivo è HLS (hls.js dove il browser non lo legge da solo). */
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
-const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const S = { v: null, versione: 0, vista: "partita", numSet: "tot", palSq: "a", palFase: "tutte", palSet: "tutti", palRot: "tutte", hls: null, live: true, timer: null, tab: false, videoDisp: false, vidOff: false };
 const SQ = { "*": "home", a: "away" };
 const VAL_OK = "#", VAL_KO = "=/";
@@ -151,14 +151,14 @@ function tabellone(v) {
 function formazioni(v) {
   const campo = (t) => {
     const L = v.formazioni[t] || [];
-    const p = (pos) => { const x = L[pos - 1] || {}; return `<div class="p ${x.pal ? "pal" : ""}"><span class="ps">P${pos}</span><b>${x.num || "·"}</b><span>${esc(x.nome || "")}</span></div>`; };
+    const p = (pos) => { const x = L[pos - 1] || {}; return `<div class="p ${x.pal ? "pal" : ""}"><span class="ps">P${pos}</span><b>${esc(x.num || "·")}</b><span>${esc(x.nome || "")}</span></div>`; };
     return `<div class="pn-court ${SQ[t]}"><div class="t">${esc(v.squadre[t].nome)}</div><div class="g"><div class="rete"></div>${[4, 3, 2, 5, 6, 1].map(p).join("")}</div></div>`;
   };
   $("#form").innerHTML = campo("*") + campo("a");
 }
 function codice(c) {
   const cls = VAL_OK.includes(c.val) && c.val ? "ok" : VAL_KO.includes(c.val) && c.val ? "ko" : "";
-  return `<span class="pn-cod ${SQ[c.sq]}"><b>${c.num}</b> ${esc(c.nome)} · ${esc(c.fond)}${c.extra ? ` <span class="x">${esc(c.extra)}</span>` : ""} <span class="v ${cls}">${esc(c.val)}</span></span>`;
+  return `<span class="pn-cod ${SQ[c.sq]}"><b>${esc(c.num)}</b> ${esc(c.nome)} · ${esc(c.fond)}${c.extra ? ` <span class="x">${esc(c.extra)}</span>` : ""} <span class="v ${cls}">${esc(c.val)}</span></span>`;
 }
 function corso(v) { $("#corso").innerHTML = (v.in_corso || []).map(codice).join("") || `<span class="small">—</span>`; }
 function scambi(v) {
@@ -189,7 +189,7 @@ function numeri(v) {
     const rotH = ["1", "6", "5", "4", "3", "2"].filter((r) => rot[r]).map((r) => `<tr><td>P${r}</td><td>${rot[r].fatti}</td><td>${rot[r].subiti}</td><td>${rot[r].fatti - rot[r].subiti > 0 ? "+" : ""}${rot[r].fatti - rot[r].subiti}</td></tr>`).join("");
     const gioc = (n.giocatori || []).map((g) => ({ ...g, x: g[S.numSet === "tot" ? "tot" : S.numSet] })).filter((g) => g.x && (g.x.punti || g.x.a_tot || g.x.r_tot || g.x.s_tot))
       .sort((a, b) => (b.x.punti || 0) - (a.x.punti || 0));
-    const gH = gioc.map((g) => `<tr><td>${g.num} ${esc(g.nome)}</td><td>${g.x.punti}</td><td>${g.x.a_pt}/${g.x.a_tot}<i>${pct(g.x.a_pt, g.x.a_tot)}</i></td><td>${g.x.r_tot ? `${pct(g.x.r_pos, g.x.r_tot)}<i>${g.x.r_tot}</i>` : "—"}</td><td>${g.x.s_pt}/${g.x.s_err}</td></tr>`).join("");
+    const gH = gioc.map((g) => `<tr><td>${esc(g.num)} ${esc(g.nome)}</td><td>${g.x.punti}</td><td>${g.x.a_pt}/${g.x.a_tot}<i>${pct(g.x.a_pt, g.x.a_tot)}</i></td><td>${g.x.r_tot ? `${pct(g.x.r_pos, g.x.r_tot)}<i>${g.x.r_tot}</i>` : "—"}</td><td>${g.x.s_pt}/${g.x.s_err}</td></tr>`).join("");
     return `<div class="pn-box ${SQ[t]}"><h4>${esc(v.squadre[t].nome)}</h4><div class="pn-kv">${kv.map(([k, x]) => `<span>${k}</span><b>${x ?? 0}</b>`).join("")}</div>
       ${rotH ? `<h3>Rotazioni (palleggiatore in)</h3><table class="pn-t"><tr><th>Rot.</th><th>Fatti</th><th>Subiti</th><th>Diff.</th></tr>${rotH}</table>` : ""}
       ${gH ? `<h3>Giocatori</h3><table class="pn-t"><tr><th>Giocatore</th><th>Pt</th><th>Attacco</th><th>Ric. pos</th><th>Ace/err</th></tr>${gH}</table>` : ""}</div>`;

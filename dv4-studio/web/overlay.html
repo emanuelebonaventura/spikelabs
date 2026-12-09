@@ -52,7 +52,7 @@
 <script>
 "use strict";
 const $ = (s) => document.querySelector(s);
-const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const QS = new URLSearchParams(location.search);
 if (QS.has("prova")) document.body.classList.add("prova");
 // da un altro PC si passa dal tunnel della Panchina: la chiave dell'indirizzo vale anche per i dati
@@ -82,7 +82,8 @@ function disegna(st) {
   const ordine = cfg.ordine === "lati" ? [st.sx, st.sx === "*" ? "a" : "*"] : ["*", "a"];
   const p = O.prec;
   $("#bug").innerHTML = ordine.map((t) => {
-    const col = (cfg.col || {})[t] || (t === "*" ? "#ffb870" : "#8ad7ff");
+    const rawCol = String((cfg.col || {})[t] || "").trim();
+    const col = /^#[0-9a-f]{3,8}$/i.test(rawCol) ? rawCol : (t === "*" ? "#ffb870" : "#8ad7ff");
     const cambiato = p && p.set === st.set && p.score[t] !== st.score[t];
     return `<div class="sq"><div class="nome"><span class="barra" style="background:${esc(col)}"></span>${esc(nome(st, t))}<span class="batte ${!st.finished && st.serving === t ? "on" : ""}"></span></div>`
       + `<div class="set">${st.setsWon[t]}</div><div class="pt ${cambiato ? "lampo" : ""}">${st.finished ? "" : st.score[t]}</div></div>`;

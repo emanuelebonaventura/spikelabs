@@ -165,8 +165,9 @@ class Partita:
                 self._after8.add((ra.set, ra.number))
             if ra.score:
                 prev[ra.set] = ra.score
+        self.cambio_campo = info.get("cambio_campo") is not False
         self.near_team = self._near_team_per_set()
-        if info.get("cambio_campo") is False:
+        if not self.cambio_campo:
             # amichevole senza cambi di campo (detto dall'utente): un solo voto su tutta la partita
             team = "*" if sum(self._side_score.values()) > 0 else "a"
             self.near_team = {s: team for s in self.near_team}

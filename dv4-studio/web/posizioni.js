@@ -467,7 +467,7 @@ function prossima(d) {
 }
 
 function guida() {
-  $("#dlg").innerHTML = `<div class="card"><h3>Comandi</h3><table class="small">
+  dialog(`<h3>Comandi</h3><table class="small">
     <tr><td><b>Invio</b></td><td>posizioni nell'istante del video (e salvataggio)</td></tr>
     <tr><td><b>Spazio</b></td><td>riproduci / pausa</td></tr>
     <tr><td><b>← →</b></td><td>indietro / avanti 0,1 s · con Shift 1 s</td></tr>
@@ -475,9 +475,8 @@ function guida() {
     <tr><td><b>R</b></td><td>riproduci lo spezzone dall'inizio</td></tr>
     <tr><td><b>Invio</b> sull'istante proposto</td><td>conferma della stima e azione seguente</td></tr>
     <tr><td><b>Clic su un pallino</b></td><td>assegnazione del giocatore (il libero insegna la tinta della maglia)</td></tr></table>
-    <div class="ps-r" style="margin-top:12px"><div class="grow"></div><button id="dlg-ok" class="primary">Chiudi</button></div></div>`;
-  $("#dlg").classList.remove("hidden");
-  $("#dlg-ok").onclick = () => $("#dlg").classList.add("hidden");
+    <div class="ps-r" style="margin-top:12px"><div class="grow"></div><button id="dlg-ok" class="primary">Chiudi</button></div>`);
+  $("#dlg-ok").onclick = chiudiDialog;
 }
 
 document.addEventListener("keydown", (e) => {

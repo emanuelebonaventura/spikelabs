@@ -92,11 +92,9 @@ document.addEventListener("keydown", (e) => {
   const nellElenco = document.activeElement === $("#codes");
   if (nellElenco && !e.ctrlKey && !e.shiftKey && !e.altKey && ["ArrowUp", "ArrowDown", "Home", "End"].includes(e.key)) {
     e.preventDefault();
-    const su = e.key === "ArrowUp" || e.key === "Home";
-    let i = e.key === "Home" ? -1 : e.key === "End" ? rows.length : R.selRow ?? rows.length;
-    const step = su ? -1 : 1;
+    const step = (e.key === "ArrowUp" || e.key === "End") ? -1 : 1;
+    let i = e.key === "Home" ? -1 : e.key === "End" ? rows.length : R.selRow ?? (step > 0 ? -1 : rows.length);
     do { i += step; } while (i >= 0 && i < rows.length && !navigabile(i));   // con una ricerca: solo i trovati
-    if (e.key === "Home" || e.key === "End") { if (i >= 0 && i < rows.length) selectRow(i); return; }
     if (i >= 0 && i < rows.length) selectRow(i);
     return;
   }

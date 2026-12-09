@@ -37,3 +37,4 @@ for (const [testo, vince, atteso] of casi) {
   console.log(giusto ? "OK " : "NO ", testo, "\n     noi:", noi.join(" "), giusto ? "" : "\n     att: " + atteso.join(" "));
 }
 console.log(`${ok}/${casi.length}`);
+process.exit(ok === casi.length ? 0 : 1);

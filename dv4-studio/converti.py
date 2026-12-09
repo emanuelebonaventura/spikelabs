@@ -152,14 +152,19 @@ def converti(st, path, out, mappa, adatta=True):
             continue
         campi = riga.split(";")
         cod = campi[0]
+        fond = cod[3] if len(cod) > 3 else ""
+        if fond not in ("A", "E"):
+            continue
         vecchio = cod[I_COMBO:I_COMBO + 2].replace("~", "").strip().upper()
         if not vecchio or vecchio not in mappa or not mappa[vecchio] or mappa[vecchio] == vecchio:
             continue
-        nuovo = mappa[vecchio]
+        if (fond == "E") != vecchio.startswith("K"):
+            continue
+        nuovo = mappa[vecchio][:2]
         c = list(cod)
         c[I_COMBO:I_COMBO + 2] = list(nuovo.ljust(2, "~"))
-        s = per_base.get(nuovo) if vecchio[0] == "K" else per_codice.get(nuovo)
-        if adatta and s and vecchio[0] != "K":
+        s = per_base.get(nuovo) if fond == "E" else per_codice.get(nuovo)
+        if adatta and s and fond == "A":
             if s.get("tipo") and c[I_TIPO] != s["tipo"]:
                 c[I_TIPO] = s["tipo"]
                 adattati += 1
@@ -167,7 +172,7 @@ def converti(st, path, out, mappa, adatta=True):
                 if c[I_PARTENZA] != str(s["zona"]):
                     c[I_PARTENZA] = str(s["zona"])
                     adattati += 1
-        campi[0] = "".join(c)
+        campi[0] = "".join(c).rstrip("~")
         righe[n] = ";".join(campi)
         cambi[vecchio] = cambi.get(vecchio, 0) + 1
         tocchi += 1
@@ -188,7 +193,9 @@ def converti(st, path, out, mappa, adatta=True):
         if n and not mappa.get(k):
             fuori.append({"codice": k, "usi": n})
 
-    with open(out, "w", encoding=ENC, errors="replace", newline="") as f:
+    tmp = out + ".tmp"
+    with open(tmp, "w", encoding=ENC, errors="replace", newline="") as f:
         f.write(testa + scout)
+    os.replace(tmp, out)
     return {"out": out, "nome": os.path.basename(out), "tocchi": tocchi, "adattati": adattati,
             "cambi": cambi, "non_convertiti": fuori}

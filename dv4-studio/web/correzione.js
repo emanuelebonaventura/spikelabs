@@ -1721,7 +1721,9 @@ function disegnaStriscia(it) {
   };
 }
 function aggiornaAB() {
-  const it = items()[C.cur], ab = momentiAB(it), el = $("#marca"), now = video.currentTime;
+  const el = $("#marca");
+  if (!el || !C.d) return;
+  const it = items()[C.cur], ab = momentiAB(it), now = video.currentTime;
   const lab = ab && now >= ab.f && now < ab.f + 1 ? "f" : ab && now >= ab.m && now < ab.m + 1 ? "m" : "";
   el.className = "cr-marca " + (lab || "hidden");
   el.textContent = lab === "f" ? "A · SCOUT" : lab === "m" ? "B · STIMA MOTORE" : "";
@@ -1738,13 +1740,15 @@ function guardaDa(t) {
 }
 video.addEventListener("timeupdate", () => {
   aggiornaAB();
-  $("#clock").textContent = fmtT(video.currentTime) + "." + String(Math.floor((video.currentTime % 1) * 10));
+  const clk = $("#clock");
+  if (clk) clk.textContent = fmtT(video.currentTime) + "." + String(Math.floor((video.currentTime % 1) * 10));
   if (C.clip && video.currentTime >= C.clip[1]) {
-    if ($("#v-loop").checked) video.currentTime = C.clip[0]; else { video.pause(); C.clip = null; }
+    const loop = $("#v-loop");
+    if (loop && loop.checked) video.currentTime = C.clip[0]; else { video.pause(); C.clip = null; }
   }
 });
-video.addEventListener("play", () => { $("#v-play").textContent = "❚❚"; });
-video.addEventListener("pause", () => { $("#v-play").textContent = "▶︎"; });
+video.addEventListener("play", () => { const b = $("#v-play"); if (b) b.textContent = "❚❚"; });
+video.addEventListener("pause", () => { const b = $("#v-play"); if (b) b.textContent = "▶︎"; });
 function vaiA(k, play) {
   const L = items();
   if (!L.length) { disegnaTutto(); return; }
@@ -1883,25 +1887,57 @@ function prepara() {
 }
 
 // ------------------------------------------------------------------ salvataggio
+Diario.contesto = () => ({
+  partita: C.d ? (C.d.path || "").split(/[\\/]/).pop() : "",
+  passo: C.pass, cur: C.cur, righe: C.righe ? C.righe.length : 0,
+  dirty: !!C.dirty, salva_in_volo: C._salvaInVolo || 0,
+  video_t: video && Number.isFinite(video.currentTime) ? +video.currentTime.toFixed(1) : null,
+});
 function aggiornaStato() {
   const el = $("#stato");
+  if (!el) return;
   el.textContent = C.dirty ? "● modifiche da salvare" : C.d && C.d.esiste ? "salvato" : "nessuna modifica";
   el.classList.toggle("dirty", C.dirty);
 }
-async function salva() {
+function salva() {
+  const p = (C.codaSalva || Promise.resolve()).then(() => _salvaOra());
+  C.codaSalva = p.catch(() => {});
+  return p;
+}
+async function _salvaOra() {
   clearTimeout(C.salvaT);
-  if (!C.d || !C.dirty) return;
+  if (!C.d || !C.dirty) return true;
   const d = C.d;
+  const t0 = performance.now();
+  C._salvaInVolo = (C._salvaInVolo || 0) + 1;
+  if (C._salvaInVolo > 1) Diario.evento("salvataggio-concorrente", { in_volo: C._salvaInVolo, file: (d.path || "").split(/[\\/]/).pop() }, true);
   const partita = { meta: d.meta, squadre: d.squadre, combinazioni: d.tab_combinazioni, chiamate: d.tab_chiamate, video: d.video, righe: C.righe, durate: d.durate };
+  let ok = false;
   try {
     C.dirty = false;
     await api("/api/correzione/salva", { path: d.path, partita, registro: C.reg });
     d.esiste = true;
+    ok = true;
     const cr = $("#dove .crea"); if (cr) cr.remove();
-  } catch (e) { C.dirty = true; toast("Salvataggio non riuscito: " + e.message, true); }
+    Diario.evento("salvataggio", { file: (d.path || "").split(/[\\/]/).pop(), durata_ms: Math.round(performance.now() - t0) });
+  } catch (e) {
+    C.dirty = true;
+    Diario.evento("salvataggio-errore", { file: (d.path || "").split(/[\\/]/).pop(), errore: String(e.message || e), durata_ms: Math.round(performance.now() - t0) }, true);
+    toast("Salvataggio non riuscito: " + e.message, true);
+  } finally {
+    C._salvaInVolo = Math.max(0, (C._salvaInVolo || 1) - 1);
+  }
   aggiornaStato();
+  return ok;
 }
-async function salvaSeServe() { if (C.dirty) await salva(); }
+async function salvaSeServe() { return C.dirty ? salva() : true; }
+window.primaDiUscire = async () => {
+  video.pause();
+  if (C.d && (C.dirty || C._salvaInVolo)) {
+    const ok = await salva();
+    if (!ok) throw new Error("salvataggio Post-scout non riuscito");
+  }
+};
 
 // ------------------------------------------------------------------ elenco delle partite
 async function elenco() {
@@ -1931,7 +1967,7 @@ $("#cr-cerca").oninput = disegnaLista;
 
 // ------------------------------------------------------------------ comandi
 $("#b-elenco").onclick = () => elenco();
-$("#b-salva").onclick = () => { C.dirty = true; salva().then(() => toast("Salvato")); };
+$("#b-salva").onclick = () => { C.dirty = true; salva().then((ok) => { if (ok) toast("Salvato"); }); };
 $("#b-prepara").onclick = () => prepara();
 $$("#passata button").forEach((b) => b.onclick = () => { C.pass = b.dataset.p; store.set("cr.passata", C.pass); C.cur = 0; disegnaTutto(); vaiA(primoDaFare(), true); $("#q").focus(); });
 $$("#squadra button").forEach((b) => b.onclick = () => { C.squadra = b.dataset.s; store.set("cr.squadra." + C.d.path, C.squadra); C.cur = 0; disegnaTutto(); vaiA(primoDaFare(), true); $("#q").focus(); });
@@ -1981,7 +2017,7 @@ $("#q").addEventListener("input", () => {
   const el = $("#q"), p = el.selectionStart;
   el.value = el.value.toUpperCase(); el.setSelectionRange(p, p);
   const q = leggiQuadro(el.value);
-  $("#q-msg").innerHTML = q.err.length ? `<span class="err">${esc(q.err.join(" "))}?</span>` : [q.comb && `combinazione ${q.comb}`, q.base && `base ${q.base}`, q.val && `valutazione ${q.val}`, q.est && EST[q.est], q.zp && `partenza ${q.zp}`, q.zona && `arrivo ${q.zona}${q.sub}`, q.num !== null && `giocatore ${q.num}`].filter(Boolean).join(" · ");
+  $("#q-msg").innerHTML = q.err.length ? `<span class="err">${esc(q.err.join(" "))}?</span>` : [q.comb && `combinazione ${esc(q.comb)}`, q.base && `base ${esc(q.base)}`, q.val && `valutazione ${esc(q.val)}`, q.est && esc(EST[q.est]), q.zp && `partenza ${esc(q.zp)}`, q.zona && `arrivo ${esc(q.zona)}${esc(q.sub)}`, q.num !== null && `giocatore ${esc(q.num)}`].filter(Boolean).join(" · ");
 });
 document.addEventListener("keydown", (e) => {
   if ($("#lavoro").classList.contains("hidden")) return;
@@ -1993,7 +2029,7 @@ document.addEventListener("keydown", (e) => {
   const inQ = document.activeElement === $("#q"), vuoto = !$("#q").value;
   if (document.activeElement && document.activeElement.tagName === "INPUT" && !inQ) return;
   if (document.activeElement && document.activeElement.tagName === "SELECT") return;
-  if (e.ctrlKey && (e.key === "s" || e.key === "S")) { e.preventDefault(); C.dirty = true; salva().then(() => toast("Salvato")); return; }
+  if (e.ctrlKey && (e.key === "s" || e.key === "S")) { e.preventDefault(); C.dirty = true; salva().then((ok) => { if (ok) toast("Salvato"); }); return; }
   if (e.key === "F12") { e.preventDefault(); if (e.shiftKey) usaMotore(); else f12(); return; }
   // F10 / F11 = timecode −1 / +1 s, come i tasti del video in Rilevazione (richiesta dell'utente 2026-10-25)
   if (e.key === "F10" || e.key === "F11") { e.preventDefault(); spostaT(e.key === "F10" ? -1 : 1); return; }
@@ -2026,7 +2062,7 @@ document.addEventListener("keydown", (e) => {
   if ((e.key === "g" || e.key === "G") && !e.ctrlKey && !e.altKey) { e.preventDefault(); cambiaGiocatore(e.shiftKey && C.pass === "A" ? "e" : "x"); return; }
   if (!inQ && e.key.length === 1) $("#q").focus();
 });
-window.addEventListener("beforeunload", (ev) => { if (C.dirty) { salva(); ev.preventDefault(); ev.returnValue = ""; } });
+window.addEventListener("beforeunload", (ev) => { if (C.dirty && !window._spikelabsUscita) { salva(); ev.preventDefault(); ev.returnValue = ""; } });
 
 async function avvio() {
   Tasti.carica();
