@@ -152,6 +152,31 @@ def impronta(path):
     return h.hexdigest()
 
 
+_TESTO = {".py", ".js", ".mjs", ".html", ".css", ".json", ".md", ".txt", ".ps1", ".bat", ".cmd",
+          ".kt", ".kts", ".xml", ".gradle", ".properties", ".pro", ".csv", ".svg", ".ini", ".cfg", ".toml", ".yml"}
+
+
+def uguale_a(path, x):
+    """Il file locale è quello della release (x = {"h", "n"})? Per i file di testo vale anche con l'altro fine
+    riga (CRLF/LF): git con core.autocrlf riscrive i sorgenti in CRLF e il contenuto resta lo stesso."""
+    if not os.path.isfile(path):
+        return False
+    n = os.path.getsize(path)
+    if n == x["n"] and impronta(path) == x["h"]:
+        return True
+    if os.path.splitext(path)[1].lower() not in _TESTO or n > SOGLIA_PESANTE or x["n"] > SOGLIA_PESANTE:
+        return False
+    with open(path, "rb") as f:
+        dati = f.read()
+    if b"\0" in dati:
+        return False
+    lf = dati.replace(b"\r\n", b"\n")
+    for v in (lf, lf.replace(b"\n", b"\r\n")):
+        if len(v) == x["n"] and hashlib.sha256(v).hexdigest() == x["h"]:
+            return True
+    return False
+
+
 def leggi_json(path, predef=None):
     try:
         with open(path, encoding="utf-8") as f:
@@ -828,7 +853,7 @@ def file_mancanti(inst, man):
         p = os.path.join(inst, *rel.split("/"))
         if rel.startswith("App telefono/") and not os.path.isfile(p):
             p = os.path.join(inst, "spikelabs-camera", os.path.basename(rel))
-        if not (os.path.isfile(p) and os.path.getsize(p) == x["n"]):
+        if not (os.path.isfile(p) and (os.path.getsize(p) == x["n"] or uguale_a(p, x))):
             out.append(rel)
     return out
 
@@ -914,11 +939,11 @@ def da_installare(inst, man, installato, cartella_file=None):
     copia, assenti, modello_locale = [], [], []
     for rel, x in man["file"].items():
         p = os.path.join(inst, *rel.split("/"))
-        if os.path.isfile(p) and os.path.getsize(p) == x["n"] and impronta(p) == x["h"]:
+        if uguale_a(p, x):
             continue
         if rel.startswith("App telefono/"):
             alt = os.path.join(inst, "spikelabs-camera", os.path.basename(rel))
-            if os.path.isfile(alt) and os.path.getsize(alt) == x["n"] and impronta(alt) == x["h"]:
+            if uguale_a(alt, x):
                 continue
         if _e_dati_sync(rel) and os.path.isfile(p):
             prec = installato.get("file", {}).get(rel, {})

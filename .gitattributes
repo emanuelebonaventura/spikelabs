@@ -1,0 +1,5 @@
+# Sorgenti sempre in LF anche sul disco: con core.autocrlf=true git li riscriveva in CRLF e il controllo
+# degli aggiornamenti (strumenti/distro.py) li vedeva diversi dalla release. I .bat restano in CRLF per cmd.exe.
+* text=auto eol=lf
+*.bat text eol=crlf
+*.cmd text eol=crlf
