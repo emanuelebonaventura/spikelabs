@@ -148,9 +148,61 @@ def valuta_firewall(fw):
             "programma": fw["programma"], "esiste": bool(fw.get("esiste"))}
 
 
-def rete_stato(ff=None):
-    """Lo stato si rilegge solo quando il pannello del telefono lo chiede: PowerShell impiega circa un secondo.
-    Con `ff` (ffmpeg in uso) anche le regole del firewall per quel programma (lettura senza privilegi)."""
+# Stato di rete e firewall: rete_telefono.ps1 impiega 2-4 s (fino a 8 s su un portatile in partita, CPU al 100%).
+# Il pannello lo chiede ogni 10 s: si risponde con l'ultima lettura e, se ha più di RETE_TTL secondi, se ne avvia
+# una nuova in un filo (una alla volta). Lettura diretta alla prima richiesta, con `forza` e per RETE_DOPO_CONFIGURA
+# secondi dopo una configurazione (la finestra di amministratore di Windows finisce quando vuole).
+RETE_TTL = 30
+RETE_DOPO_CONFIGURA = 30
+_rete = {"lock": threading.Lock(), "dati": {}, "quando": {}, "in_corso": set(), "diretta_fino": 0.0}
+
+
+def rete_stato(ff=None, forza=False):
+    """Stato della rete per il pannello del telefono (dalla cache, vedi RETE_TTL)."""
+    chiave = os.path.abspath(ff) if ff else ""
+    ora = time.monotonic()
+    with _rete["lock"]:
+        d = _rete["dati"].get(chiave)
+        if d is not None and not forza and ora >= _rete["diretta_fino"]:
+            if ora - _rete["quando"].get(chiave, 0.0) >= RETE_TTL and chiave not in _rete["in_corso"]:
+                _rete["in_corso"].add(chiave)
+                threading.Thread(target=_rete_sfondo, args=(ff, chiave), daemon=True).start()
+            return dict(d)
+    return dict(_rete_aggiorna(ff, chiave))
+
+
+def _rete_aggiorna(ff, chiave):
+    try:
+        d = _rete_leggi(ff)
+    except Exception:
+        with _rete["lock"]:
+            _rete["dati"].pop(chiave, None)      # la prossima richiesta rilegge e mostra l'errore
+            _rete["in_corso"].discard(chiave)
+        raise
+    with _rete["lock"]:
+        _rete["dati"][chiave] = d
+        _rete["quando"][chiave] = time.monotonic()
+        _rete["in_corso"].discard(chiave)
+    return d
+
+
+def _rete_sfondo(ff, chiave):
+    try:
+        _rete_aggiorna(ff, chiave)
+    except Exception:  # noqa: BLE001 — la richiesta successiva rilegge in diretta e riporta l'errore
+        pass
+
+
+def rete_cambiata():
+    """Dopo configura-rete / configura-firewall: letture dirette per RETE_DOPO_CONFIGURA secondi."""
+    with _rete["lock"]:
+        _rete["dati"].clear()
+        _rete["diretta_fino"] = time.monotonic() + RETE_DOPO_CONFIGURA
+
+
+def _rete_leggi(ff=None):
+    """rete_telefono.ps1 -Azione stato. Con `ff` (ffmpeg in uso) anche le regole del firewall per quel programma
+    (lettura senza privilegi)."""
     cmd = ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
            "-File", SCRIPT_RETE, "-Azione", "stato"]
     if ff:
@@ -172,7 +224,9 @@ def _come_admin(arg):
 
 
 def rete_configura(rimuovi=False):
-    return _come_admin("-Azione " + ("rimuovi" if rimuovi else "installa"))
+    ok = _come_admin("-Azione " + ("rimuovi" if rimuovi else "installa"))
+    rete_cambiata()
+    return ok
 
 
 def firewall_configura(ff):
@@ -180,7 +234,9 @@ def firewall_configura(ff):
     palestre), e regole di blocco dello stesso programma disattivate."""
     if not ff or not os.path.isfile(ff):
         return False
-    return _come_admin(f'-Azione firewall -Ffmpeg "{os.path.abspath(ff)}"')
+    ok = _come_admin(f'-Azione firewall -Ffmpeg "{os.path.abspath(ff)}"')
+    rete_cambiata()
+    return ok
 
 
 def adb_exe():

@@ -913,10 +913,12 @@ function baseSpeculare(a, stato) {
 }
 /* all'arrivo su un attacco al centro la base è già selezionata (l'utente 2026-11-01), segnata Automatica; Invio la
  * conferma, 4-6 la cambiano. Una base già presente nel file o confermata resta. */
+/* true se ha cambiato la partita (base automatica messa) */
 function baseAlCentro(a) {
-  if (C.pass !== "A" || C.passo !== 2 || !C.campi.base || !a || !a.e || !vuoleBase(a) || !attaccoAlCentro(a)) return;
-  if (regDi(a).base || /^K/.test(a.e.c.combo)) return;
-  if (baseSpeculare(a, "a")) { tabellePartita(); sporca(); }
+  if (C.pass !== "A" || C.passo !== 2 || !C.campi.base || !a || !a.e || !vuoleBase(a) || !attaccoAlCentro(a)) return false;
+  if (regDi(a).base || /^K/.test(a.e.c.combo)) return false;
+  if (baseSpeculare(a, "a")) { tabellePartita(); sporca(); return true; }
+  return false;
 }
 function applicaBase(a, code) {
   if (!a.e || !C.call.has(code)) return false;
@@ -1403,23 +1405,48 @@ function disegnaCampi() {
   if (C.filtro === "persi" && fp.classList.contains("hidden")) C.filtro = "tutti";
   $$("#filtro button, #f-momenti, #f-persi").forEach((b) => b.classList.toggle("on", b.dataset.f === C.filtro));
 }
+/* indici delle voci in elenco con il filtro scelto; quella aperta resta sempre */
+function visibiliElenco(L) {
+  return L.map((it, k) => k).filter((k) => C.filtro === "tutti" || (C.filtro === "persi" ? !!sospettoDi(L[k]) : C.filtro === "momenti" ? momentoAperto(L[k])
+    : C.filtro === "mancanti" ? !completo(L[k]) : automatico(L[k])) || k === C.cur);
+}
+function rigaElenco(L, k) {
+  const it = L[k];
+  const dots = campiDi(it).map((c) => `<i class="${({ f: "c", u: "c" })[fatto(it, c)] || fatto(it, c) || ""}" title="${TITOLO[c]}">${SIGLA[c]}</i>`).join("");
+  return `<div class="cr-it ${k === C.cur ? "cur" : ""}" data-k="${k}"><span class="n">${k + 1}</span><span class="sc">S${it.sc.set} ${it.sc.pt}</span>
+      <span class="cd ${it.x.c.team === "*" ? "home" : "away"}">${esc(codBreve(it.x.f[0]))}</span><span class="cr-dots">${dots}</span></div>`;
+}
 function disegnaElenco() {
   const L = items();
-  C.vis = L.map((it, k) => k).filter((k) => C.filtro === "tutti" || (C.filtro === "persi" ? !!sospettoDi(L[k]) : C.filtro === "momenti" ? momentoAperto(L[k])
-    : C.filtro === "mancanti" ? !completo(L[k]) : automatico(L[k])) || k === C.cur);
+  C.vis = visibiliElenco(L);
   // da completare: si contano quelli veri, non la riga aperta, che resta in elenco anche se è completa
   const nVis = C.filtro === "mancanti" ? `${L.filter((it) => !completo(it)).length} da completare su`
     : C.filtro === "persi" ? `${L.filter((it) => sospettoDi(it)).length} con un possibile attacco mancante su` : `${C.vis.length} su`;
   $("#n-elenco").textContent = `${nVis} ${L.length} ${C.pass === "A" ? "attacchi" : "battute"}${C.squadra === "tutte" ? "" : " · " + sq(C.squadra)}`;
-  $("#elenco").innerHTML = C.vis.map((k) => {
-    const it = L[k], r = regDi(it);
-    const dots = campiDi(it).map((c) => `<i class="${({ f: "c", u: "c" })[fatto(it, c)] || fatto(it, c) || ""}" title="${TITOLO[c]}">${SIGLA[c]}</i>`).join("");
-    return `<div class="cr-it ${k === C.cur ? "cur" : ""}" data-k="${k}"><span class="n">${k + 1}</span><span class="sc">S${it.sc.set} ${it.sc.pt}</span>
-      <span class="cd ${it.x.c.team === "*" ? "home" : "away"}">${esc(codBreve(it.x.f[0]))}</span><span class="cr-dots">${dots}</span></div>`;
-  }).join("");
-  $$("#elenco .cr-it").forEach((el) => el.onclick = () => { vaiA(Number(el.dataset.k), true); $("#q").focus(); });
+  $("#elenco").innerHTML = C.vis.map((k) => rigaElenco(L, k)).join("");
   const cur = $("#elenco .cur");
   if (cur) cur.scrollIntoView({ block: "nearest" });
+}
+/* clic su una voce dell'elenco: un solo ascoltatore sul contenitore (le righe si rifanno spesso) */
+$("#elenco").addEventListener("click", (e) => {
+  const el = e.target.closest(".cr-it");
+  if (!el || !$("#elenco").contains(el)) return;
+  vaiA(Number(el.dataset.k), true); $("#q").focus();
+});
+/* navigazione (↑/↓, clic, Invio dopo la conferma): con le stesse voci visibili l'elenco non si ricostruisce, si rifanno
+ * la riga di prima e quella aperta; riepilogo, campi e passi non dipendono dalla voce aperta */
+function spostaCur(prima) {
+  const L = items(), vis = visibiliElenco(L);
+  if (vis.length !== C.vis.length || vis.some((k, i) => k !== C.vis[i])) disegnaElenco();
+  else {
+    for (const k of new Set([prima, C.cur])) {
+      const el = $(`#elenco .cr-it[data-k="${k}"]`);
+      if (el && L[k]) el.outerHTML = rigaElenco(L, k);
+    }
+    const cur = $("#elenco .cur");
+    if (cur) cur.scrollIntoView({ block: "nearest" });
+  }
+  disegnaAzione(); disegnaCampo();
 }
 function chipStato(v) { return v === "c" ? `<span class="st c">Confermato</span>` : v === "a" ? `<span class="st a">Automatico</span>` : v === "f" ? `<span class="st c">Da scout</span>` : v === "u" ? `<span class="st c">Scout = stima motore</span>` : `<span class="st">Da completare</span>`; }
 function disegnaAzione() {
@@ -1752,10 +1779,12 @@ video.addEventListener("pause", () => { const b = $("#v-play"); if (b) b.textCon
 function vaiA(k, play) {
   const L = items();
   if (!L.length) { disegnaTutto(); return; }
+  const prima = C.cur;
   C.cur = Math.max(0, Math.min(L.length - 1, k));
   $("#q").value = ""; $("#q-msg").textContent = "";
-  baseAlCentro(L[C.cur]);
-  disegnaTutto();
+  // tutti i chiamanti che cambiano la partita ridisegnano prima; qui tutto solo se la base automatica la cambia
+  if (baseAlCentro(L[C.cur])) disegnaTutto();
+  else spostaCur(prima);
   if (play) suona();
 }
 function muovi(d) {

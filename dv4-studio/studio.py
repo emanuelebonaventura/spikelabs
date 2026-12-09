@@ -11,6 +11,8 @@ Regole (vedi CLAUDE.md):
     mantenendo i tempi originali (-fps_mode passthrough), in cache/video/.
 """
 import argparse
+import contextlib
+import functools
 import datetime
 import hashlib
 import json
@@ -72,7 +74,37 @@ _lock = threading.Lock()
 
 
 # --------------------------------------------------------------------- partite
+# Un elenco Partite chiamava load_partite() ~32 volte (partite.json letto e risolto ogni volta, ~900 controlli su
+# disco). Dentro `with partite_condivise():` (elenchi in sola lettura: home_list, motore_elenco) il thread legge e
+# risolve una volta sola e condivide lo stesso dizionario; fuori, ogni chiamata rilegge come sempre (chi modifica
+# il risultato non tocca quello degli altri).
+_partite_tl = threading.local()
+
+
+@contextlib.contextmanager
+def partite_condivise():
+    fuori = getattr(_partite_tl, "dati", None) is None
+    if fuori:
+        _partite_tl.dati = False                             # si legge alla prima chiamata
+    try:
+        yield
+    finally:
+        if fuori:
+            _partite_tl.dati = None
+
+
+def con_partite_condivise(f):
+    @functools.wraps(f)
+    def g(*a, **k):
+        with partite_condivise():
+            return f(*a, **k)
+    return g
+
+
 def load_partite():
+    memo = getattr(_partite_tl, "dati", None)
+    if memo:
+        return memo
     with open(PARTITE_JSON, encoding="utf-8") as f:
         data = json.load(f)
     out = {}
@@ -80,6 +112,8 @@ def load_partite():
         if name.startswith("_") or not isinstance(info, dict):
             continue
         out[name] = percorsi.risolvi(info, DATI)            # video per nome e calibrazione su questo PC
+    if memo is False:
+        _partite_tl.dati = out
     return out
 
 
@@ -839,6 +873,7 @@ def _sets_di(dvw):
         return []
 
 
+@con_partite_condivise
 def motore_elenco():
     """Tutte le partite del motore (dati/partite.json): stagione o addestramento, stato di calibrazione, analisi,
     sincronizzazione e ruolo nell'addestramento, con il modello in uso."""
@@ -1121,8 +1156,26 @@ CONDIVISIONE = condivisione.Condivisione({
     "stagioni": stagioni.elenco, "partite": _cond_partite, "radice": _cond_radice, "video": _cond_video})
 
 
-def _cond_firewall():
+# PowerShell impiega 0,7-3 s: la risposta vale COND_FW_TTL secondi; dopo "Consenti nel firewall" si rilegge
+# sempre per COND_FW_DOPO secondi (la finestra di amministratore di Windows finisce quando vuole)
+COND_FW_TTL = 60
+COND_FW_DOPO = 30
+_cond_fw = {"v": None, "quando": None, "diretta_fino": 0.0}
+
+
+def _cond_firewall(forza=False):
     """Regola in entrata TCP 8790 presente e attiva (None se non si riesce a leggere)."""
+    ora = time.monotonic()
+    c = _cond_fw
+    if (not forza and ora >= c["diretta_fino"] and c["quando"] is not None and ora - c["quando"] < COND_FW_TTL):
+        return c["v"]
+    v = _cond_firewall_leggi()
+    if v is not None:
+        c["v"], c["quando"] = v, time.monotonic()
+    return v
+
+
+def _cond_firewall_leggi():
     cmd = (f"(Get-NetFirewallRule -DisplayName '{condivisione.REGOLA_FW}' -ErrorAction SilentlyContinue"
            " | Where-Object { $_.Enabled -eq 'True' } | Measure-Object).Count")
     try:
@@ -1135,6 +1188,8 @@ def _cond_firewall():
 
 def _cond_firewall_configura():
     import ctypes
+    _cond_fw["quando"] = None
+    _cond_fw["diretta_fino"] = time.monotonic() + COND_FW_DOPO
     cmd = (f"Remove-NetFirewallRule -DisplayName '{condivisione.REGOLA_FW}' -ErrorAction SilentlyContinue; "
            f"New-NetFirewallRule -DisplayName '{condivisione.REGOLA_FW}' -Direction Inbound -Protocol TCP "
            f"-LocalPort {condivisione.PORTA} -Action Allow -Profile Any -RemoteAddress LocalSubnet")
@@ -1399,8 +1454,18 @@ def scegli(tipo, iniziale=""):
 
 
 # ------------------------------------------------------------------ schermata iniziale (elenco partite)
-def info_dvw(path):
-    """Riepilogo di un .dvw per l'elenco: data, squadre, set, punteggi, competizione, video, sincronizzazione."""
+# parte di info_dvw che dipende solo dal .dvw: per (percorso, data in ns, dimensione)
+_info_cache = {}
+_info_lock = threading.Lock()
+
+
+def _info_dvw_file(path):
+    st = os.stat(path)
+    chiave = (os.path.normcase(os.path.abspath(path)), st.st_mtime_ns, st.st_size)
+    with _info_lock:
+        x = _info_cache.get(chiave[0])
+        if x and x[0] == chiave:
+            return x[1]
     with open(path, encoding="cp1252", errors="replace") as f:
         txt = f.read()
     head, _, scout = txt.partition("[3SCOUT]")
@@ -1420,17 +1485,29 @@ def info_dvw(path):
             sets.append(f[4].strip().replace(" ", ""))
     righe = [l for l in scout.splitlines() if l.strip()]
     codici = sum(1 for l in righe if len(l) > 3 and l[0] in "*a" and l[1:3].isdigit())
-    vp = percorsi.trova_video(next((l.split("=", 1)[1].strip() for l in sec.get("3VIDEO", []) if "=" in l), ""))
+    tempi = sum(1 for l in righe if len(l.split(";")) > 12 and l.split(";")[12].strip() and l[0] in "*a" and l[1:3].isdigit())
+    x = {"data": m[0] if m else "", "ora": m[1] if len(m) > 1 else "",
+         "annata": m[2] if len(m) > 2 else "", "competizione": m[3] if len(m) > 3 else "", "fase": m[4] if len(m) > 4 else "",
+         "giornata": m[6] if len(m) > 6 else "",
+         "casa": teams[0][1] if teams else "", "ospite": teams[1][1] if len(teams) > 1 else "",
+         "set_casa": teams[0][2] if teams and len(teams[0]) > 2 else "", "set_ospite": teams[1][2] if len(teams) > 1 and len(teams[1]) > 2 else "",
+         "parziali": sets, "codici": codici, "con_tempo": tempi,
+         "camera": next((l.split("=", 1)[1].strip() for l in sec.get("3VIDEO", []) if "=" in l), "")}
+    with _info_lock:
+        _info_cache[chiave[0]] = (chiave, x)
+    return x
+
+
+def info_dvw(path):
+    """Riepilogo di un .dvw per l'elenco: data, squadre, set, punteggi, competizione, video, sincronizzazione.
+    Quello che sta nel .dvw viene da _info_dvw_file (cache); video, sync, corretto e tracker si guardano ogni volta."""
+    x = dict(_info_dvw_file(path))
+    x["parziali"] = list(x["parziali"])
+    vp = percorsi.trova_video(x.pop("camera"))
     sp = sync_path(path)
     rev = read_json(side_files(sp)[1], {}) if os.path.exists(sp) else {}
     stime = read_json(side_files(sp)[0], {}).get("righe", {}) if os.path.exists(sp) else {}
-    tempi = sum(1 for l in righe if len(l.split(";")) > 12 and l.split(";")[12].strip() and l[0] in "*a" and l[1:3].isdigit())
-    return {"path": path, "file": os.path.basename(path), "data": m[0] if m else "", "ora": m[1] if len(m) > 1 else "",
-            "annata": m[2] if len(m) > 2 else "", "competizione": m[3] if len(m) > 3 else "", "fase": m[4] if len(m) > 4 else "",
-            "giornata": m[6] if len(m) > 6 else "",
-            "casa": teams[0][1] if teams else "", "ospite": teams[1][1] if len(teams) > 1 else "",
-            "set_casa": teams[0][2] if teams and len(teams[0]) > 2 else "", "set_ospite": teams[1][2] if len(teams) > 1 and len(teams[1]) > 2 else "",
-            "parziali": sets, "codici": codici, "con_tempo": tempi,
+    return {"path": path, "file": os.path.basename(path), **x,
             "video": vp, "video_ok": bool(vp) and os.path.exists(vp),
             "sync": sp if os.path.exists(sp) and os.path.normcase(sp) != os.path.normcase(path) else "",
             "controllate": sum(1 for v in rev.values() if v == "ok"), "stimate": len(stime),
@@ -1487,6 +1564,7 @@ def segna_completata(p, completata):
     return d
 
 
+@con_partite_condivise
 def home_list(stagione):
     out = []
     d = os.path.join(stagioni.path_of(stagione), "scout")
@@ -2228,7 +2306,9 @@ def panchina_vista(p):
         dist[a["squadra"]].append({"rot": a.get("rotazione") or "", "cat": _categoria(a), "z": {"1": "9", "6": "8", "5": "7"}.get(z, z),
                                    "fase": a.get("fase_att") or "",
                                    "ric": a.get("ricezione") or "", "val": a.get("valutazione") or "", "set": a["set"]})
-    vista = {"squadre": squadre, "stato": {k: st.get(k) for k in ("set", "score", "setsWon", "serving", "finished", "subs", "timeouts")},
+    # squadra di riferimento (Preferenze → Generale, predefinita come in comune.js): il tablet la usa in miaSquadra()
+    mia = preferenze_leggi().get("mia.squadra")
+    vista = {"squadre": squadre, "mia_squadra": "Aquila" if mia is None else str(mia), "stato":{k: st.get(k) for k in ("set", "score", "setsWon", "serving", "finished", "subs", "timeouts")},
              "parziali": p.get("parziali", []), "formazioni": form, "in_corso": in_corso, "scambi": ultimi,
              "numeri": {t: {"squadra": tab["squadra"].get(t, {}), "fasi": tab["fasi"].get(t, {}), "rotazioni": tab["rotazioni"].get(t, {}),
                             "giocatori": [{"num": g["numero"], "nome": g["nome"], "tot": g.get("tot", {}), **{k: g.get(k) for k in [str(x) for x in tab["set"]]}}
@@ -3040,7 +3120,7 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/condivisione":
                 st = CONDIVISIONE.stato()
                 if q.get("fw"):
-                    st["firewall"] = _cond_firewall()
+                    st["firewall"] = _cond_firewall(bool(q.get("forza")))
                 return self._json(st)
             if u.path == "/api/home":
                 return self._json(home_list(q.get("stagione", "")))
@@ -3227,7 +3307,7 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/telefono/anteprima.mjpg":
                 return self._mjpeg(lambda: telefono.TELEFONO.fotogramma)
             if u.path == "/api/telefono/rete":
-                return self._json(telefono.rete_stato(ffmpeg()))
+                return self._json(telefono.rete_stato(ffmpeg(), forza=bool(q.get("forza"))))
             if u.path == "/api/telefono":
                 st = telefono.TELEFONO.stato()
                 if q.get("log"):

@@ -8,7 +8,7 @@ File: `scout.html`, `scout.js` (pagina, stato `R`, video, dialoghi), `scout-edit
 - `?incorporato=1&riga=&t=` (dal Post-scout, `R.incorporato`): `body.incorporato` nasconde barra, selettore di file e Chiudi partita; non scrive `scout.ultima`, `partita.attiva` né `scout.sessione`; `posizionaIncorporata()` mette il video a `t` (`R.tRipresa`), seleziona la riga senza spostare il video e la ricentra (300/900/2000 ms, l'elenco si impagina dopo), fuoco sull'elenco codici.
 - Sessione `scout.sessione` (scritta su `pagehide`/pagina nascosta): posizione video, testo e timecode del quadro, battuta proposta, azione in corso, testo dell'annulla. Ripresa solo se il file ha lo stesso numero di righe (`salvaSessione` / `riprendiSessione`).
 - Clic sulla barra con modifiche non salvate = salva e poi naviga (intercetta `#nav a[href]`); `window.primaDiUscire` per ⏻.
-- Salvataggi in fila (`salva()` → `salvaOra()`, `R.codaSalva`). Ogni salvataggio passa da `componi(base=path)` e da `propaga.py`.
+- Salvataggi in fila (`salva()` → `salvaOra()`, `R.codaSalva`). Chi modifica la partita chiama `render()` e poi `salva()`; `salvaOra()` aggiorna solo `#save-state` ("salvato" o, se nel frattempo è cambiato altro, "da salvare"), senza ridisegnare. Ogni salvataggio passa da `componi(base=path)` e da `propaga.py`.
 - Versione aperta (Scout / File corretto) dal `selettoreFile` nella barra; aprendo il corretto avviso che le modifiche vanno in quel file (il registro del Post-scout segue gli attacchi inseriti o tolti: vedi post-scout.md).
 
 ## Motore (`ScoutEngine`)
@@ -41,6 +41,7 @@ File: `scout.html`, `scout.js` (pagina, stato `R`, video, dialoghi), `scout-edit
 
 ## Elenco codici (`renderCodes`)
 - Tutta la partita, `content-visibility: auto` sulle righe; posizione del codice selezionato preservata (`fissaRiga()`), `portaInVista(el, sempre)` (fascia 20-80%), `evidenzia(k)` centra e lampeggia. Nuove righe → selezione tolta e fondo.
+- `firmaCodici()` (campi di tutte le righe, `R.selRow`, `R.nRighe`, ⓘ, `R.vistaPartita`, ricerca/regole/avanzata, rose): uguale a `R.firmaCodici` = l'elenco non si ricostruisce (solo il fondo se nessuna selezione). Durante lo scambio i codici vanno nel quadro, quindi `render()` a ogni codice non tocca l'elenco. Chi cambia l'elenco a mano (`asgRiga`, muro inserito) lascia la firma vecchia: il `renderCodes()` successivo ricostruisce.
 - Colonne: codice · comb · zone · giocatore · tempo; ⓘ aggiunge est, fase, pall (`scout.codiciInfo`). Fasce per punto (colore squadra), scambi a sfondo alternato.
 - Frecce, Inizio/Fine, Invio = modifica, Canc = togli (conferma nella pagina), Esc = quadro.
 - Errori in rosso (`anomalia(r)`, `erroriSequenza(rows)`): giocatore non in rosa / non in campo, muro o attacco da prima linea di seconda linea o libero, battuta non da P1, sequenze S/R, A/ senza B#, punteggio, punto alla squadra sbagliata, alzata prima di PR. Giocatori 00 in arancione (`z00`). "N da assegnare (00)" porta al primo.

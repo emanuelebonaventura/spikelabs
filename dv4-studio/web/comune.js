@@ -1387,9 +1387,9 @@ async function pannelloTelefono(el, onStato) {
     disegna(await api("/api/telefono", { azione: "imposta", nuova_chiave: true }));
   };
   // Tethering USB: Internet deve restare sul Wi-Fi, se no Panchina e overlay remoto si interrompono
-  const prioRete = async () => {
+  const prioRete = async (forza = false) => {
     if (!document.body.contains(el)) return;
-    const r = await fetch("/api/telefono/rete", { cache: "no-store" }).then((x) => x.json()).catch(() => null);
+    const r = await fetch("/api/telefono/rete" + (forza ? "?forza=1" : ""), { cache: "no-store" }).then((x) => x.json()).catch(() => null);
     const box = $("#tel-prio", el);
     if (!r || r.errore) { metti($("#tel-fw", el), ""); return metti(box, ""); }
     firewall(r.firewall);
@@ -1438,11 +1438,20 @@ async function pannelloTelefono(el, onStato) {
       setTimeout(prioRete, 4000);
     };
   };
+  /* si interroga il server solo con il pannello visibile: chiusa la finestra della registrazione il pannello resta
+   * nella pagina nascosto (#dlg con hidden), e prima continuava a chiedere lo stato di rete per tutta la partita */
+  const inVista = () => el.getClientRects().length > 0;
+  let eraNascosto = false;
   prioRete();
-  const tPrio = setInterval(() => (document.body.contains(el) ? prioRete() : clearInterval(tPrio)), 10000);
+  const tPrio = setInterval(() => {
+    if (!document.body.contains(el)) return clearInterval(tPrio);
+    if (!inVista()) { eraNascosto = true; return; }
+    prioRete(eraNascosto); eraNascosto = false;          // di nuovo visibile: lettura fresca
+  }, 10000);
   await disegna(await api("/api/telefono", { azione: "attiva" }));
   const t = setInterval(async () => {
     if (!document.body.contains(el)) return clearInterval(t);
+    if (!inVista()) return;
     disegna(await api("/api/telefono").catch(() => null));
   }, 1000);
 }

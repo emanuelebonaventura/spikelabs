@@ -42,6 +42,13 @@ HOST_TUNNEL = re.compile(r"^[a-z0-9-]+\.trycloudflare\.com$")
 API_TUNNEL_RAPIDO = "https://api.trycloudflare.com/tunnel"
 CREDENZIALI_RIFIUTATE = re.compile(r"(?i)unauthorized|tunnel not found|invalid tunnel secret|tunnel.*(deleted|does not exist)")
 RIAPERTURA_ATTESE = (2, 5, 10, 20, 30)   # s fra un'uscita di cloudflared e la riapertura, poi resta 30
+# cloudflared acceso ma indirizzo che non risponde dall'esterno: riavvio automatico (stesse credenziali, stesso
+# indirizzo) dopo AUTORIAVVIO_FALLITI controlli falliti di fila, al massimo AUTORIAVVIO_MAX volte in
+# AUTORIAVVIO_FINESTRA secondi e mai a meno di AUTORIAVVIO_INTERVALLO secondi dal precedente
+AUTORIAVVIO_FALLITI = 3
+AUTORIAVVIO_MAX = 3
+AUTORIAVVIO_FINESTRA = 1800
+AUTORIAVVIO_INTERVALLO = 120
 HLS_FILE = re.compile(r"^live([0-9a-f]{6}_)?(\d{0,6})\.(m3u8|ts)$")
 
 
@@ -108,7 +115,14 @@ class Panchina:
         self.cattura = cattura            # video.Cattura: per il flusso HLS della registrazione dal vivo
         self.calcola = calcola            # payload della Rilevazione → vista (dizionario) e tabellino
         self.lock = threading.Lock()
+        self._ciclo = threading.Lock()    # avvia() e ferma() uno alla volta
+        self.porta = PORTA
         self.server = None
+        self._chiusura = None             # filo che chiude il server fermato (la porta si libera alla fine)
+        self._calc_stop = None            # Event del calcolatore della sessione in corso
+        self._calc_lock = threading.Lock()   # un calcolo alla volta (scrive cache/panchina/live.dvw)
+        self._autoriavvii = deque()       # istanti (monotonic) dei riavvii automatici del tunnel
+        self._autoriavvio_limite = False
         self.pin = ""
         self.qualita = 720
         self.lan = False                  # True = ascolta anche sulla rete locale (0.0.0.0) con lo stesso PIN
@@ -148,36 +162,42 @@ class Panchina:
             raise ValueError("il PIN deve avere da 4 a 8 cifre")
         q = _qualita_valida(qualita)
         lan = bool(lan)
-        vecchio_srv = None
-        with self.lock:
-            cambiato = pin != self.pin
-            cambia_bind = (self.server is not None) and (lan != self.lan)
-            self.pin, self.qualita, self.lan = pin, q, lan
-            self.tunnel_exe = cloudflared or self.tunnel_exe
-            if cambiato:
-                self.sessioni.clear()
-            self.errori.clear()
-            if cambia_bind:
-                vecchio_srv, self.server = self.server, None
-        if vecchio_srv is not None:
-            try:
-                vecchio_srv.shutdown()
-                vecchio_srv.server_close()
-            except OSError:
-                pass
-        os.makedirs(self.dir, exist_ok=True)
-        if self.server is None:
-            host = "0.0.0.0" if lan else "127.0.0.1"
-            srv = _HTTPServer((host, PORTA), self._handler())
-            self.server = srv
-            threading.Thread(target=srv.serve_forever, daemon=True).start()
-            if not cambia_bind:
-                threading.Thread(target=self._calcolatore, daemon=True).start()
-                self.avviata = time.time()
-        # il video dal vivo: la prossima registrazione (o quella che parte adesso) scrive anche l'HLS
-        self.cattura.hls = {"dir": self.hls_dir, "altezza": self.qualita}
-        if (self.tunnel is None or self.tunnel.poll() is not None) and not self._apertura:
-            self._tunnel(cloudflared)
+        with self._ciclo:
+            vecchio_srv = None
+            with self.lock:
+                cambiato = pin != self.pin
+                cambia_bind = (self.server is not None) and (lan != self.lan)
+                self.pin, self.qualita, self.lan = pin, q, lan
+                self.tunnel_exe = cloudflared or self.tunnel_exe
+                if cambiato:
+                    self.sessioni.clear()
+                self.errori.clear()
+                if cambia_bind:
+                    vecchio_srv, self.server = self.server, None
+            if vecchio_srv is not None:
+                try:
+                    vecchio_srv.shutdown()
+                    vecchio_srv.server_close()
+                except OSError:
+                    pass
+            os.makedirs(self.dir, exist_ok=True)
+            if self.server is None:
+                ch = self._chiusura                 # Ferma appena premuto: su Windows la porta è esclusiva
+                if ch is not None:
+                    ch.join(timeout=5)
+                host = "0.0.0.0" if lan else "127.0.0.1"
+                srv = _HTTPServer((host, self.porta), self._handler())
+                self.server = srv
+                threading.Thread(target=srv.serve_forever, daemon=True).start()
+                if self._calc_stop is None or self._calc_stop.is_set():
+                    stop = self._calc_stop = threading.Event()
+                    threading.Thread(target=self._calcolatore, args=(stop,), name="panchina-calcolatore", daemon=True).start()
+                if not cambia_bind:
+                    self.avviata = time.time()
+            # il video dal vivo: la prossima registrazione (o quella che parte adesso) scrive anche l'HLS
+            self.cattura.hls = {"dir": self.hls_dir, "altezza": self.qualita}
+            if (self.tunnel is None or self.tunnel.poll() is not None) and not self._apertura:
+                self._tunnel(cloudflared)
         return self.stato()
 
     def dir_video(self):
@@ -192,9 +212,10 @@ class Panchina:
             return d
         return self.hls_dir
 
-    def riavvia_tunnel(self, cloudflared="", nuovo=False):
+    def riavvia_tunnel(self, cloudflared="", nuovo=False, auto=False):
         """Riavvia solo cloudflared mantenendo acceso il server locale e i dati della partita.
-        L'indirizzo resta lo stesso; nuovo=True scarta le credenziali e ne chiede uno nuovo."""
+        L'indirizzo resta lo stesso; nuovo=True scarta le credenziali e ne chiede uno nuovo.
+        auto=True: chiamato dal controllo di salute (l'evento nel diario lo scrive lui)."""
         with self.lock:
             if self.server is None or self._apertura:
                 return self.stato()
@@ -222,31 +243,44 @@ class Panchina:
                     tun.kill()
                 except Exception:
                     pass
-        _diario("panchina-tunnel-riavvio")
+        if not auto:
+            _diario("panchina-tunnel-riavvio")
         self._tunnel(exe)
         return self.stato()
 
     def ferma(self):
-        with self.lock:
-            srv, tun = self.server, self.tunnel
-            self.server, self.tunnel, self.url, self.tunnel_stato = None, None, "", ""
-            self.tunnel_conn, self.tunnel_errore = 0, ""
-            self.ping_ok, self.ping_ms, self.ping_falliti, self.ping_quando = None, None, 0, 0.0
-            self.sessioni.clear()
-            self.uscite, self.pubblicato = 0, False   # le credenziali restano: al prossimo Avvia stesso indirizzo
-        self._salute_stop.set()
-        self.cattura.hls = None
-        if tun is not None and tun.poll() is None:
-            tun.terminate()
-            try:
-                tun.wait(timeout=3)
-            except Exception:
+        with self._ciclo:
+            with self.lock:
+                srv, tun = self.server, self.tunnel
+                self.server, self.tunnel, self.url, self.tunnel_stato = None, None, "", ""
+                self.tunnel_conn, self.tunnel_errore = 0, ""
+                self.ping_ok, self.ping_ms, self.ping_falliti, self.ping_quando = None, None, 0, 0.0
+                self.sessioni.clear()
+                self.uscite, self.pubblicato = 0, False   # le credenziali restano: al prossimo Avvia stesso indirizzo
+                self._autoriavvii.clear()
+                self._autoriavvio_limite = False
+                if self._calc_stop is not None:
+                    self._calc_stop.set()
+            self._salute_stop.set()
+            self.cattura.hls = None
+            if tun is not None and tun.poll() is None:
+                tun.terminate()
                 try:
-                    tun.kill()
+                    tun.wait(timeout=3)
                 except Exception:
-                    pass
-        if srv is not None:
-            threading.Thread(target=lambda: (srv.shutdown(), srv.server_close()), daemon=True).start()
+                    try:
+                        tun.kill()
+                    except Exception:
+                        pass
+            if srv is not None:
+                def chiudi():
+                    try:
+                        srv.shutdown()
+                        srv.server_close()
+                    except OSError:
+                        pass
+                self._chiusura = threading.Thread(target=chiudi, daemon=True)
+                self._chiusura.start()
         return self.stato()
 
     def _leggi_chiave(self):
@@ -272,14 +306,16 @@ class Panchina:
     def stato(self):
         cat = self.cattura.stato()
         ora = time.time()
+        # indirizzi della rete locale letti fuori dal lock: i fili HTTP della Panchina non aspettano la rete
+        ips = _indirizzi_lan() if (self.server is not None and self.lan) else []
         with self.lock:
             attiva = self.server is not None
             lan = self.lan
             res = {
                 "attiva": attiva, "pin": self.pin, "qualita": self.qualita, "lan": lan,
                 # l'indirizzo (e il QR) solo quando risponde: un tablet che lo apre prima si ricorda "non esiste"
-                "url": self.url if self.pubblicato else "", "locale": f"http://127.0.0.1:{PORTA}",
-                "lan_urls": [f"http://{ip}:{PORTA}" for ip in _indirizzi_lan()] if (attiva and lan) else [],
+                "url": self.url if self.pubblicato else "", "locale": f"http://127.0.0.1:{self.porta}",
+                "lan_urls": [f"http://{ip}:{self.porta}" for ip in ips] if (attiva and lan) else [],
                 "tunnel": self.tunnel_stato, "tunnel_conn": self.tunnel_conn,
                 "tunnel_errore": self.tunnel_errore, "protocollo": "http2",
                 "ping_ok": self.ping_ok, "ping_ms": self.ping_ms,
@@ -300,24 +336,32 @@ class Panchina:
         self.ricalcola.set()
 
     # ------------------------------------------------------------ calcolo della vista
-    def _calcolatore(self):
-        while self.server is not None:
-            if not self.ricalcola.wait(timeout=2):
+    def _calcolatore(self, stop):
+        """Un filo per sessione della Panchina (stop = Event di quella sessione, messo da ferma()); i calcoli vanno
+        comunque uno alla volta (_calc_lock), perché scrivono tutti cache/panchina/live.dvw."""
+        while not stop.is_set():
+            if not self.ricalcola.wait(timeout=1.0):
                 continue
+            if stop.is_set():
+                return
             self.ricalcola.clear()
             with self.lock:
                 p = self.payload
             if not p:
                 continue
-            try:
-                vista, tab = self.calcola(p)
-            except Exception as e:                       # noqa: BLE001 — la panchina non deve cadere
-                vista, tab = {"errore": str(e)}, None
-            with self.lock:
-                self.versione += 1
-                vista["versione"] = self.versione
-                self.vista, self.tabellino = vista, tab
-            time.sleep(1.0)
+            with self._calc_lock:
+                if stop.is_set():
+                    self.ricalcola.set()                # lo prende il calcolatore della sessione nuova
+                    return
+                try:
+                    vista, tab = self.calcola(p)
+                except Exception as e:                   # noqa: BLE001 — la panchina non deve cadere
+                    vista, tab = {"errore": str(e)}, None
+                with self.lock:
+                    self.versione += 1
+                    vista["versione"] = self.versione
+                    self.vista, self.tabellino = vista, tab
+            stop.wait(1.0)
 
     # ------------------------------------------------------------ tunnel e controllo reale
     def _tunnel(self, exe):
@@ -427,7 +471,7 @@ class Panchina:
                 self.ping_quando = 0.0
                 stop_ev = self._salute_stop
                 # --protocol http2: usa TCP 443 invece di QUIC/UDP 7844, molto più stabile su hotspot 4G/5G e Wi-Fi da palestra
-                cmd = [exe, "tunnel", "--no-autoupdate", "--protocol", "http2", "--url", f"http://127.0.0.1:{PORTA}"]
+                cmd = [exe, "tunnel", "--no-autoupdate", "--protocol", "http2", "--url", f"http://127.0.0.1:{self.porta}"]
                 if rap:
                     cmd += ["--credentials-file", rap["file"], "run", rap["id"]]
                 p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
@@ -519,7 +563,7 @@ class Panchina:
         while not stop_ev.is_set() and self.tunnel is p and p.poll() is None:
             t0 = time.monotonic()
             ok, ms, err = _ping_tunnel(url)
-            log_ev, attesa = None, 15.0
+            log_ev, attesa, auto, falliti = None, 15.0, None, 0
             with self.lock:
                 if self.tunnel is not p:
                     return
@@ -544,14 +588,42 @@ class Panchina:
                     self.tunnel_stato = "riconnessione" if self.ping_falliti == 1 else "non raggiungibile"
                     if self.ping_falliti == 2:
                         log_ev = ("panchina-tunnel-ko", {"errore": err})
+                    # cloudflared vivo ma indirizzo irraggiungibile: riavvio solo con l'indirizzo fisso (credenziali)
+                    # e solo se il PC ha Internet (senza, riavviare non serve)
+                    if (self.ping_falliti >= AUTORIAVVIO_FALLITI and self.pubblicato and self.rapido is not None
+                            and "questo PC" not in (err or "")):
+                        auto = self._autoriavvio(time.monotonic())
+                    falliti = self.ping_falliti
             if log_ev:
                 _diario(log_ev[0], **log_ev[1])
+            if auto == "via":
+                _diario("panchina-tunnel-autorestart", ping_falliti=falliti, errore=err)
+                self.riavvia_tunnel(auto=True)
+                return
+            if auto == "limite":
+                _diario("panchina-tunnel-autorestart-limite", riavvii=AUTORIAVVIO_MAX, finestra_s=AUTORIAVVIO_FINESTRA)
             n = self.stato().get("spettatori", 0)
             if n != getattr(self, "_spett_log", 0):
                 _diario("panchina-spettatori", prima=getattr(self, "_spett_log", 0), adesso=n)
                 self._spett_log = n
             if stop_ev.wait(3.0 if not self.pubblicato else 15.0):
                 return
+
+    def _autoriavvio(self, ora):
+        """Con self.lock preso. "via" = riavviare adesso; "limite" = massimo raggiunto (detto una volta); None = aspettare."""
+        q = self._autoriavvii
+        while q and ora - q[0] > AUTORIAVVIO_FINESTRA:
+            q.popleft()
+        if q and ora - q[-1] < AUTORIAVVIO_INTERVALLO:
+            return None
+        if len(q) >= AUTORIAVVIO_MAX:
+            if self._autoriavvio_limite:
+                return None
+            self._autoriavvio_limite = True
+            return "limite"
+        q.append(ora)
+        self._autoriavvio_limite = False
+        return "via"
 
     # ------------------------------------------------------------ server HTTP
     def _handler(self):
@@ -688,10 +760,11 @@ class Panchina:
                         if not HLS_FILE.match(nome):
                             return self._json({"errore": "non trovato"}, 404)
                         p = os.path.join(pan.dir_video(), nome)
-                        if not os.path.exists(p):
+                        try:
+                            with open(p, "rb") as f:
+                                body = f.read()
+                        except FileNotFoundError:             # pezzo tolto (registrazione nuova, cambio di cartella)
                             return self._json({"errore": "non trovato"}, 404)
-                        with open(p, "rb") as f:
-                            body = f.read()
                         if nome.endswith(".m3u8"):
                             return self._manda(200, body, "application/vnd.apple.mpegurl", compress=True, cache="no-store")
                         return self._manda(200, body, "video/mp2t", compress=False, cache="public, max-age=3600, immutable")

@@ -39,6 +39,7 @@ Ordine: Timecode (se da decidere) → Combinazione (1-3) → Base (4-6) → Arri
 ## Interfaccia
 - Tre colonne: video | domande | campo. Video pieno (`cr.videoH2`), ⤢ video largo (`cr.videoLargo`), spezzone prima/dopo e "fino al fine azione" (`cr.spezzone`, `sc.fine` in `scambi()`, `testoSpez`).
 - Campo dal lato del video (`squadraInBasso`, `latoInizioSet` da `scout.lati.<path>`, `invertiLati`, `cr.lati.<path>`); coordinate nel file sempre nel sistema di chi esegue.
+- Elenco (`disegnaElenco`: `visibiliElenco(L)` = voci del filtro più quella aperta, `rigaElenco(L, k)`; un solo ascoltatore di clic su `#elenco`; `.cr-it` con `content-visibility: auto`, 26 px). `vaiA(k)` non ridisegna tutto: `spostaCur(prima)` rifà solo la riga di prima e quella aperta (o l'elenco intero se cambiano le voci visibili), `disegnaAzione`, `disegnaCampo`; `disegnaTutto()` solo se `baseAlCentro` cambia la partita (torna `true`). Chi modifica la partita ridisegna tutto prima di `vaiA` (`avanti`, `apri`, `vaiPasso`, passata, squadra).
 - Squadra da rivedere (`cr.squadra.<path>`, `diSq`, `LA()`, `LS()`), fondamentale Attacchi/Battute (`C.pass`), filtri (`cr.filtro`: Tutti, Da completare, Automatiche, Timecode da validare), campi attivi (`cr.campi`), Opzioni avanzate in `<details>`.
 - Intestazione "Aperto / Origine / Timecode B" con le versioni.
 

@@ -103,8 +103,8 @@ def esegui():
                           "dettaglio": (ultima[-1] if ultima else "") if ok else out[-400:]})
     # compatibilita_dv4: i .dvw aperti e salvati restano identici a quelli di DV4; tabellino: 165 numeri uguali a DV4
     for py_name, to in (("live_e_distro.py", 30), ("distro_delta.py", 60), ("sicurezza_rete.py", 30),
-                        ("motore_e_dvw.py", 30), ("compatibilita_dv4.py", 120), ("tabellino.py", 60),
-                        ("smoke_web.py", 60)):
+                        ("panchina_stabilita.py", 60), ("motore_e_dvw.py", 30), ("compatibilita_dv4.py", 120),
+                        ("tabellino.py", 60), ("smoke_web.py", 60)):
         py_test = os.path.join(TESTS, py_name)
         if os.path.isfile(py_test):
             ok, dt, out = _esegui([sys.executable, py_test], cwd=ROOT, timeout=to)

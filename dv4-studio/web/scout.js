@@ -683,8 +683,19 @@ function vaiPosizione() {
   R.vistaPartita = true; renderCodes(); selectRow(k, false, false); evidenzia(k);
   $("#codes").focus({ preventScroll: true });
 }
+/* firma di tutto ciò che l'elenco mostra (righe, selezione, colonne ⓘ, ricerca, rose): durante uno scambio i codici
+ * vanno nel quadro dell'azione e le righe non cambiano, ma render() arriva a ogni codice. Firma uguale = elenco già
+ * giusto: 0,3 ms invece di ~30 ms (1.675 righe) */
+function firmaCodici() {
+  return [R.P.rows.map((r) => r.f.join("\t")).join("\n"), R.selRow, R.nRighe, COL_INFO.on, R.vistaPartita,
+    JSON.stringify([R.cercaP, R.regole, R.avanz], (k, v) => (v instanceof Set ? [...v] : v)), JSON.stringify(R.dati.squadre)].join("\u0001");
+}
 function renderCodes() {
   const rows = R.P.rows;
+  if (firmaCodici() === R.firmaCodici && $("#codes").childElementCount) {
+    if (R.selRow === null) $("#codes").scrollTop = $("#codes").scrollHeight;
+    return;
+  }
   /* righe nuove (punto, cambio, time-out…): l'elenco va in fondo e la selezione vecchia si toglie,
    * se no restava ferma sul codice cliccato prima e anche F12 finiva su quello. Con Ins il codice
    * inserito viene selezionato subito dopo (selectRow), quindi resta visibile. */
@@ -764,6 +775,7 @@ function renderCodes() {
     return `<div class="r ${cls} ${err ? "err" : ""} ${z ? "z00" : ""} ${i === R.selRow ? "sel" : ""}" data-i="${i}" title="${esc(tit)}">`
       + dentro + `<span class="t ${vid ? "vid" : ""}">${esc(t)}</span></div>`;
   }).join("") + (filtroElenco() && !idx.length ? '<div class="empty" style="padding:14px">Nessun codice trovato</div>' : "");
+  R.firmaCodici = firmaCodici();
   const box = $("#codes");
   if (R.selRow === null) box.scrollTop = box.scrollHeight;
   else {
@@ -2219,8 +2231,10 @@ async function salvaOra(auto) {
   try {
     const esito = await api("/api/scout/salva", { path: R.path, partita });
     Diario.evento("salvataggio", { file: R.path.split(/[\\/]/).pop(), auto: !!auto, righe: esito.righe, durata_ms: Math.round(performance.now() - t0) });
-    // in assegnazione rapida l'elenco non si ridisegna a ogni salvataggio: spostava la riga appena centrata
-    if (R.asg) { if (!R.dirty) { $("#save-state").textContent = "salvato"; $("#save-state").classList.remove("dirty"); } } else render();
+    // dopo il salvataggio cambia solo la scritta: chi ha modificato la partita ha già ridisegnato (render() prima di
+    // salva()); ridisegnare di nuovo l'elenco intero costava un secondo render per ogni codice
+    $("#save-state").textContent = R.dirty ? "da salvare" : "salvato";
+    $("#save-state").classList.toggle("dirty", R.dirty);
     const pr = testoPropagato(esito.propagato);
     if (!auto || pr.errore) toast("Salvato: " + R.path.split(/[\\/]/).pop() + pr.testo, pr.errore);
     return true;

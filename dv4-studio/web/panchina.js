@@ -4,7 +4,7 @@
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const S = { v: null, versione: 0, vista: "partita", numSet: "tot", palSq: "a", palFase: "tutte", palSet: "tutti", palRot: "tutte", hls: null, live: true, timer: null, tab: false, videoDisp: false, vidOff: false };
+const S = { v: null, versione: 0, vista: "partita", numSet: "tot", palSq: "a", palFase: "tutte", palSet: "tutti", palRot: "tutte", raFiltro: "tutte", offTesto: "Video in pausa (solo dati)", hls: null, live: true, timer: null, tab: false, videoDisp: false, vidOff: false, vidGen: 0, replayN: 0, nativo: false };
 const SQ = { "*": "home", a: "away" };
 const VAL_OK = "#", VAL_KO = "=/";
 const pct = (a, b) => (b ? Math.round((100 * a) / b) + "%" : "—");
@@ -30,8 +30,22 @@ function login() {
 }
 async function entra() {
   const pin = $("#pin").value.trim();
-  if (!pin) return;
-  const r = await fetch("/api/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pin }), credentials: "same-origin" });
+  if (!pin || $("#b-pin").disabled) return;
+  // rete della palestra assente o lenta: messaggio in #pin-msg invece di un errore silenzioso
+  const ac = typeof AbortController !== "undefined" ? new AbortController() : null;
+  const to = ac ? setTimeout(() => ac.abort(), 10000) : null;
+  $("#b-pin").disabled = true; $("#pin-msg").textContent = "";
+  let r;
+  try {
+    r = await fetch("/api/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pin }), credentials: "same-origin", signal: ac ? ac.signal : undefined });
+  } catch (e) {
+    $("#pin-msg").textContent = e && e.name === "AbortError" ? "Il PC non risponde (tempo scaduto): verificare la connessione e riprovare"
+      : "Connessione assente: verificare la rete e riprovare";
+    return;
+  } finally {
+    if (to) clearTimeout(to);
+    $("#b-pin").disabled = false;
+  }
   const j = await r.json().catch(() => ({}));
   if (!r.ok) { $("#pin-msg").textContent = j.errore || "Accesso non riuscito"; $("#pin").select(); return; }
   $("#pin").value = ""; $("#pin-msg").textContent = "";
@@ -103,6 +117,7 @@ async function giro() {
       if (ripreso && j.video && S.live && !S.vidOff && S.vista === "partita") {
         videoDistruggi();
       }
+      if (ripreso) tabellinoVista(true);
       videoOn(j.video); fissi();
     }
   } finally {
@@ -116,8 +131,25 @@ window.addEventListener("online", () => {
   clearTimeout(S.timer);
   giro();
 });
+/* schermo acceso mentre la Panchina è in vista (Screen Wake Lock). Il browser lo offre solo in HTTPS (link pubblico) o
+ * su localhost; in rete locale (http://IP:porta) non c'è e lo schermo segue le impostazioni del tablet. Il blocco cade
+ * quando la pagina va in secondo piano: si richiede al ritorno visibile e al primo tocco. */
+let schermo = null, schermoChiesto = false;
+async function schermoAcceso() {
+  if (schermo || schermoChiesto || !navigator.wakeLock || document.visibilityState !== "visible" || $("#app").classList.contains("hidden")) return;
+  schermoChiesto = true;
+  try {
+    schermo = await navigator.wakeLock.request("screen");
+    schermo.addEventListener("release", () => { schermo = null; });
+  } catch (e) { /* negato (risparmio energetico, pagina non attiva): si riprova al prossimo tocco o rientro */ }
+  schermoChiesto = false;
+}
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") schermoAcceso(); });
+document.addEventListener("pointerdown", schermoAcceso, { passive: true });
 async function avvio() {
   $("#login").classList.add("hidden"); $("#app").classList.remove("hidden");
+  if (ls.get("pn.soloDati") === "1" && !S.vidOff) soloDati(true);
+  schermoAcceso();
   clearTimeout(S.timer);
   giro();
 }
@@ -161,13 +193,21 @@ function codice(c) {
   return `<span class="pn-cod ${SQ[c.sq]}"><b>${esc(c.num)}</b> ${esc(c.nome)} · ${esc(c.fond)}${c.extra ? ` <span class="x">${esc(c.extra)}</span>` : ""} <span class="v ${cls}">${esc(c.val)}</span></span>`;
 }
 function corso(v) { $("#corso").innerHTML = (v.in_corso || []).map(codice).join("") || `<span class="small">—</span>`; }
+/* filtro delle ultime azioni (S.raFiltro): tutte (le ultime 20 del server), ultime 5, punti di una squadra */
 function scambi(v) {
   const rep = v.video && v.scambi.some((r) => r.t !== null && r.t !== undefined);
   $("#replay-nota").textContent = rep ? "· Replay disponibile" : "";
-  $("#scambi").innerHTML = v.scambi.map((r, i) => `<div class="pn-ra"><div class="h"><span class="small">Set ${r.set}</span>
+  const mia = miaSquadra(v), avv = mia === "*" ? "a" : "*";
+  const filtri = [["tutte", "Tutte"], ["5", "Ultime 5"], [mia, "Punti " + v.squadre[mia].nome], [avv, "Punti " + v.squadre[avv].nome]];
+  if (!filtri.some(([k]) => k === S.raFiltro)) S.raFiltro = "tutte";
+  $("#ra-filtro").innerHTML = filtri.map(([k, t]) => `<button data-v="${k}" class="${k === S.raFiltro ? "on" : ""}">${esc(t)}</button>`).join("");
+  $$("#ra-filtro button").forEach((b) => b.onclick = () => { S.raFiltro = b.dataset.v; scambi(S.v); });
+  const vedi = (r, i) => S.raFiltro === "tutte" || (S.raFiltro === "5" ? i < 5 : r.vince === S.raFiltro);
+  $("#scambi").innerHTML = v.scambi.map((r, i) => !vedi(r, i) ? "" : `<div class="pn-ra"><div class="h"><span class="small">Set ${r.set}</span>
       <span class="sc">${esc(r.dopo)}</span>${r.vince ? `<span class="w ${SQ[r.vince]}">punto ${esc(v.squadre[r.vince].nome)}</span>` : ""}
       ${rep && r.t !== null && r.t !== undefined ? `<button data-i="${i}">▶ Replay</button>` : ""}</div>
-      <div class="c">${r.codici.map(codice).join("")}</div></div>`).join("") || `<div class="small">Nessuna azione registrata.</div>`;
+      <div class="c">${r.codici.map(codice).join("")}</div></div>`).join("")
+    || `<div class="small">${v.scambi.length ? "Nessuna azione con questo filtro." : "Nessuna azione registrata."}</div>`;
   $$("#scambi button").forEach((b) => b.onclick = () => replay(v.scambi[Number(b.dataset.i)]));
 }
 
@@ -203,12 +243,15 @@ const ls = { get: (k) => { try { return localStorage.getItem(k); } catch (e) { r
   set: (k, x) => { try { localStorage.setItem(k, x); } catch (e) { /* senza memoria del browser vale per questa visita */ } } };
 S.palAdesso = ls.get("pn.adesso") === "1";
 if (S.palAdesso) S.palFase = "auto";
-/* squadra in panchina (quella dell'utente): scelta ricordata per nome (localStorage pn.mia); se non c'è,
- * la squadra dell'Aquila se gioca (nome con "Aquila" o codice AQ…), se no la squadra di casa */
+/* squadra in panchina (quella dell'utente): scelta ricordata per nome (localStorage pn.mia); se non c'è, la
+ * squadra di riferimento delle Preferenze (v.mia_squadra: nome che la contiene o codice che comincia così, come
+ * Pref.eMia), se no la squadra di casa */
 function miaSquadra(v) {
   const n = ls.get("pn.mia");
+  const q = String(v.mia_squadra || "").trim().toLowerCase();
   const t = ["*", "a"].find((x) => n && v.squadre[x].nome === n)
-    || ["*", "a"].find((x) => /aquila/i.test(v.squadre[x].nome || "") || /^AQ/i.test(v.squadre[x].codice || ""));
+    || ["*", "a"].find((x) => q && (String(v.squadre[x].nome || "").toLowerCase().includes(q)
+      || String(v.squadre[x].codice || "").toLowerCase().startsWith(q)));
   return t || "*";
 }
 /* rotazione in cui la squadra è adesso in campo = posizione attuale del suo palleggiatore (formazione della Rilevazione) */
@@ -282,12 +325,26 @@ $$("#nav button").forEach((b) => b.onclick = () => {
   S.vista = b.dataset.v;
   $$("#nav button").forEach((x) => x.classList.toggle("on", x === b));
   $$(".pn-v").forEach((s) => s.classList.toggle("hidden", s.dataset.v !== S.vista));
-  if (S.vista === "tabellino" && !S.tab) { $("#tab-frame").src = "/tabellino?incorporato=1&live=1"; S.tab = true; }
+  tabellinoVista();
   // fuori dalla scheda Partita il video è nascosto: ferma l'HLS per risparmiare banda; al rientro riparte pulito dal vivo
   if (S.vista === "partita" && prev !== "partita") videoOn(S.videoDisp);
   else if (S.vista !== "partita") videoDistruggi();
   if (S.v) disegna();
 });
+
+/* Tabellino (iframe /tabellino?incorporato=1&live=1, si aggiorna da solo ogni 15 s): caricato all'apertura della
+ * scheda e tolto (about:blank) all'uscita, così fuori dalla scheda non interroga il PC e al rientro è subito aggiornato.
+ * Pagina non arrivata (rete assente: l'iframe ha la pagina d'errore del browser, senza tabellino.js) → ricaricata
+ * al rientro della rete (giro) o riaprendo la scheda. */
+const tabFrame = $("#tab-frame");
+const tabellinoOk = () => { try { return !!tabFrame.contentDocument.querySelector('script[src*="tabellino.js"]'); } catch (e) { return false; } };
+function tabellinoVista(ricarica) {
+  if (S.vista !== "tabellino") {
+    if (S.tab) { tabFrame.src = "about:blank"; S.tab = false; }
+    return;
+  }
+  if (!S.tab || (ricarica && !tabellinoOk())) { tabFrame.src = "/tabellino?incorporato=1&live=1"; S.tab = true; }
+}
 
 // ------------------------------------------------------------------ video dal vivo e replay
 function caricaHls() {
@@ -300,6 +357,8 @@ function caricaHls() {
   });
 }
 function videoDistruggi() {
+  // generazione nuova: un videoOn() ancora in attesa di hls.js e un replay in attesa del video si fermano
+  S.vidGen++; S.replayN++; S.nativo = false;
   if (S.hls) { S.hls.destroy(); S.hls = null; }
   delete video.dataset.on;
   video.pause();
@@ -308,18 +367,27 @@ function videoDistruggi() {
   S.live = true; fineReplay = null;
   $("#b-live").classList.add("hidden");
 }
-async function videoOn(on) {
+/* inizio (s, facoltativo): il lettore nuovo parte da lì invece che dal vivo (replay chiesto in "Solo dati") */
+async function videoOn(on, inizio) {
   S.videoDisp = !!on;
   $("#video-box").classList.toggle("hidden", !on);
   $("#no-video").classList.toggle("hidden", !!on);
   if (!on) { videoDistruggi(); return; }
-  if (S.vidOff) { videoDistruggi(); $("#v-stato").textContent = "Video in pausa (solo dati)"; return; }
+  if (S.vidOff) { videoDistruggi(); $("#v-stato").textContent = S.offTesto; return; }
   if (S.vista !== "partita") return;
   if (S.hls || video.dataset.on) return;
   video.dataset.on = "1";
+  const gen = S.vidGen;
   const src = "/hls/live.m3u8";
-  if ((await caricaHls()) && window.Hls && Hls.isSupported()) {
+  const conHls = (await caricaHls()) && window.Hls && Hls.isSupported();
+  // durante il caricamento di hls.js: "Solo dati", altra scheda o video non più disponibile → nessun lettore
+  if (gen !== S.vidGen || S.vidOff || S.vista !== "partita" || !S.videoDisp) {
+    if (gen === S.vidGen) delete video.dataset.on;
+    return;
+  }
+  if (conHls) {
     S.hls = new Hls({
+      startPosition: inizio ?? -1,
       liveSyncDurationCount: 3,
       // niente liveMaxLatencyDurationCount: con 8 pezzi (16 s) hls.js riportava al live ogni replay più vecchio
       // dopo un istante (l'utente 2026-11-28); il rientro al live lo fa la pagina solo durante la diretta
@@ -371,51 +439,107 @@ async function videoOn(on) {
         S.hls.recoverMediaError();
         return;
       }
+      if (videoKo()) return;
       $("#v-stato").textContent = "Riavvio del video…";
       videoDistruggi();
       setTimeout(() => videoOn(S.videoDisp), 2500);
     });
   } else if (video.canPlayType("application/vnd.apple.mpegurl")) {
+    S.nativo = true;
     video.src = src; video.play().catch(() => {});
   } else { $("#v-stato").textContent = "Video non supportato da questo browser"; }
 }
+/* HLS nativo (Safari, iPad/iPhone): non c'è hls.js che recupera da solo. Errore → segnalazione e lettore ricostruito
+ * con attese crescenti (2, 4 … 10 s); fermo più di 10 s in diretta → sorgente ricaricata dal vivo */
+let nativoRetry = 0, nativoBlocco = null;
+const nativoAttivo = () => S.nativo && !S.hls && !!video.dataset.on && !S.vidOff && S.vista === "partita";
+video.addEventListener("error", () => {
+  if (!nativoAttivo()) return;
+  segnala("video", { dettaglio: "hls-nativo", codice: video.error ? video.error.code : null, live: S.live });
+  if (videoKo()) return;
+  nativoRetry = Math.min(nativoRetry + 1, 5);
+  $("#v-stato").textContent = "Riavvio del video…";
+  videoDistruggi();
+  setTimeout(() => videoOn(S.videoDisp), 2000 * nativoRetry);
+});
+const nativoFermo = () => {
+  if (!nativoAttivo() || nativoBlocco) return;
+  if (S.live && !video.paused) $("#v-stato").textContent = eraOffline ? "Connessione interrotta…" : "Caricamento video…";
+  nativoBlocco = setTimeout(() => {
+    nativoBlocco = null;
+    if (!nativoAttivo() || !S.live || video.paused || video.readyState >= 3) return;
+    segnala("video", { dettaglio: "hls-nativo-fermo", live: true });
+    video.src = "/hls/live.m3u8"; video.play().catch(() => {});
+  }, 10000);
+};
+video.addEventListener("stalled", nativoFermo);
+video.addEventListener("waiting", nativoFermo);
+video.addEventListener("playing", () => { nativoRetry = 0; if (nativoBlocco) { clearTimeout(nativoBlocco); nativoBlocco = null; } });
 video.addEventListener("playing", () => {
   if (S.live && !S.vidOff && !eraOffline) $("#v-stato").textContent = "Dal vivo";
 });
-if ($("#b-voff")) {
-  $("#b-voff").onclick = () => {
-    S.vidOff = !S.vidOff;
-    $("#b-voff").textContent = S.vidOff ? "Attiva video" : "Solo dati";
-    video.classList.toggle("hidden", S.vidOff);
-    if (S.vidOff) {
-      videoDistruggi();
-      $("#v-stato").textContent = "Video in pausa (solo dati)";
-    } else {
-      $("#v-stato").textContent = "Caricamento video…";
-      videoOn(S.videoDisp);
-    }
-    fissi();
-  };
+/* "Solo dati": la scelta del pulsante resta sul tablet (localStorage pn.soloDati, riapplicata in avvio()). Il lettore
+ * ricostruito per errori fatali VIDEO_KO_MAX volte in VIDEO_KO_FINESTRA ms → video sospeso da solo (non ricordato):
+ * la rete non regge il video, i dati continuano ad arrivare; "Attiva video" riprova. */
+const VIDEO_KO_MAX = 4, VIDEO_KO_FINESTRA = 120000;
+let videoKoT = [];
+function soloDati(on, testo) {
+  S.vidOff = on;
+  $("#b-voff").textContent = on ? "Attiva video" : "Solo dati";
+  video.classList.toggle("hidden", on);
+  S.offTesto = testo || "Video in pausa (solo dati)";
+  if (on) { videoDistruggi(); $("#v-stato").textContent = S.offTesto; }
+  fissi();
 }
+function videoKo() {
+  const ora = Date.now();
+  videoKoT = videoKoT.filter((t) => ora - t < VIDEO_KO_FINESTRA);
+  videoKoT.push(ora);
+  if (videoKoT.length < VIDEO_KO_MAX) return false;
+  videoKoT = [];
+  segnala("video-sospeso", { errori: VIDEO_KO_MAX, finestra_s: VIDEO_KO_FINESTRA / 1000 });
+  soloDati(true, "Video sospeso dopo errori ripetuti: solo dati. Attiva video per riprovare");
+  return true;
+}
+$("#b-voff").onclick = () => {
+  const on = !S.vidOff;
+  ls.set("pn.soloDati", on ? "1" : "");
+  videoKoT = [];
+  soloDati(on);
+  if (!on) { $("#v-stato").textContent = "Caricamento video…"; videoOn(S.videoDisp); }
+};
 let fineReplay = null;
 function replay(r) {
   if (r.t === null || r.t === undefined) return;
-  if (S.vidOff) {
-    S.vidOff = false;
-    if ($("#b-voff")) $("#b-voff").textContent = "Solo dati";
-    video.classList.remove("hidden");
-    if (S.hls) S.hls.startLoad();
-    else videoOn(S.videoDisp);
-  }
-  S.live = false; $("#b-live").classList.remove("hidden"); $("#v-stato").textContent = `Replay · set ${r.set} · ${r.dopo}`;
   // fino al fine azione (il tempo della riga del punto) più un secondo; senza, fino all'ultimo codice + 3 s
   const ultimo = Math.max(r.t, ...r.codici.map((c) => c.t).filter((x) => x !== null && x !== undefined));
   const fine = r.fine !== null && r.fine !== undefined && r.fine >= r.t ? r.fine + 1 : ultimo + 3;
   // tempi della registrazione → tempi del video del tablet (che comincia dopo, se la Panchina è stata accesa dopo)
   const off = S.voff || 0;
   if (r.t - off < -1) { torna(); $("#v-stato").textContent = "Replay non disponibile: azione precedente all'avvio del video della Panchina"; return; }
-  video.currentTime = Math.max(0, r.t - 3 - off); fineReplay = fine - off;
-  video.play().catch(() => {});
+  const inizio = Math.max(0, r.t - 3 - off), fineR = fine - off;
+  // da "Solo dati" (o senza lettore) il video riparte già dal punto del replay; il salto si fa a video pronto
+  let nuovo = false;
+  if (S.vidOff || (!S.hls && !video.dataset.on)) {
+    soloDati(false);
+    videoOn(S.videoDisp, inizio);
+    nuovo = true;
+  }
+  const id = ++S.replayN;                 // un replay nuovo (o la distruzione del lettore) annulla quello in attesa
+  const titolo = `Replay · set ${r.set} · ${r.dopo}`;
+  S.live = false; fineReplay = null; $("#b-live").classList.remove("hidden");
+  const parti = () => {
+    if (id !== S.replayN || S.live) return;
+    $("#v-stato").textContent = titolo;
+    if (Math.abs(video.currentTime - inizio) > 1) video.currentTime = inizio;
+    fineReplay = fineR;
+    video.play().catch(() => {});
+  };
+  if (!nuovo && video.readyState >= 1) parti();
+  else {
+    $("#v-stato").textContent = "Caricamento replay…";
+    video.addEventListener("loadeddata", parti, { once: true });
+  }
   $("#video-box").scrollIntoView({ behavior: "smooth", block: "start" });
 }
 function torna() {

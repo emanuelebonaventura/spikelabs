@@ -28,6 +28,8 @@ Editor con disegno (`Campo`): combinazione = punto di colpo, rincorsa L/C/R, tip
 
 ## Schermata Partite (`/`, `home.html/js/css`)
 - `/api/home?stagione=` (`home_list`: info_dvw, video, sync, corretto, `post_confermati`, `completata`, `cartella`).
+  - `info_dvw(path)` = `_info_dvw_file` (dati del .dvw: squadre, set, parziali, codici, con_tempo, camera) in cache per (percorso, `st_mtime_ns`, dimensione) + video, sync, corretto, tracker guardati a ogni chiamata.
+  - `home_list` e `motore_elenco` girano sotto `@con_partite_condivise`: dentro, `load_partite()` legge e risolve `partite.json` una volta per richiesta e restituisce lo stesso dizionario (sola lettura); fuori ogni chiamata rilegge.
 - Filtri permanenti per stagione (`FILTRI`, `passaFiltri`, `disegnaFiltri`, `partite.filtri.<stagione>`).
 - Colonna Lavorazione (`lavorazione(x)`); pulsante del prossimo passo.
 - Importa: file .dvw (anche in sottocartella), partite di addestramento (`/api/dv4sync/elenco`, `/api/home/importa-dv4sync`, `collega_video()`), da un altro PC in rete (sotto). Nuove partite nascono in `posto_partita(d, nome)` (cartella della partita, doppioni "nome (2)").
@@ -37,7 +39,7 @@ Editor con disegno (`Campo`): combinazione = punto di colpo, rincorsa L/C/R, tip
 - Partita attiva: `partita.attiva` (selezione).
 
 ## Partite fra PC (`condivisione.py`)
-Server sola lettura su 0.0.0.0:8790 (solo rete locale, niente PIN), attivo da `condivisione.json`. Dà stagioni, partite (file con sha1, .dvw senza `Camera0=`, niente video né .bak) e video (Range). Lato ricevente: ricerca sulla /24, stati Nuova / Già uguale / Più recente qui o là / Modificata su entrambi; copia in background (chiave `rete:`), `.bak` dei sostituiti, video nella cartella e `Camera0=` riscritto. Regola firewall "SpikeLabs - Condivisione partite (TCP 8790)". API `/api/condivisione`. Non copia calibrazioni, analisi del motore, `partite.json`, squadre.
+Server sola lettura su 0.0.0.0:8790 (solo rete locale, niente PIN), attivo da `condivisione.json`. Dà stagioni, partite (file con sha1, .dvw senza `Camera0=`, niente video né .bak) e video (Range). Lato ricevente: ricerca sulla /24, stati Nuova / Già uguale / Più recente qui o là / Modificata su entrambi; copia in background (chiave `rete:`), `.bak` dei sostituiti, video nella cartella e `Camera0=` riscritto. Regola firewall "SpikeLabs - Condivisione partite (TCP 8790)": `_cond_firewall(forza)` (`/api/condivisione?fw=1`, `&forza=1`) tiene la risposta `COND_FW_TTL` (60 s), letture dirette per `COND_FW_DOPO` (30 s) dopo "Consenti nel firewall". API `/api/condivisione`. Non copia calibrazioni, analisi del motore, `partite.json`, squadre.
 
 ## Finestre di Windows
 `/api/scegli` (`scegli()` in `studio.py`): famiglie video / montaggio / dvw / dvw-multi / immagine / sq / xlsx / cartella; parte dall'ultima cartella della famiglia (`cartelle_recenti.json`).
