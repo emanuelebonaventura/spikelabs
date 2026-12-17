@@ -35,8 +35,9 @@ BG, PANEL, FG, MUTED = "#1b1b1d", "#252528", "#ececec", "#9a9aa2"
 OK, WARN, ERR, ACCENT, BTN = "#5fd38d", "#f2b632", "#ff6b6b", "#f2b632", "#3a3a40"
 FONT, FONT_B = ("Segoe UI", 10), ("Segoe UI", 10, "bold")
 # NEW_PROCESS_GROUP | NO_WINDOW: console invisibile, ereditata anche dal processo figlio che il
-# python.exe del .venv avvia (con DETACHED_PROCESS il figlio si aprirebbe una finestra nera sua)
-DETACHED = 0x00000200 | 0x08000000
+# python.exe del .venv avvia (con DETACHED_PROCESS il figlio si aprirebbe una finestra nera sua).
+# BELOW_NORMAL_PRIORITY_CLASS (0x4000), ereditata dal figlio: SpikeLabs resta reattivo mentre l'analisi gira.
+DETACHED = 0x00000200 | 0x08000000 | 0x00004000
 
 
 def step_status(step, name, info):
@@ -57,7 +58,7 @@ def step_status(step, name, info):
         age = time.time() - os.path.getmtime(log)
         if "scritto" in txt:
             return "fatto", 100, "fatto"
-        if age < 600:  # il log si aggiorna ogni pochi minuti
+        if age < 600 and not (age > 30 and _processo_vivo(name) is False):  # log aggiornato ogni ~20 s; processo fermato = da rifare
             if m:
                 done, tot, sec = map(int, m[-1])
                 pct = max(0.0, min(100.0, 100 * done / tot)) if tot > 0 else 0.0
@@ -74,7 +75,35 @@ def _log_running(log):
     if not os.path.exists(log):
         return False
     txt = _read(log)
-    return "scritto" not in txt and time.time() - os.path.getmtime(log) < 600
+    age = time.time() - os.path.getmtime(log)
+    return "scritto" not in txt and age < 600 and not (age > 30 and _processo_vivo(name_from_log(log)) is False)
+
+
+def name_from_log(log):
+    return os.path.basename(log).split("_", 1)[1].rsplit(".", 1)[0]
+
+
+_vivi = (0.0, None)
+
+
+def _processo_vivo(name):
+    """True/False se un processo di analisi per la partita `name` è attivo; None se non si sa (psutil assente)."""
+    global _vivi
+    try:
+        import psutil
+    except ImportError:
+        return None
+    if time.time() - _vivi[0] > 2 or _vivi[1] is None:
+        righe = []
+        for p in psutil.process_iter(["name", "cmdline"]):
+            try:
+                if (p.info["name"] or "").lower().startswith("python"):
+                    righe.append(" ".join(p.info["cmdline"] or []))
+            except (psutil.Error, OSError):
+                pass
+        _vivi = (time.time(), righe)
+    script = ("analizza_video.py",) + tuple(s for _, _, s, _ in STEPS)
+    return any(name in r.split() and any(s in r for s in script) for r in _vivi[1])
 
 
 def _read(path):

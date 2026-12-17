@@ -1064,7 +1064,7 @@ function asgMuro(n, ev, pref) {
   if (A.i >= q.pos) A.i++;
   A.storia.push({ i: q.pos, ins: true });
   // solo la riga nuova nell'elenco, come asgRiga
-  R.codiciChiavi = null;
+  R.codiciChiavi = null; R.firmaCodici = null;
   $$("#codes .r[data-i]").forEach((el) => { if (Number(el.dataset.i) >= q.pos) el.dataset.i = Number(el.dataset.i) + 1; });
   const att = $(`#codes .r[data-i="${q.k}"]`), dopo = $(`#codes .r[data-i="${q.pos + 1}"]`);
   if (att && dopo) {
@@ -1147,7 +1147,7 @@ function asgAssegna(n, squadra, ev) {
  * (le altezze tornano stime). L'elenco intero si ridisegna uscendo. */
 function asgRiga(i) {
   const r = R.P.rows[i], el = $(`#codes .r[data-i="${i}"]`);
-  R.dirty = true; R.asgRidisegna = true; R.codiciChiavi = null;
+  R.dirty = true; R.asgRidisegna = true; R.codiciChiavi = null; R.firmaCodici = null;
   $("#save-state").textContent = "da salvare"; $("#save-state").classList.add("dirty");
   const b = $("#n-rows .n-00");
   if (b) b.textContent = `${asgElenco().length} da assegnare (00)`;
@@ -1161,7 +1161,7 @@ function asgAnnulla() {
   if (!u) return toast("Nessuna assegnazione da annullare");
   if (u.ins) {                                   // muro inserito: si toglie la riga
     R.P.rows.splice(u.i, 1);
-    R.codiciChiavi = null;
+    R.codiciChiavi = null; R.firmaCodici = null;
     const el = $(`#codes .r[data-i="${u.i}"]`);
     if (el) el.remove();
     $$("#codes .r[data-i]").forEach((x) => { if (Number(x.dataset.i) > u.i) x.dataset.i = Number(x.dataset.i) - 1; });

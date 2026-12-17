@@ -18,8 +18,10 @@
 .cr-campi label { display: flex; gap: 5px; align-items: center; }
 .cr-elenco { overflow-y: auto; flex: 1; min-height: 80px; margin: 2px -12px 0; }
 .cr-it { display: grid; grid-template-columns: 34px 62px 1fr auto; gap: 6px; align-items: center; padding: 4px 12px; font-size: 12.5px; cursor: pointer; border-left: 3px solid transparent; }
-/* righe fuori vista non disegnate (elenco di 300 attacchi: 25 ms → 4 ms); 26 px = altezza misurata di una riga */
-.cr-it { content-visibility: auto; contain-intrinsic-size: auto 26px; }
+/* righe fuori vista non disegnate (elenco di 300 attacchi: 25 ms → 4 ms). La misura segnaposto è del contenuto, il
+ * padding (4+4) si aggiunge: 17,5 px + 8 = 25,5 px, l'altezza di una riga disegnata, così l'elenco non cambia
+ * lunghezza mentre scorre */
+.cr-it { content-visibility: auto; contain-intrinsic-size: auto 17.5px; }
 .cr-it:hover { background: var(--hover); }
 .cr-it.cur { background: var(--sel); border-left-color: var(--accent); }
 .cr-it .n { color: var(--muted); font-variant-numeric: tabular-nums; }
@@ -221,6 +223,11 @@
 .cr-dg button.prop { border-color: var(--warn); }
 .cr-dx0 { padding: 2px 6px; }
 .cr-dadd { display: flex; gap: 6px; margin-top: 4px; }
+/* sotto ogni tocco: segno e cambio di squadra, piccoli */
+.cr-dv { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 3px; margin: -1px 0 4px; }
+.cr-dv button { min-width: 22px; padding: 0 5px; font-size: 11px; line-height: 18px; border-radius: 6px; }
+.cr-dv button.on { background: var(--accent-cont); color: var(--on-accent-cont); border-color: var(--accent); }
+.cr-dv button[data-dsq] { margin-left: 6px; }
 .cr-dnota { margin-top: 3px; }
 
 /* possibile attacco non scritto (motore) */

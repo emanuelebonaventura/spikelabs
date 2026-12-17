@@ -1,4 +1,4 @@
-"""Palla con i modelli VballNet (asigatchov, licenza MIT) in ONNX su GPU AMD via DirectML.
+"""Palla con i modelli VballNet (asigatchov, licenza MIT) in ONNX (DirectML o CPU, vedi dispositivo.py).
 
 I modelli guardano 9 fotogrammi consecutivi in scala di grigi e danno, per
 ognuno, dove si trova la palla. Due famiglie:
@@ -27,7 +27,8 @@ class BallModel:
     def __init__(self, name="GridV3", threshold=0.5):
         import onnxruntime as ort
         path = os.path.join(MODELS_DIR, MODELS[name])
-        self.sess = ort.InferenceSession(path, providers=["DmlExecutionProvider", "CPUExecutionProvider"])
+        import dispositivo
+        self.sess = ort.InferenceSession(path, providers=dispositivo.providers())
         inp, out = self.sess.get_inputs()[0], self.sess.get_outputs()[0]
         self.in_name = inp.name
         self.h, self.w = inp.shape[2], inp.shape[3]

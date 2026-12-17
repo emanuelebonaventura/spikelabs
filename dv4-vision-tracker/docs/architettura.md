@@ -12,6 +12,7 @@ Pipeline Python che, dato un `.dvw` scoutizzato e il suo video, trova nel video 
 | `1_calibrate_court.py` | calibratore Tk a riga di comando (l'interfaccia normale è `/calibrazione` di SpikeLabs) |
 | `analizza_video.py` | analisi in un solo passaggio (`run(name, passi, …)`) |
 | `persone.py`, `palla.py`, `segnali.py`, `tracking.py`, `traiettoria.py`, `posa.py` | estrattori (vedi analisi-video.md) |
+| `dispositivo.py` | `providers()`: DirectML o CPU per le sessioni ONNX di persone, palla e posa, scelto misurando |
 | `azioni.py` | `Partita`, feature, `build`, `place`, `correggi_lati`, `stima_anticipo_battuta`, `azioni_con_passaggi` |
 | `battute.py` | rilevatore e riallineamento delle battute |
 | `sincronizza.py` | addestramento e sincronizzazione (`addestra`, `sincronizza`) |
@@ -24,7 +25,7 @@ Pipeline Python che, dato un `.dvw` scoutizzato e il suo video, trova nel video 
 - `dati/addestramento/<chiave>/`: scout, `- corretto`, `- sync`, registri delle partite di addestramento; `originale/` = scout non sincronizzato.
 - `dati/calibrazioni/<video>.calibration.json`.
 - `dati/persone_<p>.npz`, `palla_<p>.npz`, `segnali_<p>.npz`, `tracce_<p>.npz`, `posa_<p>.npz` (posa non usata).
-- `dati/log/<passo>_<partita>.txt/.err` (letti da `pannello.step_status`; avanzamento `N/M min (S s`).
+- `dati/log/<passo>_<partita>.txt/.err` (letti da `pannello.step_status`; avanzamento `N/M min (S s`). Un passo è "in corso" se il log non ha `scritto`, ha meno di 10 min e, oltre i 30 s, c'è ancora un processo Python con `analizza_video.py` (o lo script del passo) e il nome della partita fra gli argomenti (`_processo_vivo`, psutil, elenco tenuto 2 s): un'analisi fermata torna subito "da fare".
 - `modelli/azioni_lgbm.txt` + `azioni_info.json` (modello attacchi), `battute_lgbm.txt` (rilevatore battute), versioni precedenti `*.AAAA-MM-GG.*` (copiate prima di ogni riaddestramento), `yolo11s_1280.onnx`; palla da `esterni/fast-volleyball-tracking-inference` (VballNetV4c, MIT).
 - Uscita della sincronizzazione: `.spikelabs/<nome> - sync.dvw` accanto allo scout (`sincronizza.output_path`, via `percorsi.sync_di`) + `.stime.json` (per riga A/F/S: `n`, `codice`, stima, scritto, prob, rivale, sicurezza, livello).
 
@@ -37,6 +38,7 @@ Pipeline Python che, dato un `.dvw` scoutizzato e il suo video, trova nel video 
 
 ## Ambiente
 - Python 3.14, venv `%LOCALAPPDATA%\SpikeLabs\venv` (o `dv4-vision-tracker/.venv`), scelto da `percorsi.python_exe()`. Pacchetti: numpy, opencv, onnxruntime-directml, lightgbm, scipy, scikit-learn, imageio-ffmpeg, pypdf, psutil. ultralytics/torch CPU solo per esportare modelli YOLO in ONNX.
+- Dispositivo dei modelli (`dispositivo.providers()`): alla prima analisi su un PC si misura il modello delle persone (1280×736) con DirectML e con CPU e si usa il più veloce; esito in `%LOCALAPPDATA%\SpikeLabs\dispositivo_onnx.json` con le schede video presenti (Win32_VideoController) e la versione di onnxruntime: se cambiano, si rimisura. `SPIKELABS_ONNX=cpu|dml` forza la scelta. Con la sola grafica integrata del Ryzen 9800X3D: DirectML ~360-700 ms/fotogramma, CPU ~66 ms (palla 119 contro 10 ms) → CPU.
 - GPU AMD RX 7900 XTX: solo **DirectML** via onnxruntime-directml (`DmlExecutionProvider`); niente torch-directml su 3.14. Trappola: l'export di ultralytics installa `onnxruntime` CPU che copre quello DirectML → disinstallare entrambi e reinstallare solo `onnxruntime-directml`.
 - Processi lanciati staccati con `CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW` (con `DETACHED_PROCESS` il lanciatore del venv apre una finestra cmd).
 - WSL2 / ROCm per addestrare reti: strada scartata (bloccava il PC, rete dei tocchi non imparava).

@@ -27,7 +27,12 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 STUDIO = os.path.dirname(HERE)
 sys.path.insert(0, STUDIO)
 
-import studio
+_DIARIO_TMP = None
+if not os.environ.get("SPIKELABS_DIARIO"):
+    _DIARIO_TMP = tempfile.mkdtemp(prefix="sl_smoke_diario_")
+    os.environ["SPIKELABS_DIARIO"] = _DIARIO_TMP
+
+import studio  # noqa: E402
 
 NO_WINDOW = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
 
@@ -353,6 +358,8 @@ def main():
     finally:
         srv.shutdown()
         srv.server_close()
+        if _DIARIO_TMP:
+            shutil.rmtree(_DIARIO_TMP, ignore_errors=True)
 
 
 if __name__ == "__main__":

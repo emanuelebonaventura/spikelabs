@@ -1157,8 +1157,8 @@ function giocatoreTocco(a, i, n) {
   return true;
 }
 /* tocco aggiunto: "B" muro o "D" difesa degli avversari, con il giocatore dato o proposto (come Ins) */
-function aggiungiTocco(a, skill, n = null, val = "") {
-  const avv = avvDi(a);
+function aggiungiTocco(a, skill, n = null, val = "", team = null) {
+  const avv = team || avvDi(a);
   // valutazione dalla tabella dei codici composti (righe A/B e A/D): A# → D=, A/ → B#, A− → D+…
   if (!val) val = ((COMPOSTI.table[skill === "B" ? 0 : 1] || [])[COLS_VAL.indexOf(a.x.c.eval)] || "")[0] || "";
   let c;
@@ -1170,10 +1170,20 @@ function aggiungiTocco(a, skill, n = null, val = "") {
 }
 function togliTocco(a, i) { togliRiga(i); dopoAggiornato(a.n); }
 /* quadro: B11 / D7 (anche con la valutazione, B11+): giocatore del muro o della difesa degli avversari; se il tocco
- * non c'è si aggiunge */
-function toccoDalQuadro(a, skill, n, val) {
-  const y = a.dopo.find((z) => z.c.skill === skill && (skill === "B" || z.c.team !== a.t));
-  if (!y) return aggiungiTocco(a, skill, n, val);
+ * non c'è si aggiunge. Con la squadra (*D2, aD2, *02D/, a06D): il tocco di quella squadra (difesa o copertura); se
+ * c'è solo quello dell'altra squadra passa a questa (inversione) */
+function toccoDalQuadro(a, skill, n, val, team = null) {
+  if (team && skill === "B" && team === a.t) { toast("Muro: solo della squadra che non attacca", true); return false; }
+  let y = a.dopo.find((z) => z.c.skill === skill && (team ? z.c.team === team : skill === "B" || z.c.team !== a.t));
+  if (!y && team && skill === "D") {
+    const altro = a.dopo.filter((z) => z.c.skill === "D" && z.c.team !== team);
+    if (altro.length === 1) {
+      if (!giocatoriDi(team).some((g) => g.numero === n)) { toast(`Numero ${n} non presente nella rosa di ${sq(team)}`, true); return false; }
+      y = altro[0];
+      cambia(y, (c) => { c.team = team; });
+    }
+  }
+  if (!y) return aggiungiTocco(a, skill, n, val, team);
   if (val && y.c.eval !== val) cambia(y, (c) => { c.eval = val; });
   return giocatoreTocco(C.A[a.n], y.i, n);
 }
@@ -1244,6 +1254,13 @@ function leggiQuadro(testo) {
     else if (/^K[A-Z0-9]$/.test(t) && C.call.has(t)) out.base = t;
     else if (C.combo.has(t)) out.comb = t;
     else if (C.pass === "A" && /^[BD]\d{1,2}$/.test(t)) { out.tocchi.push({ skill: t[0], n: Number(t.slice(1)), val: "" }); out._ultimoTocco = true; continue; }
+    // come in Rilevazione e in DV4: numero davanti senza prefisso = squadra di casa (7D!, 15B). "7D" non è un arrivo
+    else if (C.pass === "A" && /^\d{1,2}[BD]$/.test(t)) { out.tocchi.push({ skill: t.slice(-1), n: Number(t.slice(0, -1)), val: "", team: "*" }); out._ultimoTocco = true; continue; }
+    // con la squadra: *D2 / AD2, o come in DV4 *02D / A06D
+    else if (C.pass === "A" && /^[*A]([BD]\d{1,2}|\d{1,2}[BD])$/.test(t)) {
+      const m = /^([*A])(?:([BD])(\d{1,2})|(\d{1,2})([BD]))$/.exec(t);
+      out.tocchi.push({ skill: m[2] || m[5], n: Number(m[3] || m[4]), val: "", team: m[1] === "*" ? "*" : "a" }); out._ultimoTocco = true; continue;
+    }
     else if (/^[HPT]$/.test(t)) out.est = t;
     // battute, due zone separate da spazio (l'utente: "5 5", "5 1"): la prima è la partenza, la seconda l'arrivo
     else if (C.pass === "S" && /^[1-9][A-D]?$/.test(t) && out.zona && !out.zp && !out.sub && /^[15679]$/.test(out.zona)) { out.zp = out.zona; out.zona = t[0]; out.sub = t[1] || ""; }
@@ -1295,7 +1312,7 @@ function conferma(opz = {}) {
     if ((campi.includes("arr") || q.zona) && a.x.c.end) { direzioneA(a, null); setReg(a, "arr", "c"); }
     if (campi.includes("t")) { if (bDiPartenza(a)) metteMotore(a, tMotore(a)); setReg(a, "t", "c"); }
     // muro e difesa: B11 / D7 dal quadro; con Invio i tocchi ancora 00 prendono il giocatore proposto
-    for (const tc of q.tocchi) if (!toccoDalQuadro(C.A[a.n], tc.skill, tc.n, tc.val)) return;
+    for (const tc of q.tocchi) if (!toccoDalQuadro(C.A[a.n], tc.skill, tc.n, tc.val, tc.team)) return;
     if (campi.includes("dopo")) {
       const A2 = C.A[a.n];
       for (const y of A2.dopo) if (!y.c.player) { const p = propostaTocco(A2, y); if (p) { cambia(y, (c) => { c.player = p; }); zoneDifesa(A2, y); } }
@@ -1450,8 +1467,23 @@ function disegnaElenco() {
     : C.filtro === "persi" ? `${L.filter((it) => sospettoDi(it)).length} con un possibile attacco mancante su` : `${C.vis.length} su`;
   $("#n-elenco").textContent = `${nVis} ${L.length} ${C.pass === "A" ? "attacchi" : "battute"}${C.squadra === "tutte" ? "" : " · " + sq(C.squadra)}`;
   $("#elenco").innerHTML = C.vis.map((k) => rigaElenco(L, k)).join("");
-  const cur = $("#elenco .cur");
-  if (cur) cur.scrollIntoView({ block: "nearest" });
+  seguiCorrente();
+}
+/* l'elenco resta fermo mentre si avanza; quando la voce corrente arriva a due righe dal fondo (o esce in alto)
+ * salta una volta e la rimette in seconda riga, con gli attacchi successivi in vista. Solo #elenco scorre
+ * (non scrollIntoView, che muove anche i contenitori esterni) */
+let seguiAtteso = false;
+function seguiCorrente() {
+  if (seguiAtteso) return;
+  seguiAtteso = true;
+  requestAnimationFrame(() => {      // dopo il ridisegno; più chiamate nello stesso fotogramma = un solo calcolo
+    seguiAtteso = false;
+    const el = $("#elenco"), cur = el && el.querySelector(".cur");
+    if (!cur) return;
+    const y = cur.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop;   // posizione nell'elenco
+    const h = cur.offsetHeight || 26;
+    if (y < el.scrollTop + h * 0.5 || y + h > el.scrollTop + el.clientHeight - h * 2) el.scrollTop = Math.max(0, y - h);
+  });
 }
 /* clic su una voce dell'elenco: un solo ascoltatore sul contenitore (le righe si rifanno spesso) */
 $("#elenco").addEventListener("click", (e) => {
@@ -1469,8 +1501,7 @@ function spostaCur(prima) {
       const el = $(`#elenco .cr-it[data-k="${k}"]`);
       if (el && L[k]) el.outerHTML = rigaElenco(L, k);
     }
-    const cur = $("#elenco .cur");
-    if (cur) cur.scrollIntoView({ block: "nearest" });
+    seguiCorrente();
   }
   disegnaAzione(); disegnaCampo();
 }
@@ -1572,7 +1603,9 @@ function disegnaAzione() {
         const p = propostaTocco(a, y);
         const pills = sceltaTocco(a, y.c.team).map((n) => `<button data-dt="${y.i}" data-n="${n}" class="${n === y.c.player ? "on" : ""}${n === p && n !== y.c.player ? " prop" : ""}" title="${n} ${esc(nome(y.c.team, n))}${n === p ? " · proposto" : ""}">${n}</button>`).join("");
         return `<div class="cr-dopo"><span class="dt">${tipo(y)} ${esc(y.c.eval || "")}</span><span class="cod ${y.c.team === "*" ? "home" : "away"}${y.c.player ? "" : " z00"}">${y.c.player ? y.c.player + " " + esc(nome(y.c.team, y.c.player)) : "00"}</span>
-          <div class="cr-dg">${pills}</div><button class="ghost cr-dx0" data-dtx="${y.i}" title="Rimuove ${esc(codBreve(y.f[0]))}">✕</button></div>`;
+          <div class="cr-dg">${pills}</div><button class="ghost cr-dx0" data-dtx="${y.i}" title="Rimuove ${esc(codBreve(y.f[0]))}">✕</button>
+          <div class="cr-dv">${COLS_VAL.slice().reverse().map((v) => `<button data-dv="${y.i}" data-v="${esc(v)}" class="${v === y.c.eval ? "on" : ""}" title="Segno ${esc(v)}">${esc(v)}</button>`).join("")}${y.c.skill === "D"
+            ? `<button data-dsq="${y.i}" title="${y.c.team === a.t ? "Diventa difesa di " + esc(sq(avv)) : "Diventa copertura di " + esc(sq(a.t))} (giocatore da scegliere)">⇄ ${y.c.team === a.t ? "Difesa" : "Copertura"}</button>` : ""}</div></div>`;
       }).join("");
       const manca = [];
       if (!D.some((y) => y.c.skill === "B")) { const p = chiDifende(a, avv, MURO_DI_FRONTE[a.x.c.start]); manca.push(`<button data-dadd="B" title="Muro di ${esc(sq(avv))} (quadro: B${p || "11"})">＋ Muro${p ? " " + p : ""}</button>`); }
@@ -1628,6 +1661,17 @@ function disegnaAzione() {
   });
   $$(".cr-prop [data-gx]").forEach((el) => el.onclick = () => { if (impostaGiocatore(it, Number(el.dataset.gx), "x")) disegnaTutto(); $("#q").focus(); });
   $$(".cr-prop [data-alz]").forEach((el) => el.onclick = () => { if (impostaGiocatore(it, Number(el.dataset.alz), "e")) disegnaTutto(); $("#q").focus(); });
+  // segno del tocco e cambio di squadra della difesa (difesa ↔ copertura, giocatore a 00)
+  $$(".cr-prop [data-dv]").forEach((el) => el.onclick = () => {
+    const y = it.dopo.find((z) => z.i === Number(el.dataset.dv));
+    if (y && y.c.eval !== el.dataset.v) { cambia(y, (c) => { c.eval = el.dataset.v; }); dopoAggiornato(it.n); disegnaTutto(); }
+    $("#q").focus();
+  });
+  $$(".cr-prop [data-dsq]").forEach((el) => el.onclick = () => {
+    const y = it.dopo.find((z) => z.i === Number(el.dataset.dsq));
+    if (y) { cambia(y, (c) => { c.team = c.team === "*" ? "a" : "*"; c.player = 0; }); dopoAggiornato(it.n); disegnaTutto(); }
+    $("#q").focus();
+  });
   $$(".cr-prop [data-dtx]").forEach((el) => el.onclick = () => { togliTocco(it, Number(el.dataset.dtx)); disegnaTutto(); $("#q").focus(); });
   $$(".cr-prop [data-dadd]").forEach((el) => el.onclick = () => { if (aggiungiTocco(it, el.dataset.dadd)) disegnaTutto(); $("#q").focus(); });
   $$(".cr-prop [data-est]").forEach((el) => el.onclick = () => {
@@ -2068,11 +2112,16 @@ $("#v-piu").onclick = () => { if (store.get("cr.videoH2", 100) < 100) videoH(vhO
 $("#v-largo").onclick = () => videoLargo(!$("#lavoro").classList.contains("largo"));
 video.addEventListener("dblclick", () => videoLargo(!$("#lavoro").classList.contains("largo")));
 $("#btn-help").onclick = () => $("#help").classList.remove("hidden");
+/* clic nel quadro = si scrive: ogni tasto va nel testo (niente scorciatoie) fino a Invio, Esc o uscita dal quadro */
+let scrivo = false;
+$("#q").addEventListener("mousedown", () => { scrivo = true; });
+$("#q").addEventListener("blur", () => { scrivo = false; });
 $("#q").addEventListener("input", () => {
   const el = $("#q"), p = el.selectionStart;
   el.value = el.value.toUpperCase(); el.setSelectionRange(p, p);
   const q = leggiQuadro(el.value);
-  $("#q-msg").innerHTML = q.err.length ? `<span class="err">${esc(q.err.join(" "))}?</span>` : [q.comb && `combinazione ${esc(q.comb)}`, q.base && `base ${esc(q.base)}`, q.val && `valutazione ${esc(q.val)}`, q.est && esc(EST[q.est]), q.zp && `partenza ${esc(q.zp)}`, q.zona && `arrivo ${esc(q.zona)}${esc(q.sub)}`, q.num !== null && `giocatore ${esc(q.num)}`].filter(Boolean).join(" · ");
+  $("#q-msg").innerHTML = q.err.length ? `<span class="err">${esc(q.err.join(" "))}?</span>` : [q.comb && `combinazione ${esc(q.comb)}`, q.base && `base ${esc(q.base)}`, q.val && `valutazione ${esc(q.val)}`, q.est && esc(EST[q.est]), q.zp && `partenza ${esc(q.zp)}`, q.zona && `arrivo ${esc(q.zona)}${esc(q.sub)}`, q.num !== null && `giocatore ${esc(q.num)}`,
+    ...q.tocchi.map((tc) => `${tc.skill === "B" ? "muro" : "difesa"} ${tc.n}${tc.team ? " " + esc(sq(tc.team)) : ""}${tc.val ? " " + esc(tc.val) : ""}`)].filter(Boolean).join(" · ");
 });
 document.addEventListener("keydown", (e) => {
   if ($("#lavoro").classList.contains("hidden")) return;
@@ -2090,11 +2139,12 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "F10" || e.key === "F11") { e.preventDefault(); spostaT(e.key === "F10" ? -1 : 1); return; }
   if (e.key === "Insert") { e.preventDefault(); toccoDopo(); return; }
   if (e.ctrlKey && (e.key === "e" || e.key === "E")) { e.preventDefault(); apriRilevazione(); return; }
-  if (e.key === "Enter") { e.preventDefault(); conferma(); return; }
-  if (e.key === "Escape") { $("#q").value = ""; $("#q-msg").textContent = ""; return; }
+  if (e.key === "Enter") { e.preventDefault(); scrivo = false; conferma(); return; }
+  if (e.key === "Escape") { scrivo = false; $("#q").value = ""; $("#q-msg").textContent = ""; return; }
+  const libero = vuoto && !(inQ && scrivo);   // quadro vuoto e non scelto con il clic: valgono le scorciatoie
   // valutazione: a quadro vuoto cambia subito; con testo nel quadro il tasto del layout scrive il suo carattere (ù → #)
   const chVal = tastoValutazione(e);
-  if (chVal && vuoto) { e.preventDefault(); impostaValutazione(items()[C.cur], chVal); disegnaTutto(); return; }
+  if (chVal && libero) { e.preventDefault(); impostaValutazione(items()[C.cur], chVal); disegnaTutto(); return; }
   if (chVal && chVal !== e.key) {
     e.preventDefault();
     const el = $("#q"), p = el.selectionStart ?? el.value.length, f = el.selectionEnd ?? p;
@@ -2102,7 +2152,16 @@ document.addEventListener("keydown", (e) => {
     el.dispatchEvent(new Event("input", { bubbles: true }));
     return;
   }
-  if (!vuoto) { if (!inQ) $("#q").focus(); return; }
+  // altri caratteri del codice secondo il layout dei tasti della Rilevazione (à → a, ò → *): sempre nel quadro
+  const chCod = !e.ctrlKey && !e.altKey ? Tasti.carattere(e) : null;
+  if (chCod && chCod !== e.key) {
+    e.preventDefault();
+    const el = $("#q"), p = el.selectionStart ?? el.value.length, f = el.selectionEnd ?? p;
+    el.value = el.value.slice(0, p) + chCod + el.value.slice(f); el.focus(); el.setSelectionRange(p + chCod.length, p + chCod.length);
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+    return;
+  }
+  if (!libero) { if (!inQ) $("#q").focus(); return; }
   // battute: i numeri si scrivono nel quadro ("5 5", "5 1C", l'utente 2026-10-18); proposte con il clic o Invio a quadro vuoto
   if (/^[1-6]$/.test(e.key) && !e.ctrlKey && !e.altKey && C.pass === "A") { e.preventDefault(); scegli(Number(e.key)); return; }
   // A / B = il momento, dove file e programma non sono d'accordo (nessun codice comincia con A o B)

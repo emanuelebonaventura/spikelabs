@@ -1,4 +1,4 @@
-"""Rilevamento persone nel video (YOLO in ONNX su GPU AMD via DirectML).
+"""Rilevamento persone nel video (YOLO in ONNX, DirectML o CPU: vedi dispositivo.py).
 
 Per ogni campione (5 al secondo) salva i riquadri delle persone in pixel del
 video originale. I piedi (centro del bordo basso) si portano in cm sul campo
@@ -40,8 +40,8 @@ def export():
 
 def session():
     import onnxruntime as ort
-    providers = [p for p in ("DmlExecutionProvider", "CPUExecutionProvider") if p in ort.get_available_providers()]
-    s = ort.InferenceSession(MODEL_ONNX, providers=providers)
+    import dispositivo
+    s = ort.InferenceSession(MODEL_ONNX, providers=dispositivo.providers())
     print("esecuzione su:", s.get_providers()[0])
     return s
 

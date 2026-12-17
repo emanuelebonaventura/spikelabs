@@ -1,4 +1,4 @@
-"""Posa dei giocatori nella zona di rete, dentro gli scambi (YOLO11m-pose, ONNX, DirectML).
+"""Posa dei giocatori nella zona di rete, dentro gli scambi (YOLO11m-pose, ONNX, DirectML o CPU).
 
 Il gesto dell'alzata (mani sopra la fronte vicino a rete) è il riferimento più
 diretto della regola dell'utente. Il modello di posa sull'immagine intera perde
@@ -29,7 +29,8 @@ CONF = 0.25
 class Pose:
     def __init__(self):
         import onnxruntime as ort
-        self.s = ort.InferenceSession(MODEL, providers=["DmlExecutionProvider", "CPUExecutionProvider"])
+        import dispositivo
+        self.s = ort.InferenceSession(MODEL, providers=dispositivo.providers())
         self.name = self.s.get_inputs()[0].name
 
     def __call__(self, img):

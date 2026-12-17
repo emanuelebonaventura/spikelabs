@@ -158,7 +158,10 @@ def carico_pc(motivo):
             righe = []
             for p in procs:
                 try:
-                    righe.append((p.cpu_percent(None), p.info["name"], p.info["pid"], p.memory_info().rss))
+                    nm = p.info["name"] or ""
+                    if nm == "System Idle Process":
+                        continue
+                    righe.append((p.cpu_percent(None), nm, p.info["pid"], p.memory_info().rss))
                 except Exception:  # noqa: BLE001
                     pass
             righe.sort(reverse=True)
@@ -166,7 +169,7 @@ def carico_pc(motivo):
             scrivi({"tipo": "carico-pc", "motivo": motivo, "cpu_pc": cpu_pc,
                     "ram_libera_mb": round(psutil.virtual_memory().available / 2**20),
                     "processi": [{"nome": nm, "pid": pid, "cpu": round(c / n, 1), "mb": round(m / 2**20)}
-                                 for c, nm, pid, m in righe[:6] if nm != "System Idle Process"]})
+                                 for c, nm, pid, m in righe[:6]]})
         except Exception:  # noqa: BLE001
             pass
     threading.Thread(target=foto, daemon=True, name="diario-carico").start()
