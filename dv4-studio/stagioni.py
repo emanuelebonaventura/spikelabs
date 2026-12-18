@@ -416,7 +416,7 @@ def clona(da, nome, squadre=True, partite=False, salvati=True):
         if partite and os.path.isdir(os.path.join(src, "scout")):
             shutil.copytree(os.path.join(src, "scout"), os.path.join(dst, "scout"), ignore=shutil.ignore_patterns("*.bak"))
         if salvati:
-            for f in ("analisi.json", "montaggi.json", "fogli-gara.json"):
+            for f in ("analisi.json", "montaggi.json", "fogli-gara.json", "montaggi-ruoli.json"):
                 if os.path.isfile(os.path.join(src, f)):
                     shutil.copy2(os.path.join(src, f), os.path.join(dst, f))
         salva(st)

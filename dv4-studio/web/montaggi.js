@@ -126,8 +126,15 @@ function chipSetPartite() {
 
 // ------------------------------------------------------------------ caricamento delle azioni
 async function carica() {
+  $("#titolo").textContent = M.scelte.size ? `${M.scelte.size} partite · ${F.squadra}` : "";
+  await caricaAzioni();
+  chipSetPartite();
+  chips();
+  calcola();
+}
+/* azioni dei file in M.scelte (lette dal server una volta) in M.azioni, con i tocchi di ogni scambio */
+async function caricaAzioni() {
   const paths = [...M.scelte];
-  $("#titolo").textContent = paths.length ? `${paths.length} partite · ${F.squadra}` : "";
   for (const p of paths) {
     if (M.dati[p]) continue;
     $("#v-msg").textContent = "Caricamento partite…";
@@ -159,9 +166,6 @@ async function carica() {
     sc.get(k).push(a);
   }
   for (const L of sc.values()) { L.sort((x, y) => x.riga - y.riga); L.forEach((a, i) => { a._sc = L; a._i = i; }); }
-  chipSetPartite();
-  chips();
-  calcola();
 }
 
 // ------------------------------------------------------------------ filtri a pastiglie
@@ -601,16 +605,20 @@ function squadraCorrente() {
 }
 function apri(v) {
   if (servonoFile()) return;
+  applicaModello(v);
+  squadraCorrente();
+  campiRicerca(); lavoro();
+  elencoPartite();
+  CUR.base = statoJSON(statoCfg()); aggiornaBarra();
+}
+/* un montaggio salvato → F e blocchi (squadra, giocatori e palleggiatore restano da scegliere) */
+function applicaModello(v) {
   CUR.id = v.id; CUR.nome = v.nome;
   resetRicerca();
   for (const k of SET_F) F[k] = new Set(F_SQUADRA.includes(k) ? [] : v[k] || []);
   Object.assign(F, { testo: v.testo || "", da: v.da || "colpo", a: v.a || "colpo", pre: v.pre ?? MODI.colpo.pre, post: v.post ?? MODI.colpo.post, ordine: v.ordine || "crono",
     regole: v.regole ? JSON.parse(JSON.stringify(v.regole)) : { regole: [], modo: "e" } });
   M.B = bloccoDaModello(JSON.parse(JSON.stringify(v))); M.B[0].nome = v.nome1 || ""; M.bAtt = 0; M.unione = v.unione || "seq";
-  squadraCorrente();
-  campiRicerca(); lavoro();
-  elencoPartite();
-  CUR.base = statoJSON(statoCfg()); aggiornaBarra();
 }
 /* il montaggio com'è adesso, da salvare: ricerca, spezzone e ordine (né i file, né la squadra, né i giocatori) */
 const SET_M = SET_F.filter((k) => !F_SQUADRA.includes(k));
@@ -678,6 +686,179 @@ $("#sv-indietro").onclick = () => menu();
 $("#sv-salva").onclick = () => salva(false);
 $("#sv-salvacome").onclick = () => salva(true);
 $("#sv-cerca").oninput = disegnaMenu;
+
+// ------------------------------------------------------------------ Montaggi per ruolo
+/* Per ogni giocatore della squadra, i montaggi salvati assegnati al suo ruolo, filtrati su di lui e sui file
+ * selezionati: cartella "<Cognome> - <sigla del ruolo>" dentro la cartella scelta, un video per montaggio
+ * ("<Cognome> <nome del montaggio>.mp4"). Impostazioni (montaggi per ruolo, ruoli corretti a mano, cartella) in
+ * stagioni/<s>/montaggi-ruoli.json, una voce. Ruolo dal .dvw (campo 13 di 3PLAYERS, `ruoli` di /api/montaggio). */
+const RUOLI = [["2", "S", "Schiacciatore"], ["3", "O", "Opposto"], ["4", "C", "Centrale"], ["5", "P", "Palleggiatore"], ["1", "L", "Libero"]];
+const SIGLA_R = Object.fromEntries(RUOLI.map(([r, s]) => [r, s]));
+const nomeOk = (s) => String(s).replace(/[\\/:*?"<>|]/g, "-").replace(/[. ]+$/, "").trim();
+const cognomeDi = (g) => String(g.nome || "").replace(/\s+\S\.$/, "").trim() || `n. ${g.numero}`;
+/* sigla dell'avversario in una partita, come nel cartello */
+function siglaAvv(path, squadra) {
+  const d = M.dati[path] || {}, sq = d.squadre || [], sig = d.sigle || [];
+  const i = AliasSq.nome(sq[0]) === squadra ? 1 : 0;
+  return sig[i] || corto(sq[i]) || "?";
+}
+/* giocatori della squadra nelle azioni caricate: chiave come F.giocatore, ruolo più frequente nei file */
+function giocatoriRuolo(squadra) {
+  const G2 = new Map();
+  for (const a of M.azioni) {
+    if (a.squadraNome !== squadra || a.giocatore === null || a.giocatore === undefined || setFuori(a)) continue;
+    const k = `${squadra}|${a.giocatore}`;
+    if (!G2.has(k)) G2.set(k, { k, numero: a.giocatore, nome: a.nome || "", azioni: 0, voti: {}, file: new Set(), perFile: {} });
+    const g = G2.get(k);
+    g.azioni++;
+    g.perFile[a.path] = (g.perFile[a.path] || 0) + 1;
+    if (!g.file.has(a.path)) {
+      g.file.add(a.path);
+      const r = ((M.dati[a.path] || {}).ruoli || {})[`${a.squadra}${String(a.giocatore).padStart(2, "0")}`];
+      if (r) g.voti[r] = (g.voti[r] || 0) + 1;
+    }
+  }
+  return [...G2.values()].map((g) => ({ ...g, ruoloFile: String(Object.entries(g.voti).sort((x, y) => y[1] - x[1])[0]?.[0] || "") }))
+    .sort((x, y) => x.numero - y.numero);
+}
+$("#sv-ruoli").onclick = async () => {
+  if (servonoFile()) return;
+  const montaggi = await Salvati.leggi("montaggi", M.stagione).catch(() => []);
+  if (!montaggi.length) return toast("Nessun montaggio salvato nella stagione", true);
+  const voci = await Salvati.leggi("ruoli", M.stagione).catch(() => []);
+  const R = Object.assign({ id: null, nome: "Montaggi per ruolo", montaggi: {}, ruoli: {}, cartella: "", esclusi: [] }, JSON.parse(JSON.stringify(voci[0] || {})));
+  squadraCorrente();
+  let squadra = F.squadra, gioc = [], inCorso = false;
+  dialog(`<h2>Montaggi per ruolo</h2>
+    <p class="note">Per ogni giocatore spuntato, i montaggi salvati del suo ruolo applicati ai ${M.partite.length} file selezionati con video, solo con le sue azioni. Una cartella per giocatore («Cognome - S») con un video per montaggio.</p>
+    <div class="ru-riga"><label class="small">Squadra <select id="ru-sq">${M.ord.map((t) => `<option ${t === squadra ? "selected" : ""}>${esc(t)}</option>`).join("")}</select></label></div>
+    <h3 class="ru-h">Partite</h3><p class="small">Clic su un set per escluderlo da quella partita (barrato = escluso). Vale per tutti i video e anche nella schermata del montaggio.</p><div id="ru-partite" class="ru-partite"></div>
+    <h3 class="ru-h">Montaggi di ogni ruolo</h3><div id="ru-ruoli"></div>
+    <h3 class="ru-h">Giocatori</h3><div id="ru-gioc" class="ru-gioc"></div>
+    <div class="ru-riga"><label class="small grow">Cartella di destinazione <input type="text" id="ru-cart" readonly placeholder="Nessuna cartella selezionata"></label><button id="ru-scegli">Scegli…</button></div>
+    <div id="ru-esito" class="small"></div>
+    <div class="row-actions"><div class="grow"></div><button id="ru-chiudi">Chiudi</button><button id="ru-salva">Salva impostazioni</button><button class="primary" id="ru-via">Crea i montaggi</button></div>`);
+  $("#dlg-card").style.maxWidth = "min(980px, calc(100vw - 24px))";
+  $("#ru-cart").value = R.cartella || "";
+  const esito = (html) => { const el = $("#ru-esito"); if (el) el.innerHTML = html; };   // la finestra può essere chiusa
+  const ruoloDi = (g) => R.ruoli[g.k] || g.ruoloFile;
+  const daFare = (g) => (R.montaggi[ruoloDi(g)] || []).map((id) => montaggi.find((v) => v.id === id)).filter(Boolean);
+  const disegnaRuoli = () => {
+    $("#ru-ruoli").innerHTML = RUOLI.map(([r, s, t]) => `<div class="ru-r"><span class="ru-rn"><b>${s}</b> ${t}</span><span class="chips">${montaggi.map((v) =>
+      `<button class="chip ${(R.montaggi[r] || []).includes(v.id) ? "on" : ""}" data-r="${r}" data-id="${esc(v.id)}" title="${esc(v.riassunto || "")}">${esc(v.nome)}</button>`).join("")}</span></div>`).join("");
+    $$("#ru-ruoli .chip").forEach((el) => el.onclick = () => {
+      const L = R.montaggi[el.dataset.r] = R.montaggi[el.dataset.r] || [];
+      const i = L.indexOf(el.dataset.id);
+      i < 0 ? L.push(el.dataset.id) : L.splice(i, 1);
+      disegnaRuoli(); disegnaGioc();
+    });
+  };
+  /* azioni del giocatore in ogni partita selezionata (0 = non ha giocato o nessuna azione con timecode) */
+  const perPartita = (g) => {
+    const L = M.partite.filter((p) => M.scelte.has(p.path)).sort((x, y) => data2n(x.data) - data2n(y.data));
+    const sig = L.map((p) => siglaAvv(p.path, squadra));
+    return L.map((p, i) => {
+      const n = g.perFile[p.path] || 0, doppia = sig.filter((x) => x === sig[i]).length > 1;
+      return `<span class="${n ? "" : "zero"}" title="${esc(`${p.data || ""} ${p.casa} – ${p.ospite}`)}">${esc(sig[i])}${doppia && p.data ? " " + esc(p.data.slice(0, 5)) : ""} ${n}</span>`;
+    }).join("");
+  };
+  const disegnaGioc = () => {
+    if (!gioc.length) { $("#ru-gioc").innerHTML = `<span class="small">Nessun giocatore di ${esc(squadra)} nelle azioni dei file selezionati.</span>`; return; }
+    $("#ru-gioc").innerHTML = `<table class="ru-tab"><tr><th></th><th>N.</th><th>Giocatore</th><th>Ruolo</th><th>Video</th></tr>${gioc.map((g) => {
+      const f = daFare(g), r = ruoloDi(g);
+      return `<tr data-k="${esc(g.k)}"><td><input type="checkbox" ${R.esclusi.includes(g.k) ? "" : "checked"}></td><td>${g.numero}</td><td>${esc(g.nome)} <span class="small">· ${g.azioni} azioni</span><div class="ru-pf">${perPartita(g)}</div></td>
+        <td><select><option value="">—</option>${RUOLI.map(([v, s, t]) => `<option value="${v}" ${v === r ? "selected" : ""}>${s} · ${t}</option>`).join("")}</select>${R.ruoli[g.k] && R.ruoli[g.k] !== g.ruoloFile ? ` <span class="small" title="Ruolo nel file: ${esc(SIGLA_R[g.ruoloFile] || "nessuno")}">(corretto)</span>` : ""}</td>
+        <td class="small">${f.length ? `${esc(cognomeDi(g))} - ${SIGLA_R[r]}: ${f.map((v) => esc(v.nome)).join(", ")}` : r ? "nessun montaggio per il ruolo" : "ruolo mancante"}</td></tr>`;
+    }).join("")}</table>`;
+    $$("#ru-gioc tr[data-k]").forEach((tr) => {
+      const k = tr.dataset.k, g = gioc.find((x) => x.k === k);
+      $("input", tr).onchange = (e) => { R.esclusi = R.esclusi.filter((x) => x !== k); if (!e.target.checked) R.esclusi.push(k); };
+      $("select", tr).onchange = (e) => {
+        if (e.target.value && e.target.value !== g.ruoloFile) R.ruoli[k] = e.target.value; else delete R.ruoli[k];
+        disegnaGioc();
+      };
+    });
+  };
+  const disegnaPartite = () => {
+    const L = M.partite.filter((p) => M.scelte.has(p.path));
+    $("#ru-partite").innerHTML = L.map((p) => {
+      const d = M.dati[p.path], fuori = M.setFuori.get(p.path) || new Set();
+      const sets = d ? [...new Set(d.azioni.map((a) => String(a.set)))].filter((x) => x && x !== "undefined").sort() : [];
+      return `<div class="ru-p" data-p="${esc(p.path)}"><span class="d">${esc(p.data || "")}</span><span class="t">${esc(p.casa)} – ${esc(p.ospite)}</span>
+        <span>${sets.map((n) => `<button class="pset ${fuori.has(n) ? "fuori" : ""}" data-s="${n}" title="${fuori.has(n) ? `Set ${n} escluso (clic per includerlo)` : `Clic per escludere il set ${n} di questa partita`}">${n}</button>`).join("")}</span></div>`;
+    }).join("") || `<span class="small">Nessuna partita con video per ${esc(squadra)}.</span>`;
+    $$("#ru-partite .pset").forEach((b) => b.onclick = () => {
+      if (inCorso) return;
+      const p = b.closest(".ru-p").dataset.p, f = M.setFuori.get(p) || new Set();
+      f.has(b.dataset.s) ? f.delete(b.dataset.s) : f.add(b.dataset.s);
+      M.setFuori.set(p, f);
+      gioc = giocatoriRuolo(squadra);
+      disegnaPartite(); disegnaGioc();
+    });
+  };
+  const caricaGioc = async () => {
+    $("#ru-gioc").innerHTML = `<span class="small">Caricamento delle partite…</span>`;
+    M.scelte = new Set(M.partite.filter((p) => p.casa === squadra || p.ospite === squadra).map((p) => p.path));
+    await caricaAzioni();
+    $("#v-msg").textContent = "";
+    gioc = giocatoriRuolo(squadra);
+    disegnaPartite(); disegnaGioc();
+  };
+  disegnaRuoli(); caricaGioc();
+  $("#ru-sq").onchange = (e) => { squadra = e.target.value; store.set("mont.squadra", squadra); caricaGioc(); };
+  $("#ru-scegli").onclick = async () => {
+    const r = await api("/api/scegli", { tipo: "cartella", iniziale: R.cartella || "" });
+    if (r.path) { R.cartella = r.path; $("#ru-cart").value = r.path; }
+  };
+  $("#ru-chiudi").onclick = () => { if (inCorso) return toast("Creazione in corso: attendere la fine", true); chiudiDialog(); };
+  const salvaR = async () => {
+    try { const v = await Salvati.salva("ruoli", M.stagione, { ...R, nome: R.nome || "Montaggi per ruolo" }); R.id = v.id; return true; }
+    catch (e) { toast("Salvataggio non riuscito: " + e.message, true); return false; }
+  };
+  $("#ru-salva").onclick = async () => { if (await salvaR()) toast("Impostazioni salvate"); };
+  $("#ru-via").onclick = async () => {
+    if (!R.cartella) return toast("Nessuna cartella di destinazione selezionata", true);
+    const lista = [];
+    for (const g of gioc) {
+      if (R.esclusi.includes(g.k)) continue;
+      for (const v of daFare(g)) lista.push({ g, v });
+    }
+    if (!lista.length) return toast("Nessun video da creare: assegnare i montaggi ai ruoli e spuntare i giocatori", true);
+    if (!(await salvaR())) return;
+    inCorso = true;
+    ["ru-via", "ru-salva", "ru-sq", "ru-scegli"].forEach((id) => $("#" + id).disabled = true);
+    const fatti = [], vuoti = [], errori = [];
+    const sel = [...M.scelte];
+    try {
+      for (const [i, { g, v }] of lista.entries()) {
+        const cartella = `${R.cartella.replace(/[\\/]+$/, "")}\\${nomeOk(`${cognomeDi(g)} - ${SIGLA_R[ruoloDi(g)]}`)}`;
+        const out = `${cartella}\\${nomeOk(`${cognomeDi(g)} ${v.nome}`)}.mp4`;
+        const dove = `${i + 1} di ${lista.length} · ${cognomeDi(g)} · ${v.nome}`;
+        esito(`${esc(dove)} · preparazione…`);
+        M.scelte = new Set(sel);
+        applicaModello(v);
+        F.squadra = squadra; F.giocatore = new Set([g.k]);
+        calcola();
+        const clip = M.clip.filter((_, j) => M.sel.has(j));
+        if (!clip.length) { vuoti.push(`${cognomeDi(g)} ${v.nome}`); continue; }
+        try {
+          const r = await esportaClip(clip, out);
+          const j = await attendiLavoro(r.chiave, (pct, msg) => esito(`${esc(dove)} · ${clip.length} spezzoni · ${pct}% ${esc(msg)}`));
+          if (j.stato === "fatto") fatti.push(out); else errori.push(`${cognomeDi(g)} ${v.nome}: ${j.messaggio}`);
+        } catch (e) { errori.push(`${cognomeDi(g)} ${v.nome}: ${e.message}`); }
+      }
+    } finally {
+      inCorso = false;
+      video.pause(); M.riproduce = false;
+      ["ru-via", "ru-salva", "ru-sq", "ru-scegli"].forEach((id) => { const el = $("#" + id); if (el) el.disabled = false; });
+    }
+    esito(`<b>${fatti.length} video creati</b> in ${esc(R.cartella)}` +
+      (vuoti.length ? `<div>Senza azioni, non creati: ${esc(vuoti.join(", "))}</div>` : "") +
+      (errori.length ? `<div class="fs-doppi">Non riusciti: ${esc(errori.join(" · "))}</div>` : ""));
+    toast(`Montaggi per ruolo: ${fatti.length} video creati${errori.length ? `, ${errori.length} non riusciti` : ""}`, !!errori.length);
+    if (fatti.length) api("/api/apri-cartella", { path: fatti[0].replace(/\\[^\\]+$/, "") }).catch(() => {});
+  };
+};
 
 async function avvio() {
   M.stagione = await selettoreStagione($("#sel-stagione"), async (n) => {
@@ -757,8 +938,16 @@ function vai(i, riproduci = false) {
   $("#v-stato").textContent = `spezzone ${i + 1} di ${M.clip.length} · ${etichetta(c.a, true)}`;
   disegna(); mostraTempoEvento(); disegnaSopra();
 }
+/* Play dai controlli del video (o barra spaziatrice) dentro lo spezzone corrente = riproduzione del montaggio: si ferma
+ * alla fine dello spezzone e passa al successivo. Fuori dallo spezzone il video scorre libero. */
+video.addEventListener("play", () => {
+  const c = M.clip[M.i];
+  if (G.inCartello || !c || M.videoOra !== c.a.path) return;
+  M.riproduce = video.currentTime >= c.inizio - 0.5 && video.currentTime < c.fine;
+});
+video.addEventListener("pause", () => { M.riproduce = false; });
 video.addEventListener("timeupdate", () => {
-  if (!M.riproduce || M.i < 0) return;
+  if (!M.riproduce || M.i < 0 || video.paused) return;
   const c = M.clip[M.i];
   if (!c || video.currentTime < c.fine) return;
   const dopo = M.clip.findIndex((_, i) => i > M.i && M.sel.has(i));
@@ -890,68 +1079,80 @@ $("#b-esporta").onclick = async () => {
   try {
     $("#prog").classList.remove("hidden");
     $("#prog-msg").textContent = "Preparazione della grafica…";
-    // la grafica la disegna la pagina (stesso disegno dell'anteprima) e va a ffmpeg come PNG
-    const lista = [];
-    const cv = document.createElement("canvas"); cv.width = 1280; cv.height = 720;
-    const striscia = document.createElement("canvas");
-    for (const c of clip) {
-      const x = { path: c.a.path, inizio: c.inizio, fine: c.fine };
-      const ctx = cv.getContext("2d"); ctx.clearRect(0, 0, 1280, 720);
-      const b = graficaSpezzone(ctx, 1280, 720, c);
-      if (b) {
-        striscia.width = 1280; striscia.height = b.h;
-        striscia.getContext("2d").drawImage(cv, 0, b.y, 1280, b.h, 0, 0, 1280, b.h);
-        Object.assign(x, { png: striscia.toDataURL("image/png"), y: b.y });
-      }
-      lista.push(x);
-    }
-    // cartello di ogni blocco davanti al suo primo spezzone (stesso disegno del cartello iniziale)
-    if (cartelliBlocchi()) {
-      for (let i = clip.length - 1; i >= 0; i--) {
-        if (i > 0 && clip[i].b === clip[i - 1].b) continue;
-        await fotogramma(clip[i]);
-        disegnaCartello(cv, video, clipDelBlocco(clip[i].b), clip[i].b);
-        lista.splice(i, 0, { cartello: cv.toDataURL("image/png"), durata: G.cfg.durata || 4 });
-      }
-    }
-    let cartello = null;
-    if (G.cfg.cartello) {
-      await fotogramma(clip[0]);
-      disegnaCartello(cv, video, clip);
-      cartello = { png: cv.toDataURL("image/png"), durata: G.cfg.durata || 4 };
-      disegnaSopra();
-    }
-    const r = await api("/api/montaggio/esporta", { out, clip: lista, cartello });
+    const r = await esportaClip(clip, out);
     M.job = r.chiave;
     $("#prog").classList.remove("hidden");
     $("#prog-msg").textContent = `montaggio di ${r.spezzoni} spezzoni da ${r.video} video…`;
     poll(r.chiave, nomeFile(out));
   } catch (e) { toast(e.message, true); }
 };
+/* Grafica degli spezzoni (stesso disegno dell'anteprima, come PNG) e avvio dell'esportazione sul server.
+ * Usa lo stato della pagina (blocchi, nome del montaggio, squadra, giocatori) per cartelli e didascalie. */
+async function esportaClip(clip, out) {
+  const lista = [];
+  const cv = document.createElement("canvas"); cv.width = 1280; cv.height = 720;
+  const striscia = document.createElement("canvas");
+  for (const c of clip) {
+    const x = { path: c.a.path, inizio: c.inizio, fine: c.fine };
+    const ctx = cv.getContext("2d"); ctx.clearRect(0, 0, 1280, 720);
+    const b = graficaSpezzone(ctx, 1280, 720, c);
+    if (b) {
+      striscia.width = 1280; striscia.height = b.h;
+      striscia.getContext("2d").drawImage(cv, 0, b.y, 1280, b.h, 0, 0, 1280, b.h);
+      Object.assign(x, { png: striscia.toDataURL("image/png"), y: b.y });
+    }
+    lista.push(x);
+  }
+  // cartello di ogni blocco davanti al suo primo spezzone (stesso disegno del cartello iniziale)
+  if (cartelliBlocchi()) {
+    for (let i = clip.length - 1; i >= 0; i--) {
+      if (i > 0 && clip[i].b === clip[i - 1].b) continue;
+      await fotogramma(clip[i]);
+      disegnaCartello(cv, video, clipDelBlocco(clip[i].b), clip[i].b);
+      lista.splice(i, 0, { cartello: cv.toDataURL("image/png"), durata: G.cfg.durata || 4 });
+    }
+  }
+  let cartello = null;
+  if (G.cfg.cartello) {
+    await fotogramma(clip[0]);
+    disegnaCartello(cv, video, clip);
+    cartello = { png: cv.toDataURL("image/png"), durata: G.cfg.durata || 4 };
+    disegnaSopra();
+  }
+  return api("/api/montaggio/esporta", { out, clip: lista, cartello });
+}
+/* fine di un'esportazione: {stato: "fatto" | "errore", messaggio}; avanza(pct, msg) durante il lavoro */
+function attendiLavoro(chiave, avanza) {
+  return new Promise((ok) => {
+    let buchi = 0;
+    const t = setInterval(async () => {
+      let lavori = null;
+      try { lavori = await api("/api/lavori"); } catch { lavori = null; }
+      const j = lavori && lavori[chiave];
+      if (!j) {
+        if (++buchi < 4) return;
+        clearInterval(t);
+        return ok({ stato: "errore", messaggio: lavori ? "lavoro non più presente sul server (riavviato)" : "server non raggiungibile" });
+      }
+      buchi = 0;
+      if (avanza) avanza(j.avanzamento, j.messaggio);
+      if (j.stato !== "in corso") { clearInterval(t); ok(j); }
+    }, 1500);
+  });
+}
 // segue un'esportazione; se il server non risponde più (chiuso o caduto) lo dice invece di restare fermo
-function poll(chiave, file) {
-  let buchi = 0;
-  const t = setInterval(async () => {
-    let lavori = null;
-    try { lavori = await api("/api/lavori"); } catch { lavori = null; }
-    const j = lavori && lavori[chiave];
-    if (!j) {
-      if (++buchi < 4) return;
-      clearInterval(t);
-      $("#prog-msg").textContent = `Esportazione interrotta: ${file}`;
-      toast(`Esportazione di ${file} interrotta: ${lavori ? "lavoro non più presente sul server (riavviato)" : "server non raggiungibile"}. Avviare di nuovo l'esportazione.`, true);
-      return;
-    }
-    buchi = 0;
-    $("#prog-bar").style.width = j.avanzamento + "%";
-    $("#prog-msg").textContent = `${file} · ${j.messaggio}`;
-    if (j.stato !== "in corso") {
-      clearInterval(t);
-      if (j.stato === "fatto") { toast("Montaggio pronto: " + j.messaggio); api("/api/apri-cartella", { path: j.messaggio }).catch(() => {}); }
-      else toast("Montaggio non riuscito: " + j.messaggio, true);
-      setTimeout(() => $("#prog").classList.add("hidden"), 4000);
-    }
-  }, 1500);
+async function poll(chiave, file) {
+  const j = await attendiLavoro(chiave, (pct, msg) => {
+    $("#prog-bar").style.width = pct + "%";
+    $("#prog-msg").textContent = `${file} · ${msg}`;
+  });
+  if (j.stato === "fatto") { toast("Montaggio pronto: " + j.messaggio); api("/api/apri-cartella", { path: j.messaggio }).catch(() => {}); }
+  else if (j.avanzamento === undefined) {
+    $("#prog-msg").textContent = `Esportazione interrotta: ${file}`;
+    toast(`Esportazione di ${file} interrotta: ${j.messaggio}. Avviare di nuovo l'esportazione.`, true);
+    return;
+  } else toast("Montaggio non riuscito: " + j.messaggio, true);
+  setTimeout(() => $("#prog").classList.add("hidden"), 4000);
 }
 // ------------------------------------------------------------------ sovraimpressione
 /* Impostazioni in montaggi.json (voce "grafica"), disegno in grafica.js. */

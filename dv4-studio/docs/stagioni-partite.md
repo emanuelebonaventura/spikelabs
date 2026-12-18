@@ -4,7 +4,7 @@
 Ogni pagina lavora solo sui `.dvw` di `stagioni/<stagione>/scout/` e sottocartelle (`file_stagione`), stagione scelta in alto (`selettoreStagione()`, localStorage `dv4studio.stagione`). Mai altre cartelle del PC. File fuori stagione si portano dentro con Importa.
 
 ## Dati di una stagione
-`stagioni/<nome>/stagione.json` (squadre, combinazioni, chiamate, tabelle, opzioni, `origine`), `scout/`, `cestino/`, `analisi.json`, `montaggi.json`, `fogli-gara.json` (salvati), `.spikelabs/` (bak). Nuova stagione senza base = `predefiniti/stagione.json` (40 combinazioni, 7 chiamate, tabelle); ripiego sulla cartella di DV4.
+`stagioni/<nome>/stagione.json` (squadre, combinazioni, chiamate, tabelle, opzioni, `origine`), `scout/`, `cestino/`, `analisi.json`, `montaggi.json`, `fogli-gara.json`, `montaggi-ruoli.json` (salvati), `.spikelabs/` (bak). Nuova stagione senza base = `predefiniti/stagione.json` (40 combinazioni, 7 chiamate, tabelle); ripiego sulla cartella di DV4.
 
 ## `stagioni.py`
 - Importa Season DV4 (Paradox `TSq.DB`, `TDSq.db`), squadre da .dvw o `.sq` (`squadre_da_file`, anteprima `/api/stagione/squadre-dvw`, applica `/api/stagione/importa-dvw` con `scelte`: aggiungi / aggiungi giocatori assenti / sostituisci / escludi).

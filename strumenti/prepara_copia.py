@@ -64,7 +64,7 @@ def main(dest):
         sp = os.path.join(STUDIO, "stagioni", st)
         if not os.path.isfile(os.path.join(sp, "stagione.json")):
             continue
-        for f in ("stagione.json", "analisi.json", "montaggi.json", "fogli-gara.json"):
+        for f in ("stagione.json", "analisi.json", "montaggi.json", "fogli-gara.json", "montaggi-ruoli.json"):
             if os.path.isfile(os.path.join(sp, f)):
                 copia_file(os.path.join(sp, f), os.path.join(d, "stagioni", st, f))
         os.makedirs(os.path.join(d, "stagioni", st, "scout"), exist_ok=True)

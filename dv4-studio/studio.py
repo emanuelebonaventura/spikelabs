@@ -1676,7 +1676,8 @@ def importa_dv4sync(stagione, nomi, cartella=""):
 # ------------------------------------------------------------------ analisi e montaggi salvati
 # Stanno nella cartella della stagione (stagioni/<nome>/analisi.json, montaggi.json): come le partite,
 # appartengono alla stagione. Le partite scelte si salvano relative a scout/ (None = tutte quelle della squadra).
-SALVATI = {"analisi": "analisi.json", "montaggi": "montaggi.json", "fogli": "fogli-gara.json"}   # fogli: Foglio Gara (foglio_gara.py)
+SALVATI = {"analisi": "analisi.json", "montaggi": "montaggi.json", "fogli": "fogli-gara.json",   # fogli: Foglio Gara (foglio_gara.py)
+           "ruoli": "montaggi-ruoli.json"}                                                       # ruoli: Montaggi per ruolo
 
 
 def _bak_copia(p):
@@ -2442,7 +2443,14 @@ def montaggio_dati(path):
         sq, combos, calls = stagioni.squadre_da_dvw(path)
     except Exception:                               # noqa: BLE001
         sq, combos, calls = [], [], []
-    return {"path": path, "titolo": " - ".join(m.teams), "squadre": m.teams, "giocatori": players(m),
+    # ruolo dei giocatori (campo 13 di 3PLAYERS: 1 libero, 2 schiacciatore, 3 opposto, 4 centrale, 5 palleggiatore)
+    ruoli = {}
+    for sec, team in (("3PLAYERS-H", "*"), ("3PLAYERS-V", "a")):
+        for l in m.section_lines(sec):
+            f = l.split(";")
+            if len(f) > 13 and f[1].strip().isdigit() and f[13].strip().isdigit():
+                ruoli[f"{team}{int(f[1]):02d}"] = int(f[13])
+    return {"path": path, "titolo": " - ".join(m.teams), "squadre": m.teams, "giocatori": players(m), "ruoli": ruoli,
             "sigle": [t.get("codice", "") for t in sq],
             "combinazioni": {c["codice"].upper(): c["descrizione"] for c in combos if c.get("descrizione")},
             "chiamate": {c["codice"].upper(): c["descrizione"] for c in calls if c.get("descrizione")},
@@ -2480,7 +2488,7 @@ def montaggio_esporta(body):
     if fuori:
         raise ValueError("; ".join(f"{n}: {m}" for n, m in fuori))
     out = body["out"]
-    chiave = "montaggio:" + os.path.basename(out)
+    chiave = "montaggio:" + os.path.normcase(os.path.abspath(out))     # percorso intero: stessi nomi in cartelle diverse
     montaggio.avvia(_jobs, _lock, chiave, ffmpeg(), clip, out, body.get("cartello"))
     return {"chiave": chiave, "out": out, "spezzoni": sum(1 for c in clip if not c.get("cartello")),
             "video": len(set(sorgenti.values()))}
