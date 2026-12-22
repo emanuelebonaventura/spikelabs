@@ -1,9 +1,10 @@
 """Analisi video in UN SOLO PASSAGGIO: Giocatori (YOLO11s), Palla (VballNetV4c) e Movimento (segnali).
 
-Prima SpikeLabs lanciava tre processi separati (`persone.py`, `palla.py`, `segnali.py`) che decodificavano
-lo stesso video 3 volte su CPU. Qui un thread dedicato decodifica il video UNA SOLA VOLTA (provando prima
-la decodifica hardware `CAP_VIDEO_ACCELERATION_ANY`, con ripiego automatico su CPU), mentre in parallelo
-il thread principale alimenta VballNetV4c (30 fps), YOLO11s (5 fps) e i segnali di movimento (gli stessi 5 fps).
+Un thread decodifica il video UNA SOLA VOLTA (provando prima la decodifica hardware
+`CAP_VIDEO_ACCELERATION_ANY`, con ripiego automatico su CPU) e affida la preparazione dei fotogrammi a
+`PREPARATORI` thread; il thread principale li riprende in ordine e alimenta VballNetV4c (30 fps), YOLO11s (5 fps)
+e i segnali di movimento (gli stessi 5 fps). Solo il thread principale usa i modelli: due thread insieme su
+DirectML si bloccano.
 
 Scrive esattamente gli stessi tre file `.npz` (`persone_<n>.npz`, `palla_<n>.npz`, `segnali_<n>.npz`) e aggiorna
 i log in `dati/log/<passo>_<n>.txt`, così `pannello.step_status` e SpikeLabs funzionano senza cambiare formato.
@@ -17,6 +18,7 @@ import queue
 import sys
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 import cv2
 import numpy as np
@@ -28,6 +30,7 @@ import segnali as mod_segnali
 from court_calibration import load_calibration
 
 LOG_DIR = os.path.join(HERE, "dati", "log")
+PREPARATORI = 2             # thread che preparano i fotogrammi per i modelli
 
 
 def _apri_video(path):
@@ -46,6 +49,12 @@ def _apri_video(path):
         pass
     cap = cv2.VideoCapture(path)
     return cap, hw
+
+
+def _grigio(frame, size):
+    """Immagine ridotta, grigia e sfocata su cui si contano i pixel cambiati (come in segnali.py)."""
+    return cv2.GaussianBlur(cv2.cvtColor(cv2.resize(frame, size, interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2GRAY),
+                            (5, 5), 0)
 
 
 def _scrivi_log(files, testo):
@@ -110,8 +119,9 @@ def run(name, passi=None, limit_s=None, ball_model_name="V4c", out_dir=None, log
         passo_pal = max(1, int(round(fps / 30.0)))
         step_5 = fps / mod_persone.FPS_OUT
 
-        q = queue.Queue(maxsize=24)
+        q = queue.Queue(maxsize=24)          # limita anche i fotogrammi in preparazione
         stop_ev = threading.Event()
+        prepara = ThreadPoolExecutor(PREPARATORI, thread_name_prefix="prepara")
         err_reader = []
 
         def _put(item):
@@ -122,6 +132,15 @@ def run(name, passi=None, limit_s=None, ball_model_name="V4c", out_dir=None, log
                 except queue.Full:
                     continue
             return False
+
+        def _fotogramma(i, t_sec, frame, take_pal, take_5):
+            """Mette in coda le preparazioni del fotogramma (None = passo non richiesto)."""
+            return _put((
+                i, t_sec,
+                prepara.submit(ball_model.prep, frame) if take_pal else None,
+                prepara.submit(_grigio, frame, seg_size) if take_5 and do_seg else None,
+                prepara.submit(mod_persone.letterbox, frame) if take_5 and do_per else None,
+            ))
 
         def reader():
             i, bad, next_5, last_frame, last_t = 0, 0, 0.0, None, 0.0
@@ -149,7 +168,7 @@ def run(name, passi=None, limit_s=None, ball_model_name="V4c", out_dir=None, log
                             t_est = last_t + (1.0 / fps if fps > 0 else 0.0)
                             cap.set(cv2.CAP_PROP_POS_FRAMES, i + 1)
                             if take_pal and last_frame is not None:
-                                if not _put((i, t_est, last_frame, True, False)):
+                                if not _fotogramma(i, t_est, last_frame, True, False):
                                     break
                             last_t = t_est
                             i += 1
@@ -161,17 +180,14 @@ def run(name, passi=None, limit_s=None, ball_model_name="V4c", out_dir=None, log
                     last_t = t_sec
                     if take_5:
                         next_5 += step_5
-                    if not _put((i, t_sec, frame, take_pal, take_5)):
+                    if not _fotogramma(i, t_sec, frame, take_pal, take_5):
                         break
                     i += 1
             except Exception as e:
                 err_reader.append(e)
             finally:
                 cap.release()
-                try:
-                    q.put(None, timeout=0.5)
-                except queue.Full:
-                    pass
+                _put(None)
 
         tr = threading.Thread(target=reader, daemon=True)
         tr.start()
@@ -189,34 +205,31 @@ def run(name, passi=None, limit_s=None, ball_model_name="V4c", out_dir=None, log
                 item = q.get()
                 if item is None:
                     break
-                i, t_sec, frame, take_pal, take_5 = item
+                i, t_sec, f_palla, f_grigio, f_persone = item
                 ultimo_i = i
 
-                if take_pal:
+                if f_palla:
                     pal_t.append(t_sec)
-                    pal_clip.append(ball_model.prep(frame))
+                    pal_clip.append(f_palla.result())
                     if len(pal_clip) == mod_palla.SEQ:
                         pal_out.append(ball_model.run(pal_clip, W, H))
                         pal_clip = []
 
-                if take_5:
-                    if do_seg:
-                        g = cv2.GaussianBlur(
-                            cv2.cvtColor(cv2.resize(frame, seg_size, interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2GRAY),
-                            (5, 5), 0,
-                        )
-                        if seg_prev is not None:
-                            changed = cv2.absdiff(g, seg_prev) > mod_segnali.DIFF_THR
-                            seg_t.append(t_sec)
-                            seg_v.append([float(changed[masks[k]].mean()) if masks[k].any() else 0.0 for k in seg_names])
-                        seg_prev = g
-                    if do_per:
-                        people, balls = mod_persone.detect(yolo_sess, frame, with_ball=True)
-                        per_ts.append(t_sec)
-                        per_n.append(len(people))
-                        per_b.append(people)
-                        per_bn.append(len(balls))
-                        per_bb.append(balls)
+                if f_grigio:
+                    g = f_grigio.result()
+                    if seg_prev is not None:
+                        changed = cv2.absdiff(g, seg_prev) > mod_segnali.DIFF_THR
+                        seg_t.append(t_sec)
+                        seg_v.append([float(changed[masks[k]].mean()) if masks[k].any() else 0.0 for k in seg_names])
+                    seg_prev = g
+
+                if f_persone:
+                    people, balls = mod_persone.detect(yolo_sess, None, with_ball=True, pronta=f_persone.result())
+                    per_ts.append(t_sec)
+                    per_n.append(len(people))
+                    per_b.append(people)
+                    per_bn.append(len(balls))
+                    per_bb.append(balls)
 
                 ora = time.time()
                 if ora - ultimo_log >= 20.0:
@@ -232,6 +245,7 @@ def run(name, passi=None, limit_s=None, ball_model_name="V4c", out_dir=None, log
                 except queue.Empty:
                     break
             tr.join(timeout=5)
+            prepara.shutdown(wait=False, cancel_futures=True)
 
         if err_reader:
             raise err_reader[0]

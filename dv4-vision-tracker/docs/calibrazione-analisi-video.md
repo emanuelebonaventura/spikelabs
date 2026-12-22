@@ -9,7 +9,10 @@
 - Interfacce: `/calibrazione` di SpikeLabs (`dv4-studio/calibra_web.py`), oppure `1_calibrate_court.py`.
 
 ## Analisi in un passaggio (`analizza_video.py`, `pannello.launch_unificato`)
-Un thread decodifica il video una volta (decodifica hardware `CAP_VIDEO_ACCELERATION_ANY`, ripiego CPU); la GPU (DirectML) alimenta VballNetV4c a 30 fps, YOLO11s a 5 fps e i segnali a 5 fps. Scrive gli stessi `.npz` e log dei passi separati. ~27-30 min per 2 h di 1080p30.
+- Un thread decodifica il video una volta (decodifica hardware `CAP_VIDEO_ACCELERATION_ANY`, ripiego CPU) e affida a `PREPARATORI` (2) thread la preparazione dei fotogrammi: `BallModel.prep`, `persone.letterbox`, `_grigio`. Con più di 2 la velocità non cambia.
+- Il thread principale riprende le preparazioni nell'ordine del video (coda da 24, che limita anche la memoria) e alimenta VballNetV4c a 30 fps, YOLO11s a 5 fps (`persone.detect(…, pronta=)`) e i segnali a 5 fps. Solo lui usa i modelli: due thread insieme su DirectML si bloccano.
+- Scrive gli stessi `.npz` e log dei passi separati. Un errore di lettura o di preparazione ferma l'analisi.
+- Velocità (Radeon RX 9070 XT, tratti da 100 s): 1080p a 60 fps ~455 fotogrammi/s, 1080p a 30 fps ~240; solo CPU (Ryzen 7 9800X3D) ~110 a 60 fps.
 
 ## Passi separati (ancora disponibili)
 - **Persone** (`persone.py`): YOLO11s ONNX 1280×736, persona conf > 0,25, 5 campioni/s. `persone_<p>.npz`: `t`, `n`, riquadri x1 y1 x2 y2 conf (pixel originali); anche candidati palla COCO (`n_ball`, `balls`). Piedi = bordo basso → cm con la calibrazione (battitore vicino fuori quadro ≈ y 1836 cm).

@@ -60,12 +60,13 @@ def letterbox(img):
 BALL_CLASS, BALL_CONF = 32, 0.05   # "sports ball": soglia bassa, si filtra dopo con la traiettoria
 
 
-def detect(sess, img, with_ball=False):
+def detect(sess, img, with_ball=False, pronta=None):
     """Riquadri persona [x1, y1, x2, y2, conf] in pixel dell'immagine originale.
 
     Con with_ball=True ritorna anche i candidati palla [cx, cy, conf].
+    `pronta`: il risultato di letterbox(img) gia' calcolato (img non serve).
     """
-    blob, r, left, top = letterbox(img)
+    blob, r, left, top = pronta or letterbox(img)
     pred = sess.run(None, {sess.get_inputs()[0].name: blob})[0][0]   # (84, N): cx cy w h + 80 classi
     people = _people(pred, r, left, top)
     if not with_ball:

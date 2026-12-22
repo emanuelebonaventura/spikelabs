@@ -14,6 +14,7 @@ ROOT = os.path.dirname(STUDIO)
 sys.path.insert(0, STUDIO)
 sys.path.insert(0, os.path.join(ROOT, "dv4-vision-tracker"))
 
+import analizza_video  # noqa: E402
 import azioni  # noqa: E402
 import battute  # noqa: E402
 import converti  # noqa: E402
@@ -145,6 +146,52 @@ def test_reti_attacchi():
         rete_azioni.PESI = vecchio
 
 
+def test_analisi_video():
+    """Analisi in un passaggio con modelli finti: ogni fotogramma arriva ai modelli una volta, in ordine e fino alla
+    fine del video, e un errore nella preparazione ferma l'analisi invece di bloccarla."""
+    import cv2
+    av, n_foto = analizza_video, 95
+    video = os.path.join(tmp, "analisi.avi")
+    w = cv2.VideoWriter(video, cv2.VideoWriter_fourcc(*"MJPG"), 30, (320, 180))
+    for i in range(n_foto):
+        w.write(np.full((180, 320, 3), 20 + 2 * i, np.uint8))
+    w.release()
+
+    class Palla:
+        def __init__(self, nome):
+            pass
+
+        def prep(self, frame):
+            return float(frame.mean())
+
+        def run(self, clip, larg, alt):
+            return np.array([(1, c, 0, 1) for c in clip], np.float32)
+
+    def rileva(sess, img, with_ball, pronta):
+        return np.full((1, 5), pronta[0].mean() * 255, np.float32), np.zeros((0, 3), np.float32)
+
+    veri = av.partite, av.mod_palla.BallModel, av.mod_persone.session, av.mod_persone.detect
+    av.partite = lambda: {"finta": {"video": video}}
+    av.mod_palla.BallModel, av.mod_persone.session, av.mod_persone.detect = Palla, lambda: None, rileva
+    try:
+        av.run("finta", out_dir=tmp, log_dir=tmp)
+        palla, persone, segnali = (np.load(os.path.join(tmp, f"{p}_finta.npz")) for p in ("palla", "persone", "segnali"))
+        attesi = 20 + 2 * np.arange(n_foto)
+        assert len(palla["x"]) == n_foto // 9 * 9 and np.abs(palla["x"] - attesi[:len(palla["x"])]).max() < 2
+        assert len(persone["t"]) == 16 and (np.diff(persone["t"]) > 0.19).all()
+        # il fotogramma sta in 1280x720 dentro 1280x736: 16 righe di bordo a 114
+        assert np.abs((persone["boxes"][:, 0] * 736 - 16 * 114) / 720 - attesi[::6]).max() < 2, persone["boxes"][:, 0]
+        assert len(segnali["t"]) == 15 and not segnali["v"].any()        # 12 livelli a campione: sotto la soglia
+        Palla.prep = lambda self, frame: 1 / 0
+        try:
+            av.run("finta", passi=["palla"], out_dir=os.path.join(tmp, "ko"), log_dir=tmp)
+            raise AssertionError("l'errore di preparazione non e' arrivato")
+        except ZeroDivisionError:
+            pass
+    finally:
+        av.partite, av.mod_palla.BallModel, av.mod_persone.session, av.mod_persone.detect = veri
+
+
 if __name__ == "__main__":
     try:
         test_pannello()
@@ -154,6 +201,7 @@ if __name__ == "__main__":
         test_propaga_delta_lungo()
         test_tempi_attacchi()
         test_reti_attacchi()
-        print("OK  motore_e_dvw (pannello, battute, tempi degli attacchi, converti, stagioni, riordina, propaga)")
+        test_analisi_video()
+        print("OK  motore_e_dvw (pannello, analisi video, battute, tempi degli attacchi, converti, stagioni, riordina, propaga)")
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
