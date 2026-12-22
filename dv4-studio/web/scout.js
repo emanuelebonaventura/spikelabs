@@ -451,7 +451,8 @@ async function tabellino() {
   $("#tab-dlg").classList.remove("hidden");
   $("#tab-frame").focus();
 }
-function chiudiTabellino() { $("#tab-dlg").classList.add("hidden"); $("#tab-frame").src = "about:blank"; input.focus(); }
+const TITOLO = document.title;                  // con il tabellino aperto il titolo è il nome del suo PDF (tabellino.js)
+function chiudiTabellino() { $("#tab-dlg").classList.add("hidden"); $("#tab-frame").src = "about:blank"; document.title = TITOLO; input.focus(); }
 $("#tab-chiudi").onclick = chiudiTabellino;
 $("#tab-stampa").onclick = () => { const w = $("#tab-frame").contentWindow; w.focus(); w.print(); };
 window.addEventListener("message", (e) => { if (e.data === "chiudi-tabellino") chiudiTabellino(); });

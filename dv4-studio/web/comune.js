@@ -271,11 +271,12 @@ const IMPOSTAZIONI_DEF = {
    * ammesse del secondo (ricezione, muro, difesa dell'altra squadra subito dopo); il primo carattere è quello
    * che si scrive quando il secondo non è ammesso, "" = nessun vincolo. Base: tabella «Codici composti» di DV4,
    * più le coppie che negli scout delle stagioni arrivano almeno al 7% della casella (78 .dvw, 21.834 coppie):
-   * A! → B− 31%, A− → B! 11%, A+ → B/ 28%, A+ → D# 26%, A+ → D/ 13% */
+   * A! → B− 31%, A− → B! 11%, A+ → B/ 28%, A+ → D# 26%, A+ → D/ 13%;
+   * e A− → D/, rara ma corretta: attacco debole e difesa che torna subito nel campo avversario */
   effettiCollegati: {
     SR: { "#": "=", "+": "-", "!": "!", "-": "#+", "/": "/", "=": "" },
     AB: { "#": "=+-", "+": "-/", "!": "!-", "-": "+!", "/": "#", "=": "" },
-    AD: { "#": "=", "+": "-#/", "!": "", "-": "+#", "/": "", "=": "" },
+    AD: { "#": "=", "+": "-#/", "!": "", "-": "+#/", "/": "", "=": "" },
   },
 };
 const EFFETTI_COPPIE = [["SR", "S", "R", "Battuta → Ricezione"], ["AB", "A", "B", "Attacco → Muro"], ["AD", "A", "D", "Attacco → Difesa"]];

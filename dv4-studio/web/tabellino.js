@@ -43,7 +43,6 @@ async function carica(path, zitto) {
   $("#setbar").innerHTML = [["tot", "Tutta la partita"], ...T.dati.set.map((s) => [String(s), "Set " + s])]
     .map(([v, t]) => `<button class="chip ${T.set === v ? "on" : ""}" data-v="${v}">${t}</button>`).join("");
   $$("#setbar .chip").forEach((el) => el.onclick = () => { T.set = el.dataset.v; disegna(); });
-  document.title = `${T.dati.partita.casa} – ${T.dati.partita.ospite} · Tabellino · SpikeLabs`;
   disegna();
 }
 
@@ -205,7 +204,15 @@ function riepiloghi() {
   </div>`;
 }
 
+/* il titolo della pagina è il nome proposto per il PDF: "Tabellino <casa> - <ospite>", più il set se è uno solo.
+ * Dentro la Rilevazione il browser usa il titolo della finestra che la contiene (rimesso da chiudiTabellino) */
+function titolo() {
+  const p = T.dati.partita, qs = new URLSearchParams(location.search);
+  document.title = `Tabellino ${p.casa} - ${p.ospite}${T.set === "tot" ? "" : " - Set " + T.set}`.replace(/[\\/:*?"<>|]/g, "-");
+  if (qs.get("incorporato") && !qs.get("live")) parent.document.title = document.title;
+}
 function disegna() {
+  titolo();
   $$("#setbar .chip").forEach((el) => el.classList.toggle("on", el.dataset.v === T.set));
   const foglio = $("#foglio");
   foglio.innerHTML = testa() + tabella("*") + tabella("a") + riepiloghi() +

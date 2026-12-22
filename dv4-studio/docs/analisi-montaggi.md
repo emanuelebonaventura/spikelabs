@@ -39,4 +39,5 @@
 - `calcola(Match, nomi)`: per giocatore (Set, Punti Tot/BP/V-P, Battuta, Ricezione Pos%/Prf%, Attacco, Muro), totali e righe set, rotazioni, cambio palla, break point, tre tabelle attacco (primo attacco dopo R + / #, dopo R − / !, contrattacco = tutti gli altri; R `/` o assente = contrattacco; se prima attacca chi batte, contrattacco).
 - V-P = punti − errori diretti (S=, A=, A/, R=). Punti BP = fatti battendo; CP = totali − BP. Colonna Set dai campi 3-7 dei giocatori (`*` entrato), fallback dalle righe `>LUp`/`*c`.
 - Foglio A4 verticale unico, `adatta()` riduce il carattere 7,2 → 5,4 pt. Mostra solo chi è sceso in campo. `?incorporato=1` (dentro Rilevazione/Panchina), `?live=1`.
+- Nome proposto per il PDF = titolo della pagina (`titolo()`): `Tabellino <casa> - <ospite>`, più ` - Set N` con un set solo. Dentro la Rilevazione vale il titolo della finestra esterna: lo scrive `titolo()`, lo rimette `chiudiTabellino()`.
 - Test `tests/tabellino.py`: 165 valori uguali al tabellino stampato da DV4 (partita in `dv4-vision-tracker/dati/addestramento/santateresa/`). Manca la colonna Voto di DV4.
