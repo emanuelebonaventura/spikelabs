@@ -14,10 +14,12 @@ ROOT = os.path.dirname(STUDIO)
 sys.path.insert(0, STUDIO)
 sys.path.insert(0, os.path.join(ROOT, "dv4-vision-tracker"))
 
+import azioni  # noqa: E402
 import battute  # noqa: E402
 import converti  # noqa: E402
 import pannello  # noqa: E402
 import propaga  # noqa: E402
+import rete_azioni  # noqa: E402
 import riordina  # noqa: E402
 import stagioni  # noqa: E402
 
@@ -103,6 +105,46 @@ def test_propaga_delta_lungo():
     assert res["modificate"] == 1, res
 
 
+def test_tempi_attacchi():
+    """Scelta dei secondi: i momenti segnalati dal modello, in ordine, con la probabilità entro 1 s."""
+    tocco = lambda team, skill, ev="#": types.SimpleNamespace(team=team, skill=skill, eval=ev, video_time=None)
+    veri = {"a": [103.0], "*": [107.0]}
+    p = types.SimpleNamespace(first_mu=3.0, clock={}, side_key=lambda ra: 1,
+                              features_batch=lambda t, team, s: np.column_stack([t, np.full(len(t), team == "a")]))
+    ra = types.SimpleNamespace(set=1, number=1, serve=types.SimpleNamespace(video_time=100),
+                               touches=[tocco("*", "S"), tocco("a", "R"), tocco("a", "A", "-"), tocco("*", "D"), tocco("*", "A")])
+
+    def modello(X, forza=8.0):
+        return np.array([forza if any(v <= t + 1e-6 < v + 1 for v in veri["a" if a else "*"]) else -4.0 for t, a in X])
+
+    r = azioni.tempi_probabili(p, ra, modello)
+    assert [t for t, _ in r] == [103, 107] and all(q > 0.95 for _, q in r), r
+    assert azioni.place(p, ra, modello) == [103.5, 107.5]
+    piatto = azioni.tempi_probabili(p, ra, lambda X: np.zeros(len(X)))      # il video non dice niente
+    assert piatto[0][0] < piatto[1][0] and piatto[1][1] < 0.85, piatto
+    # le reti si sommano: da sole bastano a spostare la scelta quando gli alberi non dicono niente
+    con = azioni.tempi_probabili(p, ra, lambda X: np.zeros(len(X)), lambda X, dalla: modello(X, 20.0))
+    assert [t for t, _ in con] == [103, 107], con
+
+
+def test_reti_attacchi():
+    """File delle reti: senza file o con altre feature si torna a solo LightGBM; il punteggio non dipende dal resto."""
+    vecchio, rng = rete_azioni.PESI, np.random.default_rng(0)
+    rete_azioni.PESI = os.path.join(tmp, "reti.npz")
+    try:
+        assert rete_azioni.carica(5) is None
+        C, P = rete_azioni.CANALI, {"mu": np.zeros(5), "sd": np.ones(5)}
+        P |= {"inp.weight": rng.normal(size=(C, 6, 1)) / 10, "inp.bias": np.zeros(C), "o.weight": rng.normal(size=(1, C, 1)) / 10, "o.bias": np.zeros(1)}
+        for i in range(len(rete_azioni.DILATAZIONI)):
+            P |= {f"b.{i}.weight": rng.normal(size=(C, C, 3)) / 10, f"b.{i}.bias": np.zeros(C), f"n.{i}.weight": np.ones(C), f"n.{i}.bias": np.zeros(C)}
+        np.savez(rete_azioni.PESI, **{f"{n}/{k}": np.asarray(v, np.float32) for n in ("istanti", "sequenza") for k, v in P.items()})
+        assert rete_azioni.carica(6) is None
+        y = rete_azioni.carica(5)(rng.normal(size=(40, 5)), np.arange(40) * 0.2)
+        assert y.shape == (40,) and np.isfinite(y).all()
+    finally:
+        rete_azioni.PESI = vecchio
+
+
 if __name__ == "__main__":
     try:
         test_pannello()
@@ -110,6 +152,8 @@ if __name__ == "__main__":
         test_converti()
         test_stagioni_e_riordina()
         test_propaga_delta_lungo()
-        print("OK  motore_e_dvw (pannello, battute, converti, stagioni, riordina, propaga)")
+        test_tempi_attacchi()
+        test_reti_attacchi()
+        print("OK  motore_e_dvw (pannello, battute, tempi degli attacchi, converti, stagioni, riordina, propaga)")
     finally:
         shutil.rmtree(tmp, ignore_errors=True)

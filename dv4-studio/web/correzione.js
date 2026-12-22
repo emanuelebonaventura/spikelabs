@@ -191,10 +191,22 @@ function tabellePartita() {
 // elenco modificabile nelle Preferenze (Post-scout → Regole dello scout), in ordine di frequenza: i pesi seguono l'ordine
 const COMB_PALL = (Pref.get("cr.combPalleggiatore") || []).map((c, i) => [String(c).toUpperCase(), [48, 7, 4][i] || 2]);
 const COMB_PALL_TOT = COMB_PALL.reduce((t, [, k]) => t + k, 0) || 1;
+/* palla alta (V) o veloce (X) dalla stessa zona: il punteggio del video (motore, palla_alta.py) sposta il rapporto fra le
+ * due, la somma resta quella del contesto. Il 2% di margine lascia passare una combinazione mai vista in quel contesto. */
+function pesaPalla(s, alta) {
+  if (alta === null || alta === undefined) return;
+  for (const z of ["5", "6", "8", "P"]) {
+    const v = s.get("V" + z) || 0, x = s.get("X" + z) || 0, tot = v + x;
+    if (!tot || !C.combo.has("V" + z) || !C.combo.has("X" + z)) continue;
+    const o = ((v + 0.02 * tot) / (x + 0.02 * tot)) * Math.exp(alta);
+    s.set("V" + z, (tot * o) / (1 + o)); s.set("X" + z, tot / (1 + o));
+  }
+}
 function propComb(a) {
   const pall = a.x.c.player === setterDi(a.x.f, a.t);
   const ammessa = (v) => C.combo.has(v) && (pall ? COMB_PALL.some(([c]) => c === v) : v !== "PP");
   const s = new Map(dist(C.mod.comb, a, 5).v.filter((x) => ammessa(x.v)).map((x) => [x.v, x.p]));
+  pesaPalla(s, a.alta);
   // palleggiatore senza storico sufficiente: frequenze generali, con peso minore di quelle del contesto
   if (pall) for (const [c, k] of COMB_PALL) if (ammessa(c) && !s.has(c)) s.set(c, (0.1 * k) / COMB_PALL_TOT);
   const tot = [...s.values()].reduce((x, y) => x + y, 0) || 1;
@@ -396,7 +408,7 @@ function analizza() {
   // gli altri la tengono
   const T = C.motore && stimeAbbinate(C.motore.tempi, "A", C.A);
   C.motoreOk = !!T && T.filter(Boolean).length >= C.A.length * 0.5;
-  if (C.motoreOk) C.A.forEach((a, k) => { if (T[k]) { a.tm = T[k][0]; a.tmLiv = T[k][1]; } });
+  if (C.motoreOk) C.A.forEach((a, k) => { if (T[k]) { a.tm = T[k][0]; a.tmLiv = T[k][1]; a.alta = T[k][2] ?? null; } });
   if (!C.tDubbi) C.tDubbi = conPassata("A", () => new Set(C.A.filter((a) => (C.reg.A[a.n] || {}).t || dubbioT(a)).filter((a) => a.tm !== undefined).map((a) => a.n)));
   // battute ritrovate nel video dal motore (scout dei colleghi con la battuta non allineata, 2026-11-16): A = scout, B = motore
   const B = C.motore && stimeAbbinate(C.motore.battute, "S", C.S);

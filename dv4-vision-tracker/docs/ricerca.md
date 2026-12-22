@@ -13,11 +13,25 @@ Script in `ricerca/`. Esiti in breve.
 - **Intervallo a priori più lungo dopo un passaggio non scritto**: peggio.
 - **Apprendimento delle combinazioni dalla partita in corso** (`correzione_misura.py`): nessun guadagno; utile solo per basi e battute.
 
+- **Altri LightGBM** (più regolare; 63 foglie e 700 alberi): uguali a quello in uso (≥ 2 s 4,5-4,6%).
+- **Rete temporale da sola** al posto di LightGBM: entro 1 s 95,0% contro 95,4%; meno tempi esatti con l'obiettivo a istanti, più errori ≥ 2 s con quello a sequenza (6,4%).
+- **Quattro partite in più nell'addestramento** (GIR, LET27, VIL26, CBR27): nessun guadagno reale sui tempi.
+- **RAVEL-VB-013** (giocatori, palla e tocchi in un solo modello, 9 fotogrammi 640×360, ONNX, licenza MIT, 230 fps in DirectML) aggiunto al motore, 7 partite con video, 1.962 azioni, ogni partita prevista da un modello addestrato sulle altre: ≥ 2 s 2,85 → 2,55-2,70%, giusti 87,5 → 86,6-88,4% secondo il peso; 3-6 azioni in tutto. Da solo, addestrato su 6 partite: giusti 88,2%, esatti 54,9%, ≥ 2 s 3,72%. Non integrato.
+- **VNL-STES** (tocchi di pallavolo dai fotogrammi): codice e dati pubblici, pesi non trovati.
+- **Claude che guarda i fotogrammi** degli attacchi dubbi (probabilità < 0,95; 20 fotogrammi ogni 0,35 s, 31 attacchi, risposta data prima di vedere il timecode): entro 1 s 28 contro 26 del motore, ≥ 2 s 3 contro 5, esatti 11 contro 15. Pari al motore: nessuna skill.
+
 ## Positivi o in uso
+- **LightGBM + due reti temporali** (`rete_azioni.py`): giusti 83,2 → 86,0%, esatti 63,6 → 65,6%, ≥ 2 s 4,6 → 4,3%; giusti migliori in 20 partite su 24, peggiori in 3. Le reti rendono la probabilità troppo ottimista: soglie dei livelli più alte.
+- **Scelta dei secondi dalla probabilità sommata** (`tempi_probabili`) invece del singolo piazzamento migliore, con intervalli per tipo di azione: stesso modello, 20 partite, giusti 79,7 → 82,2%, entro 1 s 93,8 → 95,0%, ≥ 2 s 6,2 → 5,0%.
 - VballNetV4c per la palla: 93% fotogrammi attorno agli attacchi, contro 47% di YOLO generico.
 - LightGBM + palla + salti sui tempi: battuta la regola fissa sugli attacchi successivi.
 - Rilevatore battute + programmazione dinamica: base di `battute.py`.
 - Lati del campo dal colore delle maglie (`lati_colore*.py`): 97-100% in 7 partite su 10 (non in produzione; produzione usa movimento + modello).
+
+## Quanto resta da guadagnare
+- **Attacchi e free separati** (24 partite, alberi + reti, partita esclusa dall'addestramento): attacchi 4.944, giusti 88,1%, entro 1 s 97,8%, ≥ 2 s 2,2%; free 168, giusti 25,6%, ≥ 2 s 60,7%. Le free sono il 3% delle azioni e metà degli errori ≥ 2 s. Nelle 7 partite con video: attacchi ≥ 2 s 1,4% (26 su 1.907).
+- **Timecode salvati delle free**: nelle 7 partite con video 27 coppie di azioni consecutive, tutte con una free, hanno il secondo uguale o all'indietro (55 free in tutto). Non sono una verità affidabile.
+- **Timecode salvati degli attacchi**: in 36 azioni su 56 con errore ≥ 2 s il motore e i soli tocchi di RAVEL indicano lo stesso punto (14 attacchi, 22 free). Guardati i fotogrammi di 6: in 4 è sbagliato il secondo salvato (3 attacchi su 4, 1 free su 2).
 
 ## Fase B (scout dal solo video, prototipi non uniti)
 - Battute (`battute_det.py`, `battute_stage2.py`): trovate 86,8%, false 7,4%.

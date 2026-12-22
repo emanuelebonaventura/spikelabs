@@ -18,6 +18,7 @@ import json
 import os
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 import lightgbm as lgb
 import numpy as np
@@ -69,11 +70,11 @@ def carica_tutte():
     return names, dati
 
 
-def valuta(names, dati, lgb_params=None, w_prior=1.0, calcola_sic=True):
+def valuta(names, dati, lgb_params=None, calcola_sic=True, insieme=4):
     params = dict(
         n_estimators=400, learning_rate=0.05, num_leaves=31, min_child_samples=40,
         subsample=0.8, subsample_freq=1, colsample_bytree=0.7, reg_lambda=1.0,
-        is_unbalance=True, random_state=42, n_jobs=-1, verbose=-1,
+        is_unbalance=True, random_state=42, n_jobs=max(1, (os.cpu_count() or 4) // insieme), verbose=-1,
     )
     if lgb_params:
         params.update(lgb_params)
@@ -82,11 +83,13 @@ def valuta(names, dati, lgb_params=None, w_prior=1.0, calcola_sic=True):
     tutti_diff = []
     tutti_sic = []  # (score, livello, diff, first)
 
-    for n in names:
-        Xtr = np.vstack([dati[k]["X"] for k in names if k != n])
-        ytr = np.concatenate([dati[k]["y"] for k in names if k != n])
-        clf = lgb.LGBMClassifier(**params)
-        clf.fit(Xtr, ytr)
+    def addestrato(n):
+        return lgb.LGBMClassifier(**params).fit(np.vstack([dati[k]["X"] for k in names if k != n]),
+                                                np.concatenate([dati[k]["y"] for k in names if k != n]))
+
+    # più addestramenti insieme, ognuno con pochi thread: con tutti i core su uno solo LightGBM rende meno
+    pool = ThreadPoolExecutor(insieme)
+    for n, clf in zip(names, pool.map(addestrato, names)):
         model = lambda X, c=clf: c.predict(np.asarray(X), raw_score=True)
 
         d = dati[n]
@@ -105,17 +108,16 @@ def valuta(names, dati, lgb_params=None, w_prior=1.0, calcola_sic=True):
                 acts = azioni.rally_actions(ra)
                 if not acts or any(a.video_time is None for a in acts):
                     continue
-                est = azioni.place(p, ra, model, w_prior=w_prior)
-                for k_i, (a, t_est) in enumerate(zip(acts, est)):
+                est = azioni.tempi_probabili(p, ra, model)
+                for k_i, (a, (scritto, entro1)) in enumerate(zip(acts, est)):
                     if a.team not in d["sq"]:
                         continue
-                    scritto = int(np.floor(t_est))
                     diff = scritto - int(a.video_time)
                     diffs.append(diff)
                     tutti_diff.append((n, diff, k_i == 0, d["collega"], d["deriva"] > 2.0))
                     if calcola_sic:
-                        s = sincronizza.sicurezza(p, ra, a, t_est, model, first=(k_i == 0))
-                        tutti_sic.append((s["sicurezza"], s["livello"], diff, k_i == 0))
+                        s = sincronizza.sicurezza(entro1)
+                        tutti_sic.append((s["entro1"], s["livello"], diff, k_i == 0))
             per_partita[n] = riassunto(diffs)
         finally:
             p.near_team = salva_lati

@@ -11,7 +11,7 @@ Il motore sta in `../dv4-vision-tracker` (doc propria in quel `CLAUDE.md`). Qui 
 - `motore_stato` (calibrazione e errore, passi con `pannello.step_status`, sync, lavoro), `analisi_breve`, `motore_avvia` (passi mancanti con `pannello.launch`, processi staccati: niente riavvio del server), `motore_sincronizza` (`start_sync`; tiene i tempi verificati/corretti), `motore_mancanti` (`start_sync(…, mancanti=True)`: solo la ricerca degli attacchi non scritti), `motore_prepara` (analisi + sincronizzazione in catena), `motore_insegna` (`verita_postscout()`: squadra con combinazioni confermate su ≥ metà degli attacchi, scambi con tutti i timecode validati).
 - API: GET `/api/motore/stato|elenco|info-dvw`, POST `/api/motore/avvia|sincronizza|prepara|insegna|azione|aggiungi|calibra`, `/api/modello`, `/api/modello/addestra|ripristina`.
 - `/api/motore/azione` `azione`: analizza, sincronizza, cambio_campo, battute, includi, escludi, set_veri, rimuovi.
-- Passi: Giocatori (`persone.py`), Palla (`palla.py`, passo `round(fps/30)`), Movimento (`segnali.py`), poi `sincronizza.py`. Il sync si scrive in `.spikelabs/<nome> - sync.dvw` con `.stime.json` (`n`, `codice`, livello, `scritto`).
+- Passi: Giocatori (`persone.py`), Palla (`palla.py`, passo `round(fps/30)`), Movimento (`segnali.py`), poi `sincronizza.py`. Il sync si scrive in `.spikelabs/<nome> - sync.dvw` con `.stime.json` (`n`, `codice`, `entro1`, livello, `scritto`), `.mancanti.json` e `.palla.json` (punteggio palla alta/veloce per attacco). `tempi_motore` li unisce: `[tempo, livello, alta]` per attacco.
 - `quota_battute(path)`: % ricezioni a > 1 s dalla battuta (soglia automatica `battute.QUOTA_NON_ALLINEATE` 20%).
 
 ## Pagine

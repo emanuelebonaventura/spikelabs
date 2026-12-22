@@ -65,6 +65,7 @@ def azioni(m, nomi):
             team = t.team
             riga = t.row.fields
             rot = riga[9 if team == "*" else 10].strip()
+            rot_avv = riga[10 if team == "*" else 9].strip()
             # numero del palleggiatore in campo: la posizione (campi 9-10) letta nei giocatori (14-19 casa, 20-25 ospite)
             pal = ""
             if rot.isdigit():
@@ -93,6 +94,7 @@ def azioni(m, nomi):
                 "fondamentale": t.skill, "tipo": t.type or "", "valutazione": t.eval or "",
                 "combinazione": f["combinazione"], "partenza": f["partenza"], "arrivo": f["arrivo"],
                 "sottozona": f["sottozona"], "rotazione": rot if rot.isdigit() else "", "palleggiatore": pal,
+                "rotazione_avv": rot_avv if rot_avv.isdigit() else "",   # chi riceve una battuta sbagliata non ha tocchi
                 "codice": t.row.code,
                 "p0": coord(4), "p1": coord(5), "p2": coord(6),
                 "est": cod[12] if len(cod) > 12 and cod[12] != "~" else "",

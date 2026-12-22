@@ -2,7 +2,6 @@ import os, sys, time, collections, numpy as np
 sys.path.insert(0, r"C:\Users\incom\Downloads\Aquila\dv4-vision-tracker")
 from azioni import Partita, build, train_lr, train_gbm, place, rally_actions, stima_anticipo_battuta
 from verita import partite
-from sincronizza import sicurezza
 
 # uso: eval_azioni.py partita[:set,set] ...   (con una sola partita: lascia fuori un set alla volta)
 # variabile d'ambiente PALLA=0 per escludere la traiettoria della palla
@@ -13,10 +12,9 @@ for a in sys.argv[1:]:
 use_ball = os.environ.get("PALLA", "1") == "1"
 use_extra = os.environ.get("EXTRA", "1") == "1"          # salti + posa
 trainer = train_gbm if os.environ.get("MODELLO", "gbm") == "gbm" else train_lr
-W_PRIOR = float(os.environ.get("W_PRIOR", "1.0"))
 t0 = time.time()
 P = {n: Partita(n, use_ball=use_ball, use_extra=use_extra) for n, _ in specs}
-print("configurazione:", dict(palla=use_ball, salti_posa=use_extra, modello=trainer.__name__, w_prior=W_PRIOR))
+print("configurazione:", dict(palla=use_ball, salti_posa=use_extra, modello=trainer.__name__))
 for n, sets in specs:
     print(f"{n}: squadra vicina {P[n].near_team}, orologio live su {len(P[n].clock)} scambi")
 PER_SET = len(specs) == 1 or os.environ.get("PER_SET") == "1"
@@ -39,7 +37,7 @@ for n, test_sets in folds:
         acts = rally_actions(ra)
         if not acts or any(a.video_time is None for a in acts):
             continue
-        pred = place(P[n], ra, model, w_prior=W_PRIOR)
+        pred = place(P[n], ra, model)
         base = ra.serve.video_time
         for k, (a, tp) in enumerate(zip(acts, pred), 1):
             base += 3 if k == 1 else 4
@@ -47,7 +45,7 @@ for n, test_sets in folds:
             res["modello"][min(k, 3)].append(e)
             res["regola fissa"][min(k, 3)].append(base - a.video_time)
             per_match[n].append(e)
-            saved.append((n, k, tp, a.video_time, ra.serve.video_time, sicurezza(P[n], ra, a, tp, model, first=k == 1) if os.environ.get('SICUREZZA') else None))
+            saved.append((n, k, tp, a.video_time, ra.serve.video_time, None))
 print(f"fatto ({time.time()-t0:.0f}s)\n")
 for meth in ("regola fissa", "modello"):
     print(meth)

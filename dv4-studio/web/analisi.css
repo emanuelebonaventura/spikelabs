@@ -2,6 +2,8 @@
 :root { --zv0: var(--fg); --zv1: #8ad7ff; --zv2: #c9a0ff; --zv3: #7fd89a; }   /* i quattro valori delle zone */
 .an-center { overflow: hidden; }
 .an-bar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+#fogli { flex-wrap: wrap; width: auto; max-width: 100%; }
+#fogli button { white-space: nowrap; }
 .an-opz { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
 .an-opz select { margin-left: 6px; }
 .foglio { flex: 1; overflow: auto; min-height: 0; }
@@ -96,6 +98,22 @@ svg.campo polygon[data-det]:hover { stroke: #fff; stroke-width: .8; }
 .al-m { display: flex; gap: 8px; align-items: center; }
 .solo-stampa { display: none; }
 
+/* cambio palla, palleggiatore, andamento (analisi-gioco.js) */
+.ag-h { margin: 16px 0 6px; font-size: 14px; }
+.ag-h:first-child { margin-top: 0; }
+.ag-n { max-width: 900px; margin: 12px 0 0; line-height: 1.5; }
+table.an-tab td.ag-m { color: var(--muted); font-size: 11px; }
+table.an-tab td.ag-max { background: var(--sel); }
+table.an-tab td.ag-ult { background: var(--card); }
+table.an-tab td.ag-poco { opacity: .5; }
+table.an-tab td.ag-su { color: var(--ok, #7fd89a); }
+table.an-tab td.ag-giu { color: #ff7a9a; }
+table.an-tab th.ag-p span { display: block; font-weight: 400; font-size: 10px; max-width: 84px; overflow: hidden; text-overflow: ellipsis; }
+.ag-sp svg { display: block; }
+.ag-sp polyline { fill: none; stroke: var(--accent); stroke-width: 1.5; }
+.ag-sp circle { fill: var(--accent); }
+.ag-sp .z0 { stroke: var(--line); stroke-width: 1; }
+
 /* basi per rotazione */
 .campi.basi.rot3 .campo-c { width: 380px; }
 .bdist { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 2px; }
@@ -158,4 +176,11 @@ body.fg-modo > *:not(#fg-out) { display: none !important; }
   svg.campo .rete { stroke: #111; } svg.campo .tre, svg.campo .zl { stroke: #666; }
   table.an-tab th { position: static; background: #fff; }
   table.an-tab tr.tot td { background: #eee; }
+  /* tabelle larghe: niente barre su carta; Andamento più fitto, con una colonna per partita */
+  .scroll-x { overflow: visible; }
+  table.an-tab.ag-and { font-size: 10px; } table.an-tab.ag-and th { font-size: 9px; } table.an-tab.ag-and td, table.an-tab.ag-and th { padding: 3px 4px; }
+  table.an-tab.ag-and td.n i { font-size: 8px; margin-left: 2px; } table.an-tab th.ag-p span { max-width: 52px; font-size: 8px; } .ag-sp svg { width: 90px; height: auto; }
+  .ag-h { break-after: avoid; } table.an-tab tr { break-inside: avoid; }
+  table.an-tab td.eff { color: #4b21bd; } .ag-sp polyline { stroke: #4b21bd; } .ag-sp circle { fill: #4b21bd; } .scroll-x table.an-tab { font-size: 11px; }
+  table.an-tab td.ag-su { color: #1d7a3c; } table.an-tab td.ag-giu { color: #b3261e; } table.an-tab td.ag-max { font-weight: 700; }
 }

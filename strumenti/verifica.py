@@ -98,7 +98,7 @@ def esegui():
     lavori, node = [], shutil.which("node")
     if node:
         # replay e riprendi: motore contro partite di DV4 (dati non nel repository: senza, risultano "SALTATO")
-        for t in ("parse.js", "arrivo_base.js", "colpo_muro.js", "annulla.js", "orario_codici.js", "replay.js", "riprendi.js"):
+        for t in ("parse.js", "arrivo_base.js", "colpo_muro.js", "annulla.js", "orario_codici.js", "replay.js", "riprendi.js", "analisi_gioco.js"):
             lavori.append((t, [node, os.path.join(TESTS, t)], STUDIO, 20))
     # compatibilita_dv4: i .dvw aperti e salvati restano identici a quelli di DV4; tabellino: 165 numeri uguali a DV4
     for t, to in (("live_e_distro.py", 30), ("distro_delta.py", 60), ("sicurezza_rete.py", 30), ("salva_e_versioni.py", 60),

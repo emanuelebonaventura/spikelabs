@@ -75,7 +75,7 @@ def main(dest):
     for f in os.listdir(MOTORE):
         if f.endswith(".py") and not salta(f):
             copia_file(os.path.join(MOTORE, f), os.path.join(m, f))
-    for f in ("azioni_lgbm.txt", "battute_lgbm.txt", "azioni_info.json", "yolo11s_1280.onnx"):
+    for f in ("azioni_lgbm.txt", "battute_lgbm.txt", "palla_alta_lgbm.txt", "azioni_reti.npz", "azioni_info.json", "yolo11s_1280.onnx"):
         src = os.path.join(MOTORE, "modelli", f)
         if os.path.isfile(src):
             copia_file(src, os.path.join(m, "modelli", f))

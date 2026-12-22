@@ -8,6 +8,8 @@ import shutil
 import sys
 import tempfile
 
+import numpy as np
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 STUDIO = os.path.dirname(HERE)
 ROOT = os.path.dirname(STUDIO)
@@ -30,6 +32,9 @@ def test_hls_profili():
     print("OK  video.hls_profilo")
 
 
+RETI = "dv4-vision-tracker/modelli/azioni_reti.npz"
+
+
 def test_distro_elenco():
     el = distro.elenco_programma(ROOT)
     assert "SpikeLabs.bat" in el
@@ -42,12 +47,17 @@ def test_distro_elenco():
     for rel in el:
         assert not rel.endswith(".dvw"), f"File .dvw finito nel pacchetto: {rel}"
         assert not rel.endswith(".bak"), f"File .bak finito nel pacchetto: {rel}"
-        assert not rel.endswith(".npz"), f"File .npz finito nel pacchetto: {rel}"
+        # le analisi video delle partite non si distribuiscono; l'unico .npz ammesso è il modello delle reti
+        assert not rel.endswith(".npz") or rel == RETI, f"File .npz finito nel pacchetto: {rel}"
         if rel.startswith("dv4-studio/stagioni/"):
             assert distro._e_stagione(rel), f"File non permesso dentro stagioni/: {rel}"
         assert os.path.basename(rel) not in (
             "montaggi.json", "conversioni.json", "squadre-alias.json",
         ), f"File locale non previsto nel pacchetto: {rel}"
+    if RETI in el:
+        with np.load(os.path.join(ROOT, *RETI.split("/"))) as z:
+            estranei = [k for k in z.files if k != "partite" and not k.startswith(("istanti/", "sequenza/"))]
+        assert not estranei, f"Nel file delle reti ci sono dati che non sono pesi: {estranei}"
     for cfg in ("tasti.json", "impostazioni.json", "preferenze.json"):
         if os.path.isfile(os.path.join(STUDIO, cfg)):
             assert f"dv4-studio/{cfg}" in el, f"Configurazione mancante dal pacchetto: {cfg}"

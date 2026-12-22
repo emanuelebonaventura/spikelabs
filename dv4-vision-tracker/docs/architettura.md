@@ -13,8 +13,10 @@ Pipeline Python che, dato un `.dvw` scoutizzato e il suo video, trova nel video 
 | `analizza_video.py` | analisi in un solo passaggio (`run(name, passi, …)`) |
 | `persone.py`, `palla.py`, `segnali.py`, `tracking.py`, `traiettoria.py`, `posa.py` | estrattori (vedi analisi-video.md) |
 | `dispositivo.py` | `providers()`: DirectML o CPU per le sessioni ONNX di persone, palla e posa, scelto misurando |
-| `azioni.py` | `Partita`, feature, `build`, `place`, `correggi_lati`, `stima_anticipo_battuta`, `azioni_con_passaggi` |
+| `azioni.py` | `Partita`, feature, `build`, `tempi_probabili`, `place`, `correggi_lati`, `stima_anticipo_battuta`, `azioni_con_passaggi` |
+| `rete_azioni.py` | reti temporali dei tempi degli attacchi, sommate a LightGBM; uso in numpy, addestramento con torch |
 | `battute.py` | rilevatore e riallineamento delle battute |
+| `palla_alta.py` | palla alta o veloce di ogni attacco, per la combinazione proposta dal Post-scout |
 | `sincronizza.py` | addestramento e sincronizzazione (`addestra`, `sincronizza`) |
 | `pannello.py` | stato dei passi (`step_status`), lancio staccato (`launch`, `launch_unificato`), `STEPS`, `VENV_PY` |
 | `tocchi.py` | dataset `dati/tocchi.csv`, una riga per tocco |
@@ -26,8 +28,8 @@ Pipeline Python che, dato un `.dvw` scoutizzato e il suo video, trova nel video 
 - `dati/calibrazioni/<video>.calibration.json`.
 - `dati/persone_<p>.npz`, `palla_<p>.npz`, `segnali_<p>.npz`, `tracce_<p>.npz`, `posa_<p>.npz` (posa non usata).
 - `dati/log/<passo>_<partita>.txt/.err` (letti da `pannello.step_status`; avanzamento `N/M min (S s`). Un passo è "in corso" se il log non ha `scritto`, ha meno di 10 min e, oltre i 30 s, c'è ancora un processo Python con `analizza_video.py` (o lo script del passo) e il nome della partita fra gli argomenti (`_processo_vivo`, psutil, elenco tenuto 2 s): un'analisi fermata torna subito "da fare".
-- `modelli/azioni_lgbm.txt` + `azioni_info.json` (modello attacchi), `battute_lgbm.txt` (rilevatore battute), versioni precedenti `*.AAAA-MM-GG.*` (copiate prima di ogni riaddestramento), `yolo11s_1280.onnx`; palla da `esterni/fast-volleyball-tracking-inference` (VballNetV4c, MIT).
-- Uscita della sincronizzazione: `.spikelabs/<nome> - sync.dvw` accanto allo scout (`sincronizza.output_path`, via `percorsi.sync_di`) + `.stime.json` (per riga A/F/S: `n`, `codice`, stima, scritto, prob, rivale, sicurezza, livello).
+- `modelli/azioni_lgbm.txt` + `azioni_info.json` (modello attacchi), `azioni_reti.npz` (reti temporali degli attacchi), `battute_lgbm.txt` (rilevatore battute), `palla_alta_lgbm.txt` (palla alta o veloce), versioni precedenti `*.AAAA-MM-GG.*` (copiate prima di ogni riaddestramento), `yolo11s_1280.onnx`; palla da `esterni/fast-volleyball-tracking-inference` (VballNetV4c, MIT).
+- Uscita della sincronizzazione: `.spikelabs/<nome> - sync.dvw` accanto allo scout (`sincronizza.output_path`, via `percorsi.sync_di`) + `.stime.json` (per riga A/F/S: `n`, `codice`, stima, scritto, `entro1`, livello) + `.mancanti.json` + `.palla.json`.
 
 ## Convenzioni dei tempi nei .dvw
 - Timecode = campo indice 12, interi; set indice 8. Orologio indice 7.

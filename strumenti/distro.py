@@ -61,6 +61,8 @@ SALTA = ["__pycache__", "*.bak", "*.tmp", "*.pyc", ".claude", ".git"]
 MODELLO = (
     "dv4-vision-tracker/modelli/azioni_lgbm.txt",
     "dv4-vision-tracker/modelli/battute_lgbm.txt",
+    "dv4-vision-tracker/modelli/palla_alta_lgbm.txt",
+    "dv4-vision-tracker/modelli/azioni_reti.npz",
     "dv4-vision-tracker/modelli/azioni_info.json",
 )
 VERSIONI_TENUTE = 10
@@ -485,7 +487,7 @@ def elenco_programma(inst):
     for n in os.listdir(mo):
         if n.endswith(".py"):
             f("dv4-vision-tracker/" + n)
-    for n in ("azioni_lgbm.txt", "battute_lgbm.txt", "azioni_info.json", "yolo11s_1280.onnx"):
+    for n in ("azioni_lgbm.txt", "battute_lgbm.txt", "palla_alta_lgbm.txt", "azioni_reti.npz", "azioni_info.json", "yolo11s_1280.onnx"):
         f("dv4-vision-tracker/modelli/" + n)
     est = "dv4-vision-tracker/esterni/fast-volleyball-tracking-inference"
     f(est + "/LICENSE")

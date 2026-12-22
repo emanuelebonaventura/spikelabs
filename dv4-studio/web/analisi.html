@@ -88,6 +88,7 @@
       <div class="seg" id="fogli">
         <button data-f="tabella" class="on">Tabella</button><button data-f="zone">Zone</button><button data-f="direzioni">Direzioni</button><button data-f="coni">Coni</button>
         <button data-f="combinazioni">Combinazioni</button><button data-f="basi">Basi</button>
+        <button data-f="cambio">Cambio palla</button><button data-f="palleggio">Palleggiatore</button><button data-f="andamento">Andamento</button>
       </div>
       <div id="opz" class="an-opz"></div>
       <div class="grow"></div>
@@ -128,6 +129,9 @@
     <tr><td><b>Break point</b></td><td>vinti = azioni della squadra in battuta in scambi vinti · persi = in scambi persi</td></tr>
     <tr><td><b>Coni</b></td><td>attacco: da posto 4 (e 7, 5) e da posto 2 (e 9, 1) sette settori, 1 lungo linea … 7 diagonale stretta; dal centro (3, 8, pipe) 1 e 7 ai lati vicino a rete, 8 dietro il muro, 2-6 in fondo da sinistra a destra. Il cono si ricava dal punto di arrivo (o dalla zona, se il punto manca). Battuta: le zone di arrivo, un campetto per zona di partenza</td></tr>
     <tr><td><b>Basi</b></td><td>alzate con chiamata del palleggiatore: per ogni chiamata la % di palle a F (front), C (centro), B (back), P (pipe), S (palleggiatore) e il #% dell'attacco che segue</td></tr>
+    <tr><td><b>Cambio palla</b></td><td>per scambio: scambi vinti in ricezione secondo la qualità della ricezione e la rotazione, punto al primo attacco, break nella stessa rotazione. ± = margine al 90%. Bilancio = cambio palla % + break % − 100</td></tr>
+    <tr><td><b>Palleggiatore</b></td><td>a chi va la palla per situazione e per rotazione; ripetizione della scelta: quante volte due palle consecutive nella stessa rotazione vanno allo stesso giocatore (zona, combinazione), accanto alla quota attesa se le scelte fossero indipendenti. Con "avversari" nel filtro: le abitudini del palleggiatore avversario</td></tr>
+    <tr><td><b>Andamento</b></td><td>valore partita per partita di un fondamentale, e confronto fra le ultime partite e le precedenti. ▲ ▼ solo se la differenza supera l'oscillazione normale (90%)</td></tr>
   </table>
   <div class="row-actions"><div class="grow"></div><button class="primary" onclick="$('#help').classList.add('hidden')">Chiudi</button></div>
 </div></div>
@@ -137,6 +141,7 @@
 <script src="/web/scout-engine.js"></script>
 <script src="/web/tasti.js"></script>
 <script src="/web/regole.js"></script>
+<script src="/web/analisi-gioco.js"></script>
 <script src="/web/analisi.js"></script>
 </body>
 </html>

@@ -494,38 +494,97 @@ def gap_logp(gap, first, mu_first=3.0):
 STESSA_MIN = 2.0
 
 
-def place(p, ra, model, w_prior=1.0, w_first=None):
-    """Tempi stimati delle azioni dello scambio (stesso ordine di rally_actions)."""
+# Attesa (s) fra un'azione e la successiva: (stessa squadra?, fondamentale prima, valutazione prima) → media, scarto.
+# Misurata sui tempi confermati di 24 partite; dove non c'è (o con un'azione nascosta in mezzo) vale 4 ± 1,6 s.
+INTERVALLI = {(False, "A", "-"): (3.8, 1.1), (True, "A", "!"): (3.9, 1.1), (False, "A", "+"): (4.4, 2.8),
+              (True, "A", "+"): (5.3, 2.8), (True, "F", "+"): (2.3, 2.2), (True, "F", "#"): (2.4, 2.0)}
+# quanto vale scrivere il secondo prima di quello vero, rispetto a quello esatto: l'utente accetta 1 s di anticipo,
+# non di ritardo. Più alto = tempi più anticipati (0,9: giusti 89% ma esatti 56%)
+VALE_PRIMA = 0.5
+# peso dei punteggi di LightGBM e della somma delle due reti temporali (rete_azioni.py)
+PESO_ALBERI, PESO_RETI = 0.6, 0.25
+
+
+def _lse(a, asse):
+    m = a.max(asse, keepdims=True)
+    return (m + np.log(np.exp(a - m).sum(asse, keepdims=True))).squeeze(asse)
+
+
+def griglia(p, ra):
+    """(istanti, [(azione, nascosta)], [(media, scarto, minimo)] fra un'azione e la seguente, attesa della prima)."""
+    seq = azioni_con_passaggi(ra)
+    s = ra.serve.video_time
+    grid = np.arange(s + 1.0, s + 4 + 5 * len(seq) + 6, STEP)
+    tr = []
+    for (a, ha), (b, hb) in zip(seq, seq[1:]):
+        stessa = a.team == b.team
+        mu, sd = (4.0, 1.6) if ha or hb else INTERVALLI.get((stessa, a.skill, getattr(a, "eval", "")), (4.0, 1.6))
+        tr.append((mu, sd, STESSA_MIN if stessa and a.skill == "A" and b.skill == "A" else 1.0))
+    return grid, seq, tr, gap_logp(grid - s, True, getattr(p, "first_mu", 3.0))
+
+
+def tempi_probabili(p, ra, model, reti=None):
+    """[(secondo da scrivere, probabilità che il tempo vero sia entro 1 s)] per le azioni di rally_actions(ra).
+
+    Somma su tutti i modi di piazzare le azioni dello scambio (in avanti e all'indietro) invece di prendere solo il
+    migliore: di ogni azione esce la probabilità di ogni secondo, e si sceglie il secondo che vale di più, con le azioni in
+    ordine. Un percorso unico sbaglia di più quando due momenti si equivalgono, e non dice quanto è sicuro.
+    model = LightGBM; reti = rete_azioni.carica() (None = solo LightGBM)."""
     if not rally_actions(ra):
         return []
-    seq = azioni_con_passaggi(ra)
-    acts = [t for t, _ in seq]
+    grid, seq, attese, primo = griglia(p, ra)
+    acts, nasc = [t for t, _ in seq], [h for _, h in seq]
     s = ra.serve.video_time
-    grid = np.arange(s + 1.0, s + 4 + 5 * len(acts) + 6, STEP)
-    em = {team: model(p.features_batch(grid, team, p.side_key(ra))) for team in {a.team for a in acts}}
+    em = {}
+    for team in {a.team for a in acts}:
+        X = p.features_batch(grid, team, p.side_key(ra))
+        em[team] = np.asarray(model(X))
+        if reti is not None:
+            em[team] = PESO_ALBERI * em[team] + PESO_RETI * reti(X, grid - s)
     K, M = len(acts), len(grid)
-    best = np.full((K, M), -1e18)
-    back = np.zeros((K, M), int)
-    mu1 = getattr(p, "first_mu", 3.0)
-    best[0] = em[acts[0].team] + (w_first * gap_logp(grid - s, True, mu1) if w_first is not None else w_prior * gap_logp(grid - s, True, mu1))
     G = grid[None, :] - grid[:, None]
-    for k in range(1, K):
-        stessa = acts[k].team == acts[k - 1].team and acts[k].skill == "A" and acts[k - 1].skill == "A"
-        tr = np.where(G >= (STESSA_MIN if stessa else 1.0), w_prior * gap_logp(G, False), -1e18)
-        tot = best[k - 1][:, None] + tr
-        back[k] = np.argmax(tot, axis=0)
-        best[k] = tot[back[k], np.arange(M)] + em[acts[k].team]
+    E = [em[a.team] for a in acts]
     dur = p.clock.get((ra.set, ra.number)) if OROLOGIO else None
     if dur is not None:
         # l'utente preme il punto dopo la fine dello scambio: l'ultima azione non può essere molto dopo
-        over = np.maximum(0, grid - (s + dur - OROLOGIO_MARGINE))
-        best[-1] -= 0.5 * (over / 1.0) ** 2
-    j = int(np.argmax(best[-1]))
-    path = [j]
+        E[-1] = E[-1] - 0.5 * np.maximum(0, grid - (s + dur - OROLOGIO_MARGINE)) ** 2
+    tr = [None]
+    for mu, sd, minimo in attese:
+        tr.append(np.where(G >= minimo - 1e-6, -0.5 * ((G - mu) / sd) ** 2 - np.log(sd / 1.6), -1e18))
+    av = [E[0] + primo]
+    for k in range(1, K):
+        av.append(_lse(av[-1][:, None] + tr[k], 0) + E[k])
+    ind = [np.zeros(M)]
     for k in range(K - 1, 0, -1):
-        j = back[k, j]
+        ind.insert(0, _lse(tr[k] + E[k][None, :] + ind[0][None, :], 1))
+    sec = np.floor(grid + 1e-6).astype(int)
+    s0, N = int(sec[0]), int(sec[-1] - sec[0]) + 1
+    massa = np.zeros((K, N))
+    for k in range(K):
+        q = av[k] + ind[k]
+        q = np.exp(q - q.max())
+        massa[k] = np.bincount(sec - s0, q / q.sum(), minlength=N)
+    vale = massa.copy()
+    vale[:, :-1] += VALE_PRIMA * massa[:, 1:]
+    # secondi in ordine stretto: due azioni non possono finire nello stesso secondo né scambiarsi
+    best, back = vale[0].copy(), []
+    for k in range(1, K):
+        j = np.maximum.accumulate(np.where(best >= np.maximum.accumulate(best), np.arange(N), 0))
+        prec = np.r_[-1e18, best[j][:-1]]
+        back.append(np.r_[0, j[:-1]])
+        best = prec + vale[k]
+    j = int(np.argmax(best))
+    path = [j]
+    for b in reversed(back):
+        j = int(b[j])
         path.append(j)
-    return [x for (_, nascosta), x in zip(seq, grid[path[::-1]]) if not nascosta]
+    path.reverse()
+    return [(s0 + j, float(massa[k, max(0, j - 1):j + 2].sum())) for k, j in enumerate(path) if not nasc[k]]
+
+
+def place(p, ra, model, reti=None):
+    """Tempi stimati delle azioni dello scambio (stesso ordine di rally_actions): metà del secondo scelto."""
+    return [t + 0.5 for t, _ in tempi_probabili(p, ra, model, reti)]
 
 
 # ------------------------------------------------------------------ attacco non scritto
@@ -535,7 +594,7 @@ SOGLIA_MANCANTE = 2.0   # si salvano da qui in su; il Post-scout mostra da cr.so
 
 
 def _punteggio(seq, em, grid, s, mu1):
-    """Valore della programmazione dinamica di `place` per la sequenza [(squadra, fondamentale)] e istanti scelti."""
+    """Valore del miglior piazzamento della sequenza [(squadra, fondamentale)] e istanti scelti."""
     K, M = len(seq), len(grid)
     if K == 0:
         return 0.0, []

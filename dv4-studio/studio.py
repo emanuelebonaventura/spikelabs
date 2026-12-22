@@ -2089,6 +2089,12 @@ def tempi_motore(base):
     # che hanno una stima nel registro; le altre sono la battuta dello scout copiata
     battute = [[t.video_time, stime[str(t.row.index)].get("livello")] if str(t.row.index) in stime else [None, None]
                for ra in Match(sp).rallies for t in ra.touches if t.skill == "S"]
+    # palla alta o veloce vista nel video (palla_alta.scrivi): logaritmo di rapporto, > 0 = alta; None = non calcolata
+    palla = read_json(percorsi.accessorio(os.path.splitext(sp)[0] + ".palla.json"), {}).get("righe", {})
+    if palla:
+        att = [t.row for ra in Match(sp).rallies for t in ra.touches if t.skill == "A"]
+        v = [palla.get(str(r.index)) for r in att]
+        tempi = [[*x, y[0] if y and y[1] == r.code[:4] else None] for x, y, r in zip(tempi, v, att)]
     # righe di scout del file sync: la pagina ne ricava set, punteggio, squadra e giocatore di ogni attacco e battuta
     # e li abbina a quelli del file aperto per scambio (non per ordine): inserire o togliere un attacco non sposta
     # le stime degli altri

@@ -26,10 +26,12 @@ import time
 
 import numpy as np
 
-from azioni import (SOGLIA_MANCANTE, Partita, attacco_mancante, build, correggi_lati, place, rally_actions,
-                    stima_anticipo_battuta)
+from azioni import (SOGLIA_MANCANTE, Partita, attacco_mancante, build, correggi_lati, rally_actions,
+                    stima_anticipo_battuta, tempi_probabili)
 from verita import HERE, partite
+import palla_alta
 import percorsi
+import rete_azioni
 
 MODEL_TXT = os.path.join(HERE, "modelli", "azioni_lgbm.txt")
 MODEL_INFO = os.path.join(HERE, "modelli", "azioni_info.json")
@@ -174,6 +176,7 @@ def addestra():
     # rilevatore delle battute (scout con la battuta non allineata): stesse partite
     import battute
     battute.addestra(names, lambda n: P[n], log=lambda x: print(x, flush=True))
+    palla_alta.addestra(log=lambda x: print(x, flush=True))
 
 
 def model_info():
@@ -187,24 +190,17 @@ def output_path(name):
     return percorsi.sync_di(partite()[name]["dvw"], crea=True)   # in .spikelabs accanto allo scout
 
 
-# soglie del punteggio di sicurezza, rimisurate il 2026-11-26 su 20 partite (3.937 attacchi, senza anticipo,
-# modello a 347 feature con palla 2D e movimento per metà campo):
-# >= 4,00 = ~60% delle azioni, 98,8% entro 1 s, ~1,2% errori >= 2 s (prima a 4,29 era 49,9% con 1,32% >= 2 s).
-SOGLIA_DUBBIO, SOGLIA_SICURO = 2.60, 4.00
+# livelli della stima: probabilità che il tempo vero sia entro 1 s da quello scritto (azioni.tempi_probabili).
+# Con le reti la probabilità esce più ottimista, quindi le soglie sono più alte. Misurati con rete_azioni.py --misura:
+# alta = circa 98,7% entro 1 s davvero, su 8 azioni su 10
+SOGLIA_DUBBIO, SOGLIA_SICURO = 0.85, 0.97               # solo LightGBM
+SOGLIA_DUBBIO_RETI, SOGLIA_SICURO_RETI = 0.95, 0.99     # LightGBM + reti
 
 
-def sicurezza(p, ra, a, t, model, first=False):
-    """Sicurezza della stima: probabilità del modello nell'istante scelto (prob) e del concorrente più
-    forte lontano almeno 1,5 s (rivale). Punteggio = logit(prob) − 0,5·logit(rivale) + 2 se è il primo
-    attacco dopo la battuta (sbaglia 5% contro 15% dei successivi)."""
-    rel = np.arange(-4, 4.01, 0.2)
-    pr = 1 / (1 + np.exp(-np.asarray(model(p.features_batch(t + rel, a.team, p.side_key(ra))))))
-    here = float(pr[np.abs(rel) < 0.5].max())
-    other = float(pr[np.abs(rel) >= 1.5].max())
-    lo = lambda x: float(np.log(np.clip(x, 1e-4, 1 - 1e-4) / (1 - np.clip(x, 1e-4, 1 - 1e-4))))
-    score = lo(here) - 0.5 * lo(other) + (2.0 if first else 0.0)
-    livello = "bassa" if score < SOGLIA_DUBBIO else "media" if score < SOGLIA_SICURO else "alta"
-    return dict(prob=round(here, 3), rivale=round(other, 3), sicurezza=round(score, 2), livello=livello)
+def sicurezza(entro1, reti=False):
+    dubbio, sicuro = (SOGLIA_DUBBIO_RETI, SOGLIA_SICURO_RETI) if reti else (SOGLIA_DUBBIO, SOGLIA_SICURO)
+    livello = "bassa" if entro1 < dubbio else "media" if entro1 < sicuro else "alta"
+    return dict(entro1=round(entro1, 3), livello=livello)
 
 
 def correzioni_utente(name):
@@ -402,6 +398,7 @@ def sincronizza(name, solo_mancanti=False):
     import lightgbm as lgb
     booster = lgb.Booster(model_file=MODEL_TXT)
     model = lambda X: booster.predict(np.asarray(X), raw_score=True)
+    reti = rete_azioni.carica(booster.num_feature())
     p = Partita(name)
     info = {}
     battute_mosse = riallinea_battute(p, info)
@@ -431,22 +428,24 @@ def sincronizza(name, solo_mancanti=False):
             json.dump({"creato": datetime.datetime.now().isoformat(timespec="minutes"), "soglia": SOGLIA_MANCANTE,
                        "scambi": manc}, f)
         print(f"scritto {mancanti_path(name)} ({len(manc)} scambi, {time.time() - t0:.1f} s)", flush=True)
+        if os.path.exists(output_path(name)):
+            palla_alta.scrivi(p, name)
         return
     ultimo_log = 0.0
     for k, ra in enumerate(rs):
         acts = rally_actions(ra)
         if not acts:
             continue
-        pred = place(p, ra, model)
+        pred = [(t + 0.5, q) for t, q in tempi_probabili(p, ra, model, reti)]
         times = {id(a): int(np.floor(t - (ANTICIPO_PRIMA if i == 0 else ANTICIPO_SEGUENTI)))
-                 for i, (a, t) in enumerate(zip(acts, pred))}
+                 for i, (a, (t, _)) in enumerate(zip(acts, pred))}
         for a in acts:
             if a.row.index in keep:
                 times[id(a)] = keep[a.row.index]
-        for a, t in zip(acts, pred):
+        for a, (t, q) in zip(acts, pred):
             info[a.row.index] = dict(stima=round(float(t), 2), scritto=times[id(a)],
                                       n=ordine.get(a.row.index), codice=a.row.code[:4],
-                                      **sicurezza(p, ra, a, t, model, first=a is acts[0]))
+                                      **sicurezza(q, reti is not None))
         last_attack = None
         for i, t in enumerate(ra.touches):
             if t.skill in "AF":
@@ -483,6 +482,8 @@ def sincronizza(name, solo_mancanti=False):
     _scrivi_json_atomico(mancanti_path(name),
                          {"creato": datetime.datetime.now().isoformat(timespec="minutes"), "soglia": SOGLIA_MANCANTE,
                           "scambi": manc})
+    # palla alta o veloce di ogni attacco (Post-scout, combinazione proposta)
+    palla_alta.scrivi(p, name)
     print(f"scritto {out} ({changed} tempi aggiornati, {len(manc)} scambi con un possibile attacco non scritto, "
           f"{time.time() - t0:.1f} s)", flush=True)
 

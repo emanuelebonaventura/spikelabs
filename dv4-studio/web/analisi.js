@@ -1,6 +1,6 @@
 "use strict";
-/* Analisi: un filtro comune (squadra, partite, fondamentale, fase, rotazione…) e cinque fogli
- * (tabella, zone, direzioni, combinazioni, basi), su una o più partite e anche su tutte le squadre.
+/* Analisi: un filtro comune (squadra, partite, fondamentale, fase, rotazione…) e i fogli
+ * (tabella, zone, direzioni, coni, combinazioni, basi; cambio palla, palleggiatore, andamento in analisi-gioco.js), su una o più partite e anche su tutte le squadre.
  * Clic su una cella, una zona o un campetto: le azioni che la compongono, con il video. */
 $("#nav").innerHTML = nav("/analisi");
 const SKILL = { S: "Battuta", R: "Ricezione", E: "Alzata", A: "Attacco", B: "Muro", D: "Difesa", F: "Free ball" };
@@ -17,11 +17,12 @@ const F = { squadra: "", chi: new Set(["propria"]), skill: new Set(["A"]), fatt:
 const SET_F = ["chi", "skill", "fatt", "eval", "tipo", "est", "fase", "ric", "rot", "set", "giocatore", "combo"];
 const O_DEF = { foglio: "tabella", righe: "giocatore", poi: "", zona: "auto", zper: "", dper: "", dvis: "tutti", dmod: "traiettorie",
   cper: "combinazione", cord: "posto", bper: "", cMin: 10, cAlto: 25, cEtich: "np", cGioc: true, cFreccia: true,
-  zval: ["colpi", "perc", "eff", "pf"] };
+  zval: ["colpi", "perc", "eff", "pf"], pchi: "giocatore", pfase: "ricezione", arighe: "giocatore", amis: "eff", ault: 3 };
 // predefiniti dei coni dalle Preferenze (Analisi e Montaggi → Coni); le analisi salvate tengono i loro
 for (const k of ["cMin", "cAlto", "cord", "cEtich", "cGioc", "cFreccia"]) O_DEF[k] = Pref.get("an." + k);
 const O = JSON.parse(JSON.stringify(O_DEF));
-const FOGLI = { tabella: "Tabella", zone: "Zone", direzioni: "Direzioni", coni: "Coni", combinazioni: "Combinazioni", basi: "Basi" };
+const FOGLI = { tabella: "Tabella", zone: "Zone", direzioni: "Direzioni", coni: "Coni", combinazioni: "Combinazioni", basi: "Basi",
+  cambio: "Cambio palla", palleggio: "Palleggiatore", andamento: "Andamento" };
 const CUR = { id: null, nome: "", base: null };   // analisi aperta (id null = nuova, non salvata)
 let ALIAS = {};                                 // nome nel file → nome scelto (squadre-alias.json)
 const nomeSq = (n) => ALIAS[n] || n;
@@ -372,7 +373,6 @@ function calcola() {
   opzioni("#f-combo", "combo", (a) => (a.fondamentale === "E" ? a.chiamata : a.fondamentale === "A" ? a.combinazione : ""),
     (a, v) => `${v} ${descr(a.path, v)}`.trim(), (a) => (a.fondamentale === "E" ? "chiamate" : "combinazioni"));
   A.vista = A.azioni.filter((a) => passa(a));
-  $("#n-azioni").textContent = `${A.vista.length} azioni`;
   disegna();
   aggiornaBarra();
 }
@@ -452,7 +452,8 @@ function sel(id, testo, voci, val) {
 }
 function disegna() {
   $$("#fogli button").forEach((b) => b.classList.toggle("on", b.dataset.f === O.foglio));
-  ({ tabella, zone, direzioni, coni, combinazioni, basi })[O.foglio]();
+  $("#n-azioni").textContent = `${A.vista.length} azioni`;
+  ({ tabella, zone, direzioni, coni, combinazioni, basi, cambio, palleggio, andamento })[O.foglio]();
   $$("#foglio [data-det]").forEach((el) => el.onclick = (e) => { e.stopPropagation(); apriDet(el); });
 }
 const DET = new Map();                         // id della cella → azioni, per il clic
@@ -978,7 +979,14 @@ video.addEventListener("timeupdate", () => { if (fine !== null && video.currentT
 
 // ------------------------------------------------------------------ esportazione
 function daTabella(t) {
-  return [...t.querySelectorAll("tr")].map((tr) => [...tr.children].map((td) => td.innerText.replace(/\s+/g, " ").trim()));
+  // numero e valore piccolo accanto (percentuale, numero di azioni) staccati: "498 (39%)", non "49839%"
+  const testo = (td) => {
+    const c = td.cloneNode(true);
+    c.querySelectorAll("i").forEach((x) => { if (td.classList.contains("n")) x.textContent = ` (${x.textContent})`; });
+    c.querySelectorAll("span").forEach((x) => x.prepend(" "));
+    return c.textContent.replace(/\s+/g, " ").trim();
+  };
+  return [...t.querySelectorAll("tr")].map((tr) => [...tr.children].map(testo));
 }
 function descriviFiltro(modello = false) {
   const v = (k, nomi) => [...F[k]].map((x) => (nomi ? nomi[x] || x : x)).join(", ");
@@ -1013,7 +1021,7 @@ $("#b-excel").onclick = () => {
 };
 $("#b-stampa").onclick = () => {
   const partite = [...new Set(A.vista.map((a) => a.partita))];
-  const nome = { tabella: "Tabella", zone: "Zone", direzioni: "Direzioni", coni: "Coni", combinazioni: "Combinazioni", basi: "Basi" }[O.foglio];
+  const nome = FOGLI[O.foglio];
   $("#stampa-tit").innerHTML = `<h2>${esc(nome)} · ${esc(tutte() ? "tutte le squadre" : F.squadra)}</h2>
     <div>${esc(descriviFiltro())}</div><div class="pp">${partite.length} partite: ${esc(partite.join(" · "))}</div>`;
   window.print();
@@ -1155,7 +1163,7 @@ async function modoFoglio(t) {
         cc.forEach((x) => c.appendChild(x.cloneNode(true)));
         if (cc.length) box.appendChild(c);
         else { box.innerHTML = `<div class="fg-vuoto">Nessun campo per questo riquadro</div>`; box.dataset.vuoto = "1"; }
-      } else if (A.vista.length) box.innerHTML = $("#foglio").innerHTML;
+      } else if (A.vista.length || EXP) box.innerHTML = $("#foglio").innerHTML;
       else { box.innerHTML = `<div class="fg-vuoto">Nessuna azione con questo filtro</div>`; box.dataset.vuoto = "1"; }
       out.appendChild(box);
       /* stesse proporzioni del riquadro in Excel (p.ar = larghezza / altezza): se l'immagine è più bassa del riquadro
