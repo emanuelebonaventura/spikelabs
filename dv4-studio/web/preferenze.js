@@ -93,8 +93,37 @@ function disegnaSezioni() {
   $("#sezioni").innerHTML = PREF_SCHEMA.map((s) => {
     const n = VOCI.filter(([s2, g, v]) => s2 === s && modificata(v, g)).length;
     return `<button data-s="${s.id}" class="${!PF.cerca && PF.sez === s.id ? "on" : ""}">${esc(s.t)}${n ? `<span class="pf-n" title="Preferenze modificate">${n}</span>` : ""}</button>`;
-  }).join("") + `<button data-s="aggiornamenti" class="${!PF.cerca && PF.sez === "aggiornamenti" ? "on" : ""}">Aggiornamenti${agg ? `<span class="pf-n" title="Aggiornamento disponibile">1</span>` : ""}</button>`;
+  }).join("") + `<button data-s="aggiornamenti" class="${!PF.cerca && PF.sez === "aggiornamenti" ? "on" : ""}">Aggiornamenti${agg ? `<span class="pf-n" title="Aggiornamento disponibile">1</span>` : ""}</button>`
+    + `<button data-s="backup" class="${!PF.cerca && PF.sez === "backup" ? "on" : ""}">Copie di sicurezza${PF.bk && avvisoBackup(PF.bk) ? `<span class="pf-n" title="${esc(avvisoBackup(PF.bk))}">!</span>` : ""}</button>`;
   $$("#sezioni button").forEach((b) => b.onclick = () => { PF.sez = b.dataset.s; PF.cerca = ""; $("#cerca").value = ""; history.replaceState(null, "", "#" + PF.sez); disegna(); });
+}
+
+/* Copie di sicurezza (backup.py): uno zip al giorno di stagioni, impostazioni e calibrazioni, senza video */
+function disegnaBackup() {
+  const s = PF.bk, mb = (b) => (b / 1e6).toFixed(1).replace(".", ",") + " MB";
+  if (!s) { $("#contenuto").innerHTML = `<div class="empty">Stato delle copie non disponibile.</div>`; return; }
+  const av = avvisoBackup(s);
+  $("#contenuto").innerHTML = `
+    <div class="pf-testa"><h2>Copie di sicurezza</h2><div class="grow"></div><button class="primary" id="bk-ora">Esegui ora</button></div>
+    <div class="pf-g">
+      <h3>Copia giornaliera</h3>
+      <div class="pf-r"><div class="pf-l"><b>Copia automatica</b><span class="small">Partite, file corretti, squadre, analisi e montaggi salvati, impostazioni e calibrazioni. Video esclusi. Controllo ogni 30 minuti e all'uscita, solo se qualcosa è cambiato.</span></div>
+        <div class="pf-c"><div class="seg" id="bk-att"><button data-v="1" class="${s.attivo ? "on" : ""}">Attiva</button><button data-v="" class="${s.attivo ? "" : "on"}">Disattivata</button></div></div></div>
+      <div class="pf-r"><div class="pf-l"><b>Cartella</b><span class="small"><code>${esc(s.cartella)}</code></span></div>
+        <div class="pf-c" style="gap:8px"><button id="bk-cart">Cambia…</button><button class="ghost" id="bk-apri" ${s.copie ? "" : "disabled"}>Apri</button></div></div>
+      <div class="pf-r"><div class="pf-l"><b>Ultima copia: ${s.copie ? esc(s.quando) : "nessuna"}</b>
+        <span class="small">${s.copie ? `${s.partite} partite · ${mb(s.byte)} · copie conservate: ${s.copie}, dal ${esc(s.prima)}` : "Prima copia circa un minuto dopo l'avvio di SpikeLabs"}. Conservate le ultime 30 e una al mese per un anno.</span>
+        ${av ? `<span class="small" style="color:var(--bad)">${esc(av)}</span>` : ""}</div></div>
+      <div class="pf-r"><div class="pf-l"><span class="small">Ripristino di una partita: estrarre la sua cartella dallo zip nella stessa posizione dentro <code>dv4-studio\\stagioni</code>. Per annullare una singola modifica: Partite → ⋯ → Versioni precedenti.</span></div></div>
+    </div>`;
+  const fai = async (azione, valore) => {
+    try { const r = await api("/api/backup", { azione, valore }); if (r.cartella) { PF.bk = r; disegna(); } return true; }
+    catch (e) { toast(e.message, true); return false; }
+  };
+  $("#bk-ora").onclick = async (e) => { e.target.disabled = true; if (await fai("esegui")) toast("Copia eseguita"); else e.target.disabled = false; };
+  $("#bk-cart").onclick = () => fai("cartella");
+  $("#bk-apri").onclick = () => fai("apri");
+  $$("#bk-att button").forEach((b) => b.onclick = () => fai("attivo", !!b.dataset.v));
 }
 
 function disegnaAggiornamenti() {
@@ -249,6 +278,7 @@ function disegna() {
   disegnaSezioni();
   const q = PF.cerca.trim().toLowerCase();
   if (!q && PF.sez === "aggiornamenti") { disegnaAggiornamenti(); return; }
+  if (!q && PF.sez === "backup") { disegnaBackup(); return; }
   const sez = q ? PREF_SCHEMA : PREF_SCHEMA.filter((s) => s.id === PF.sez);
   let html = "";
   for (const s of sez) {
@@ -341,8 +371,9 @@ function collega() {
   try { PF.imp = (await api("/api/impostazioni")).valori || {}; } catch { /* restano i predefiniti */ }
   try { await Tasti.carica(); } catch { /* layout predefinito */ }
   try { PF.agg = await api("/api/aggiornamenti/stato"); } catch { PF.agg = null; }
-  if (PF.sez !== "aggiornamenti" && !PREF_SCHEMA.some((s) => s.id === PF.sez)) PF.sez = "generale";
+  PF.bk = await api("/api/backup").catch(() => null);
+  if (!["aggiornamenti", "backup"].includes(PF.sez) && !PREF_SCHEMA.some((s) => s.id === PF.sez)) PF.sez = "generale";
   $("#cerca").oninput = (e) => { PF.cerca = e.target.value; disegna(); };
-  addEventListener("hashchange", () => { const h = location.hash.slice(1); if (h === "aggiornamenti" || PREF_SCHEMA.some((s) => s.id === h)) { PF.sez = h; PF.cerca = ""; $("#cerca").value = ""; disegna(); } });
+  addEventListener("hashchange", () => { const h = location.hash.slice(1); if (h === "aggiornamenti" || h === "backup" || PREF_SCHEMA.some((s) => s.id === h)) { PF.sez = h; PF.cerca = ""; $("#cerca").value = ""; disegna(); } });
   disegna();
 })();

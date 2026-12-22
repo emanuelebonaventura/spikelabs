@@ -70,5 +70,8 @@
 .rete-trovati { margin: 8px 0; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .rete-st { display: flex; gap: 18px; flex-wrap: wrap; margin: 10px 0 4px; }
 .rete-st label { display: flex; gap: 8px; align-items: center; font-size: 13px; }
+.rete-pin { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 6px; font-size: 13px; }
+.rete-pin b { font-size: 17px; letter-spacing: 3px; font-variant-numeric: tabular-nums; }
+.imp-r.ver-r { grid-template-columns: 120px 1fr auto; cursor: default; }
 .rete-r .rete-stato { display: grid; justify-items: end; gap: 2px; text-align: right; }
 .imp-scelte:has(#imp-rete) { grid-template-columns: 1fr 1fr 1fr; }

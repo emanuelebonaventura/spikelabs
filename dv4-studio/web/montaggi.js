@@ -1032,13 +1032,22 @@ async function cambiaTempo(nuovo) {
   if (!scarto) return;
   try {
     const vecchio = c.a.path;
-    const r = await api("/api/montaggio/tempo", { path: vecchio, changes: { [c.a.riga]: t } });
+    const r = await api("/api/montaggio/tempo", { path: vecchio, versione: M.dati[vecchio].versione, changes: { [c.a.riga]: t } });
+    M.dati[vecchio].versione = r.versione;
     T.ultimoScarto = scarto;
     aggiornaAzione(c.a, t);
     rimappa(vecchio, r.salvato);
     const pr = testoPropagato(r.propagato);
     toast(`Tempo ${fmtT(t)} (${scarto > 0 ? "+" : ""}${scarto} s) salvato in ${nomeFile(r.salvato)}${pr.testo}`, pr.errore);
-  } catch (e) { toast("Salvataggio del timecode non riuscito: " + e.message, true); }
+  } catch (e) { if (!(await rileggi(e, c.a.path))) toast("Salvataggio del timecode non riuscito: " + e.message, true); }
+}
+/* partita cambiata in un'altra finestra (Rilevazione, Post-scout): si rileggono le sue azioni, niente viene scritto */
+async function rileggi(e, path) {
+  if (!e.dati || !e.dati.conflitto) return false;
+  delete M.dati[path];
+  await caricaAzioni(); calcola();
+  toast("Partita modificata in un'altra finestra: elenco aggiornato, timecode non salvato. Ripetere l'operazione", true);
+  return true;
 }
 /* la prima correzione su un file originale fa nascere il "<nome> - sync.dvw": da lì in poi
  * la partita è quella (l'originale non si tocca mai) */
@@ -1075,7 +1084,8 @@ $("#t-tutti").onclick = async () => {
   if (!dt) return;
   try {
     const vecchio = c.a.path;
-    const r = await api("/api/montaggio/sposta", { path: vecchio, secondi: dt });
+    const r = await api("/api/montaggio/sposta", { path: vecchio, versione: M.dati[vecchio].versione, secondi: dt });
+    M.dati[vecchio].versione = r.versione;
     for (const a of M.dati[vecchio].azioni) {
       for (const k of ["t", "t_azione", "t_fine"]) if (a[k] !== null && a[k] !== undefined) a[k] = Math.max(0, a[k] + dt);
     }
@@ -1083,7 +1093,7 @@ $("#t-tutti").onclick = async () => {
     calcola();
     const pr = testoPropagato(r.propagato);
     toast(`Spostati ${r.righe} timecode di ${dt > 0 ? "+" : ""}${dt} s in ${nomeFile(r.salvato)}${pr.testo}`, pr.errore);
-  } catch (e) { toast("Operazione non riuscita: " + e.message, true); }
+  } catch (e) { if (!(await rileggi(e, c.a.path))) toast("Operazione non riuscita: " + e.message, true); }
 };
 
 // ------------------------------------------------------------------ esportazione

@@ -5,7 +5,7 @@ Pagina unica per completare un file (combinazioni, basi, arrivi, colpo, timecode
 ## API
 - GET `/api/correzione/apri?path=`: legge il `- corretto` se c'è, altrimenti lo scout; tabelle combinazioni/chiamate **della stagione**; video; registro; `storico` (righe delle partite della stagione e di addestramento tranne questa, preferendo il loro `- corretto`, con cache); `motore` = `tempi_motore` (tempi di attacchi e `battute` dal `- sync` + livello da `.stime.json`; B vuoto dove il sync non ha livello e coincide con lo scout; `righe` = righe di scout del sync, per l'abbinamento per scambio; `mancanti` = `<sync>.mancanti.json` → `scambi` [{set, pt, t, team, gain, naf}] o null se mai cercati).
 - POST `/api/motore/mancanti` (`path`): `motore_mancanti` → `start_sync(chiave, mancanti=True)` = `sincronizza.py <partita> --mancanti` (sync invariato), lavoro tipo `mancanti`.
-- POST `/api/correzione/salva` (`partita`, `registro`): al primo salvataggio copia lo scout in `- corretto.dvw`, poi `componi(base=…)`, `.bak` una volta. Salvataggio automatico 1,5 s dopo ogni modifica.
+- POST `/api/correzione/salva` (`partita`, `registro`): al primo salvataggio copia lo scout in `- corretto.dvw`, poi `componi(base=…)`; versione, conflitti e versioni precedenti come in `formato-dvw.md` (`conflittoCorrezione`). Salvataggio automatico 1,5 s dopo ogni modifica.
 
 ## Registro `<nome> - corretto.correzione.json` (in `.spikelabs`)
 `{A: {n: {comb, base, arr, est, dopo, t, zp?, t0?, z0?}}, S: {n: {arr, zp, t, t0?}}, firme: {A: [...], S: [...]}, mancanti: {"set|punteggio": "no"}, fine: bool}`; valori `c` confermato / `a` automatico. Chiave = numero d'ordine dell'attacco o della battuta nel file aperto (non cambia inserendo alzate).

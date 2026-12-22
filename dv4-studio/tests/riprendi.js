@@ -1,12 +1,19 @@
-// Riprendere a metà: ricostruisco lo stato da metà file e confronto con quello del motore che ha giocato fin lì.
-const fs = require("fs");
+// Riprendere una partita a metà: dopo ogni punto lo stato ricostruito dalle sole righe del file (Partita.riprendi) deve
+// essere quello del motore che ha giocato fin lì. uso: node tests/riprendi.js [file.dvw ...] (senza file: riferimento)
 const { Partita } = require("../web/scout-engine.js");
-const file = process.argv[2];
-const rows = fs.readFileSync(file, "latin1").split("[3SCOUT]")[1].split(/\r?\n/).filter((l) => l.trim()).map((l) => l.split(";"));
-for (const cut of [200, 450, 700, rows.length]) {
-  // taglio subito dopo una riga di punto
-  let k = cut; while (k < rows.length && !/^[*a]p\d/.test(rows[k - 1][0])) k++;
-  const P = new Partita().riprendi(rows.slice(0, k));
-  const last = rows.slice(0, k).reverse().find((f) => f[14] !== "");
-  console.log(`righe ${k}: set ${P.set} punteggio ${P.score["*"]}-${P.score.a} set vinti ${P.setsWon["*"]}-${P.setsWon.a} batte ${P.serving} palleggiatori ${P.setter["*"]}/${P.setter.a} in campo casa ${P.lineup["*"].join(",")} (file: ${last.slice(14, 20).join(",")})`);
-}
+const { rigioca, riferimento } = require("./replay.js");
+const files = process.argv.length > 2 ? process.argv.slice(2) : riferimento();
+if (!files.length) { console.log("SALTATO: partite di riferimento non presenti su questo PC"); process.exit(0); }
+// fra un set e l'altro chi batte lo decide la finestra delle formazioni: si confronta solo a set in corso
+const stato = (P) => ({ set: P.set, inSet: P.inSet, punteggio: P.score, setVinti: P.setsWon, batte: P.inSet ? P.serving : "", palleggiatori: P.setter,
+  campo: P.lineup, cambi: P.subs, timeout: P.timeouts, finita: P.finished });
+let punti = 0, errori = 0;
+for (const file of files) rigioca(file, (P) => {
+  punti++;
+  const a = stato(P), b = stato(new Partita(P.o).riprendi(P.rows.map((r) => r.f)));
+  for (const k of Object.keys(a)) if (JSON.stringify(a[k]) !== JSON.stringify(b[k])) {
+    if (errori++ < 5) console.log(`${file.split(/[\\/]/).pop()} riga ${P.rows.length}, ${k}: motore ${JSON.stringify(a[k])}, ripresa ${JSON.stringify(b[k])}`);
+  }
+});
+console.log(`riprendi: ${files.length} partite, ${punti} riprese, ${errori} stati diversi`);
+if (errori) process.exit(1);

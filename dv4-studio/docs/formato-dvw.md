@@ -4,7 +4,8 @@ Riferimenti: manuale DV4 in `dv4-studio/Doc/` (testo e figure con `pypdf`, poppl
 
 ## File
 - CR LF (ma alcuni file di colleghi sono LF: `componi` conserva il fine riga del file di partenza), cp1252. Testi esadecimali = `chr(15)+"2"+hex`.
-- Caratteri fuori cp1252 nei percorsi (`Camera0=`) diventano `?`: `percorsi.trova_video` tratta `?` come jolly (`_con_jolly`).
+- Caratteri fuori cp1252 (`testo_dvw.py`, gestore errori `"dvw"`): lettera più vicina (`ł` → `l`), `?` solo se non esiste; i byte cp1252 non definiti si conservano. `/api/scout/squadra` restituisce `adattati`, la pagina li segnala (`testoAdattati`).
+- Nei percorsi (`Camera0=`) diventano sempre `?`: `percorsi.trova_video` tratta `?` come jolly (`_con_jolly`).
 - Sezioni principali: `[3MATCH]`, `[3TEAMS]`, `[3MORE]`, `[3SET]`, giocatori casa/ospite, `[3ATTACKCOMBINATION]`, `[3SETTERCALL]`, `[3VIDEO]` (`Camera0=<percorso assoluto>`), `[3SCOUT]`.
 - Giocatori: campo 12 `L`/`C`; campi 3-7 posizione di partenza per set o `*` se entrato (libero `*` solo nei set in cui ha toccato palla); ruolo 1 libero, 2 schiacciatore, 3 opposto, 4 centrale, 5 palleggiatore; vuoto invece di 0.
 - `[3MATCH]` nuova partita come DV4 4.03.22: campo 5 tipo, 7 numero, seconda riga con data in giorni dal 30/12/1899 e `52515`. Parziali del 5° set a 5/10/12.
@@ -53,6 +54,14 @@ Valutazioni per fondamentale: `VALUTAZIONI` / `valutazioniDi(sk)` / `descValutaz
 - Senza base (`_da_zero`): partita nuova come sopra. Noti non replicati: `GENERATOR-NAM`, `R`/`L` in `[3MATCH]`. `[3MORE]` dai campi di `meta` (vuoti se assenti).
 - Timecode modificati da Montaggi/Revisione: si riscrive solo quel campo.
 
+## Salvataggio (`salvataggi.py`)
+- `lock(path)`: un lucchetto per partita (scout, corretto e sync insieme), preso da ogni scrittura: Rilevazione, Post-scout, Montaggi, dati partita, squadra, conversione, importazioni.
+- `versione(*path)`: impronta del contenuto, data dalle API di apertura e di salvataggio. La pagina la rimanda; `controlla()` la confronta sotto il lucchetto e, se il file è cambiato, solleva `Conflitto` (409) senza scrivere. `sovrascrivi: true` = scelta "Mantieni questa pagina". Nel Post-scout l'impronta comprende il registro.
+- Pagina: `Conflitto` in `comune.js` (striscia in alto, non blocca). `sorveglia()` controlla al ritorno sulla finestra (GET `/api/partita/versione`, `tipo=correzione` per il Post-scout). "Ricarica dal file" con modifiche in sospeso le conserva prima con `/api/partita/scarta`. Finché la striscia è aperta i salvataggi restano sospesi.
+- `scrivi_byte()`: file temporaneo, fsync, sostituzione.
+- `conserva()`: prima scrittura = `.bak` in `.spikelabs/` (originale, mai riscritto); poi `.spikelabs/versioni/<nome>.dvw.<data-ora>[.motivo].bak`, con il registro del Post-scout. Una ogni 10 minuti; sempre per conflitti, ripristini, conversioni e importazioni. Restano le ultime 20 e l'ultima di ogni giorno per 30 giorni. Il sync ha solo il `.bak`.
+- Ripristino: Partite → ⋯ → Versioni precedenti (GET `/api/partita/versioni`, POST `/api/partita/ripristina`); prima conserva la versione attuale.
+
 ## Versioni di una partita
 Cartella per partita: `stagioni/<s>/scout/[<sottocartella utente>/]<nome partita>/` (`percorsi.nome_partita` = nome scout senza `&`), dentro:
 - `<nome>.dvw` = **Scout** (mai modificato in automatico);
@@ -67,7 +76,7 @@ Chiamata dopo ogni salvataggio dello scout (Rilevazione `scout_salva`, Montaggi 
 - righe aggiunte/tolte nello stesso punto; righe solo del corretto (alzate aggiunte) restano;
 - abbinamento per firma: punti/rotazioni = ancore, codici = squadra+fondamentale+set;
 - registro del Post-scout riallineato (chiavi per ordine) e campi riportati segnati `c`; `firme` tolte (la pagina le rifà all'apertura);
-- `.bak` della destinazione la prima volta. Le modifiche fatte nel corretto non tornano nello scout.
+- La destinazione passa da `conserva()`. Le modifiche fatte nel corretto non tornano nello scout.
 - "Sposta tutta la partita" (`montaggio_sposta`) sposta anche corretto, sync, `t0` del registro e `scritto` in `.stime.json` (`_sposta_stime`).
 - Messaggio: `testoPropagato` in `comune.js`.
 

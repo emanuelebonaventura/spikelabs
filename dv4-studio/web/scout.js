@@ -126,10 +126,10 @@ async function apriPartita(path, ripresa = false) {
     if (ripresa) { store.set("scout.ultima", ""); location.replace("/"); return; }   // la partita di prima non c'è più: si torna alle Partite
     return toast("Apertura non riuscita: " + e.message, true);
   }
-  R.path = path;
+  R.path = path; Conflitto.chiudi();
   if (!R.incorporato) { store.set("scout.ultima", path); store.set("partita.attiva", path); }
   if (!/[\\/]dv4-studio[\\/]stagioni[\\/]/i.test(path))
-    toast("File fuori dalle stagioni di SpikeLabs: al primo salvataggio viene creata una copia .bak", false);
+    toast("File fuori dalle stagioni di SpikeLabs: prima di ogni modifica la versione precedente resta nella cartella .spikelabs", false);
   const tab = R.st || {};
   const P = new ScoutEngine.Partita({ squadre: R.dati.squadre, combinazioni: R.dati.combinazioni, chiamate: R.dati.chiamate,
     tabelle: tab.tabelle || {}, default: { skill: "A", type: (tab.opzioni || {}).tipo_default || "H", eval: "+" },
@@ -144,7 +144,7 @@ async function apriPartita(path, ripresa = false) {
   applicaColoriPartita(R.dati.squadre);
   // file aperto e altre versioni della partita: si salva prima di cambiare
   selettoreFile($("#file-ver"), path, async (p) => {
-    if (R.dirty) await salva();
+    if (R.dirty && !(await salva())) return;
     if (/ - corretto\.dvw$/i.test(p)) toast("File corretto aperto: le modifiche vanno in questo file", false);
     apriPartita(p);
   });
@@ -446,7 +446,7 @@ function momentoRiga(i) {
  * prima si salva, così i numeri comprendono l'ultimo punto */
 async function tabellino() {
   if (!R.path) return;
-  if (R.dirty) await salva(true);
+  if (R.dirty && !(await salva(true))) return;
   $("#tab-frame").src = "/tabellino?incorporato=1&path=" + encodeURIComponent(R.path);
   $("#tab-dlg").classList.remove("hidden");
   $("#tab-frame").focus();
@@ -1155,12 +1155,12 @@ $("#b-cart-a").onclick = () => cartellino("a");
 $("#b-sq-h").onclick = () => modificaSquadra("*");
 $("#b-sq-a").onclick = () => modificaSquadra("a");
 $("#b-sqd").onclick = async () => {
-  if (R.dirty) await salva(true);                      // si leggono le squadre dal file salvato
+  if (R.dirty && !(await salva(true))) return;         // si leggono le squadre dal file salvato
   const r = await squadreDvwNellaStagione(R.nome, R.path);
   if (r && R.nome) R.st = await api("/api/stagione?nome=" + encodeURIComponent(R.nome));
 };
 $("#b-chiudi").onclick = async () => {
-  if (R.dirty) await salva();
+  if (R.dirty && !(await salva())) return;
   video.pause(); R.P = null; R.dirty = false;
   await api("/api/overlay", { stato: null }).catch(() => {});   // l'overlay di OBS si nasconde
   store.set("scout.ultima", ""); store.set("scout.sessione", null);   // chiusa davvero: la Rilevazione riparte dall'elenco
@@ -1263,284 +1263,6 @@ function etichetteVideo() {
   $("#k-sx").textContent = Tasti.etichetta(Tasti.tastoDi("fine-sx"));
   $("#k-dx").textContent = Tasti.etichetta(Tasti.tastoDi("fine-dx"));
 }
-
-// ------------------------------------------------------------------ panchina (pagina web pubblica)
-/* Con la panchina accesa la Rilevazione manda lo stato della partita a ogni cambio (al massimo ogni 0,7 s):
- * righe, azione in corso, punteggio, formazioni. Il server (panchina.py) la mostra in sola lettura. */
-const PAN = { attiva: false, t: null, firma: "", poll: null };
-async function panchinaStato() {
-  try { const s = await api("/api/panchina"); PAN.attiva = !!s.attiva; pulsantePanchina(s); return s; } catch { return null; }
-}
-function pulsantePanchina(s) {
-  const b = $("#b-panchina");
-  if (!b) return;
-  const ko = s.attiva && (s.tunnel === "non raggiungibile" || s.tunnel === "fermo" || (s.tunnel || "").startsWith("errore") || (s.hls && s.hls.errore));
-  const warn = s.attiva && !ko && (s.tunnel === "riconnessione" || s.tunnel === "lento" || (s.hls && s.hls.lento));
-  b.classList.toggle("pan-on", !!s.attiva && !ko && !warn);
-  b.classList.toggle("pan-warn", !!warn);
-  b.classList.toggle("pan-err", !!ko);
-  b.textContent = !s.attiva ? "Panchina"
-    : ko ? `Panchina ⚠`
-      : warn ? `Panchina ◐ ${s.spettatori || 0}`
-        : `Panchina ● ${s.spettatori || 0}`;
-  const det = !s.attiva ? "Pagina web pubblica per la panchina"
-    : `Panchina attiva · tunnel: ${s.tunnel || "in avvio"}${s.ping_ms != null ? ` (${s.ping_ms} ms)` : ""}${s.hls && s.hls.lento ? " · codifica lenta" : ""} · ${s.spettatori || 0} collegati`;
-  b.title = det;
-}
-function panchinaInvia(subito) {
-  if (!PAN.attiva || !R.P || !R.path) return;
-  clearTimeout(PAN.t);
-  PAN.t = setTimeout(() => {
-    const P = R.P;
-    const in_corso = P.rally.filter((c) => !c.call).map((c) => ScoutEngine.toString({ ...c, type: c.type || "~", player: c.player ?? 0 }));
-    const firma = [P.rows.length, P.rows.length ? P.rows[P.rows.length - 1].f.join(";") : "", in_corso.join(" "), P.serving, JSON.stringify(P.lineup), JSON.stringify(P.setter), P.subs["*"], P.subs.a, P.timeouts["*"], P.timeouts.a].join("|");
-    if (firma === PAN.firma && !subito) return;
-    PAN.firma = firma;
-    const partita = { meta: R.dati.meta, squadre: R.dati.squadre, combinazioni: R.dati.combinazioni, chiamate: R.dati.chiamate,
-      video: "", righe: P.rows.map((r) => r.f), durate: R.dati.durate || {} };
-    const stato = { set: P.set, score: P.score, setsWon: P.setsWon, serving: P.serving, finished: P.finished, subs: P.subs, timeouts: P.timeouts, lineup: P.lineup, setter: P.setter };
-    api("/api/panchina", { azione: "aggiorna", payload: { partita, stato, parziali: parziali(P.rows), in_corso, rec: recQui() } }).catch(() => {});
-  }, subito ? 0 : 700);
-}
-// ------------------------------------------------------------------ overlay per OBS
-/* Punteggio per la diretta (richiesta dell'utente 2026-10-24): la pagina /overlay, aggiunta in OBS come sorgente
- * Browser, legge da /api/overlay quello che la Rilevazione manda a ogni cambio. Impostazioni di questo PC
- * (localStorage overlay.cfg); le sigle per codice squadra (overlay.sigla.<codice>). */
-const OVL = { firma: "", t: null, poll: null };
-const OVL_DEF = { pos: "tl", nomi: "sigla", ordine: "casa", parziali: true, avvisi: true, visibile: true, scala: 1, col: { "*": "#ffb870", a: "#8ad7ff" } };
-function ovlCfg() { const c = store.get("overlay.cfg", {}) || {}; return { ...OVL_DEF, ...c, col: { ...OVL_DEF.col, ...(c.col || {}) } }; }
-function ovlSigla(t) {
-  const q = (R.dati && R.dati.squadre[t]) || {};
-  const def = (q.codice || "").replace(/\d+$/, "") || (q.nome || "").replace(/[^A-Za-zÀ-ú]/g, "").slice(0, 3);
-  return store.get("overlay.sigla." + (q.codice || q.nome || t), "") || def.toUpperCase();
-}
-function overlayInvia(subito) {
-  clearTimeout(OVL.t);
-  OVL.t = setTimeout(() => {
-    const P = R.P;
-    const stato = P && R.dati ? {
-      squadre: { "*": { nome: R.dati.squadre["*"].nome, sigla: ovlSigla("*") }, a: { nome: R.dati.squadre.a.nome, sigla: ovlSigla("a") } },
-      set: P.set, score: P.score, setsWon: P.setsWon, serving: P.serving, finished: P.finished, timeouts: P.timeouts,
-      parziali: parziali(P.rows), sx: lato("sx"), cfg: ovlCfg(),
-    } : null;
-    const firma = JSON.stringify(stato);
-    if (firma === OVL.firma && !subito) return;
-    OVL.firma = firma;
-    api("/api/overlay", { stato }).catch(() => {});
-  }, subito ? 0 : 120);
-}
-function overlayDialogo() {
-  const c = ovlCfg(), url = location.origin + "/overlay";
-  const sq = (t) => (R.dati && R.dati.squadre[t]) || {};
-  const opz = (v, l, cur) => `<option value="${v}" ${String(cur) === String(v) ? "selected" : ""}>${l}</option>`;
-  dialog(`<h2>Overlay punteggio per OBS</h2>
-    <p class="note">In OBS: Sorgenti → + → <b>Browser</b>, incollare l'URL, larghezza 1920, altezza 1080. Lo sfondo è trasparente; il punteggio segue la rilevazione in tempo reale. Le impostazioni valgono subito, senza toccare OBS.</p>
-    <div class="ov-t">OBS su questo PC</div>
-    <div class="row-actions" style="margin:4px 0 10px"><input type="text" readonly value="${esc(url)}" id="ov-url" style="flex:1"><button id="ov-copia">Copia URL</button><button id="ov-apri" class="ghost">Anteprima</button></div>
-    <div class="ov-t">OBS su un altro PC (altra rete)</div>
-    <div id="ov-rem" class="ov-rem"></div>
-    <div class="ov-g">
-      <label>Posizione <select id="ov-pos">${opz("tl", "In alto a sinistra", c.pos)}${opz("tr", "In alto a destra", c.pos)}${opz("tc", "In alto al centro", c.pos)}${opz("bl", "In basso a sinistra", c.pos)}${opz("br", "In basso a destra", c.pos)}${opz("bc", "In basso al centro", c.pos)}</select></label>
-      <label>Dimensione <select id="ov-scala">${[0.75, 1, 1.25, 1.5].map((v) => opz(v, Math.round(v * 100) + "%", c.scala)).join("")}</select></label>
-      <label>Nomi <select id="ov-nomi">${opz("sigla", "Sigla", c.nomi)}${opz("nome", "Nome completo", c.nomi)}</select></label>
-      <label>Ordine <select id="ov-ordine">${opz("casa", "Casa sopra", c.ordine)}${opz("lati", "Squadra di sinistra sopra", c.ordine)}</select></label>
-      ${["*", "a"].map((t) => `<label>${esc(sq(t).nome || (t === "*" ? "Casa" : "Ospite"))}<span style="display:flex;gap:6px"><input type="text" id="ov-sig-${t === "*" ? "h" : "a"}" maxlength="6" value="${esc(ovlSigla(t))}" style="width:90px" title="Sigla"><input type="color" id="ov-col-${t === "*" ? "h" : "a"}" value="${esc(c.col[t])}" title="Colore"></span></label>`).join("")}
-    </div>
-    <div style="display:flex;gap:18px;flex-wrap:wrap;margin-top:10px">
-      <label class="chk"><input type="checkbox" id="ov-parz" ${c.parziali ? "checked" : ""}> Parziali dei set</label>
-      <label class="chk"><input type="checkbox" id="ov-avv" ${c.avvisi ? "checked" : ""}> Time-out, set point e match point</label>
-      <label class="chk"><input type="checkbox" id="ov-vis" ${c.visibile ? "checked" : ""}> Overlay visibile</label>
-    </div>
-    <div class="row-actions"><div class="grow"></div><button class="primary" onclick="chiudiDialog()">Chiudi</button></div>`);
-  const applica = () => {
-    const n = {
-      pos: $("#ov-pos").value, scala: Number($("#ov-scala").value), nomi: $("#ov-nomi").value, ordine: $("#ov-ordine").value,
-      parziali: $("#ov-parz").checked, avvisi: $("#ov-avv").checked, visibile: $("#ov-vis").checked,
-      col: { "*": $("#ov-col-h").value, a: $("#ov-col-a").value },
-    };
-    store.set("overlay.cfg", n);
-    for (const [t, id] of [["*", "#ov-sig-h"], ["a", "#ov-sig-a"]]) {
-      const q = sq(t);
-      store.set("overlay.sigla." + (q.codice || q.nome || t), $(id).value.trim().toUpperCase());
-    }
-    overlayInvia(true);
-  };
-  $$("#dlg-card select, #dlg-card input[type=checkbox], #dlg-card input[type=color]").forEach((el) => el.addEventListener("input", applica));
-  $$("#ov-sig-h, #ov-sig-a").forEach((el) => el.addEventListener("input", applica));
-  $("#ov-copia").onclick = async () => { try { await navigator.clipboard.writeText(url); toast("URL copiato"); } catch (e) { $("#ov-url").select(); } };
-  $("#ov-apri").onclick = () => window.open(url + "?prova", "_blank", "width=960,height=540");
-  // accesso da un'altra rete: tunnel della Panchina, indirizzo con la chiave dell'overlay (niente PIN)
-  let rigenera = false;
-  const remoto = (st) => {
-    const el = $("#ov-rem");
-    if (!el || !st) return;
-    if (!st.attiva) {
-      el.innerHTML = `<span class="small">Richiede la Panchina attiva (tunnel Cloudflare). L'indirizzo pubblico cambia a ogni avvio della Panchina: da aggiornare in OBS.</span>
-        <button id="ov-rem-on" class="primary">Attiva accesso remoto</button>`;
-      $("#ov-rem-on").onclick = async () => {
-        const pin = store.get("panchina.pin", "") || String(1000 + Math.floor(Math.random() * 9000));
-        try {
-          remoto(await api("/api/panchina", { azione: "avvia", pin, qualita: store.get("panchina.qualita", 720) }));
-          store.set("panchina.pin", pin);
-          await panchinaStato(); PAN.firma = ""; panchinaInvia(true);
-        } catch (e) { toast(e.message, true); }
-      };
-    } else if (st.cloudflared === false) {
-      el.innerHTML = `<span class="small">Accesso remoto non disponibile: <b>cloudflared</b> non trovato (cartella <code>bin</code> dell'app).</span>`;
-    } else if (!st.overlay_url) {
-      el.innerHTML = `<span class="small">Tunnel: ${esc(st.tunnel || "in avvio")}…</span>`;
-    } else {
-      if ($("#ov-rem-url") && $("#ov-rem-url").value === st.overlay_url) return;
-      el.innerHTML = `<div class="row-actions" style="margin:0"><input type="text" readonly id="ov-rem-url" value="${esc(st.overlay_url)}" style="flex:1"><button id="ov-rem-copia">Copia URL</button><button id="ov-rem-key" class="ghost" title="Genera una chiave nuova: l'URL attuale smette di funzionare">Nuova chiave</button></div>
-        <span class="small">Valido finché la Panchina resta attiva. La chiave nell'indirizzo sostituisce il PIN e dà accesso solo al punteggio.</span>`;
-      $("#ov-rem-copia").onclick = async () => { try { await navigator.clipboard.writeText(st.overlay_url); toast("URL copiato"); } catch (e) { $("#ov-rem-url").select(); } };
-      $("#ov-rem-key").onclick = async () => {
-        if (!rigenera) { rigenera = true; $("#ov-rem-key").textContent = "Confermare: nuova chiave"; return; }
-        rigenera = false;
-        remoto(await api("/api/panchina", { azione: "overlay-chiave" }));
-        toast("Chiave rigenerata: aggiornare l'URL in OBS");
-      };
-    }
-  };
-  const giro = async () => {
-    if ($("#dlg").classList.contains("hidden") || !$("#ov-rem")) return clearInterval(OVL.poll);
-    remoto(await api("/api/panchina").catch(() => null));
-  };
-  clearInterval(OVL.poll); OVL.poll = setInterval(giro, 1500); giro();
-}
-$("#b-overlay").onclick = () => overlayDialogo();
-
-function caricaQR() {
-  if (window.qrcode) return Promise.resolve(true);
-  return new Promise((ok) => {
-    const s = document.createElement("script");
-    s.src = "/web/lib/qrcode.js";
-    s.onload = () => ok(true); s.onerror = () => ok(false);
-    document.head.appendChild(s);
-  });
-}
-async function panchina() {
-  const s0 = (await panchinaStato()) || {};
-  const pin = s0.pin || store.get("panchina.pin", "") || String(1000 + Math.floor(Math.random() * 9000));
-  const lanInit = s0.attiva ? !!s0.lan : !!store.get("panchina.lan", false);
-  dialog(`<h2>Panchina</h2>
-    <p class="note">Pagina web pubblica in sola lettura con la partita aperta: punteggio, formazioni, numeri, tabellino, ultime azioni con il replay, distribuzione del palleggiatore e video dal vivo durante la registrazione dalla telecamera. Accesso con PIN.</p>
-    <div class="pan-g">
-      <label>PIN <input type="text" id="pan-pin" inputmode="numeric" maxlength="8" value="${esc(pin)}"></label>
-      <label>Video <select id="pan-q">
-        <option value="480">480p · Palestra / 4G (25 fps, leggero)</option>
-        <option value="720">720p · Standard (30 fps)</option>
-        <option value="1080">1080p · Alta (30 fps)</option>
-      </select></label>
-    </div>
-    <label class="chk pan-lan"><input type="checkbox" id="pan-lan" ${lanInit ? "checked" : ""}> Accesso anche in rete locale (stesso Wi-Fi o hotspot, stesso PIN)</label>
-    <div id="pan-info" class="pan-info"></div>
-    <div class="row-actions"><button id="pan-ferma" class="ghost">Ferma la panchina</button><button id="pan-riavvia" class="ghost hidden" title="Riapre il tunnel sullo stesso indirizzo">Riavvia tunnel</button><button id="pan-nuovo" class="ghost hidden" title="Indirizzo e QR nuovi: i tablet collegati vanno ricollegati">Nuovo indirizzo</button><div class="grow"></div><button onclick="chiudiDialog()">Chiudi</button><button class="primary" id="pan-avvia">${s0.attiva ? "Applica" : "Avvia"}</button></div>`);
-  const qDef = String(s0.qualita || store.get("panchina.qualita", 720));
-  $("#pan-q").value = ["480", "720", "1080"].includes(qDef) ? qDef : "720";
-  $("#pan-ferma").classList.toggle("hidden", !s0.attiva);
-  let qrUrl = "";
-  const badgeTunnel = (s) => {
-    const st = s.tunnel || "in avvio";
-    const cls = (st === "non raggiungibile" || st === "fermo" || st.startsWith("errore")) ? "err"
-      : (st === "riconnessione" || st === "lento" || st === "in avvio" || st === "in pubblicazione" || st.startsWith("download")) ? "warn" : "ok";
-    const ms = s.ping_ms != null ? ` · ${s.ping_ms} ms` : "";
-    const proto = s.protocollo ? ` · ${s.protocollo.toUpperCase()}` : "";
-    const err = s.tunnel_errore && cls !== "ok" ? `<div class="small err">${esc(s.tunnel_errore)}</div>` : "";
-    return `<span class="pan-st ${cls}">${esc(st)}${esc(ms)}${esc(proto)}</span>${err}`;
-  };
-  const rigaVideo = (s) => {
-    if (!s.attiva) return "";
-    const h = s.hls;
-    if (s.video) {
-      const det = h ? ` · ${h.altezza}p @${h.fps} fps (${h.encoder || "x264"}${h.speed != null ? ` · ${h.speed}×` : ""})` : "";
-      const avv = h && h.errore ? `<div class="small err">${esc(h.errore)}</div>`
-        : h && h.lento ? `<div class="small warn">Codifica in ritardo (${h.speed}×): ridurre la qualità a 480p.</div>` : "";
-      return `Video dal vivo: <b>attivo</b><span class="small">${esc(det)}</span>${avv}`;
-    }
-    if (h && h.errore) return `Video dal vivo: <span class="err">${esc(h.errore)}</span>`;
-    if (s.registrazione) return "Registrazione avviata prima della Panchina: video disponibile dalla registrazione successiva.";
-    return "Video: nessuna registrazione dalla telecamera. Punteggio, azioni e numeri restano visibili.";
-  };
-  const disegna = async (s) => {
-    if (!s || !$("#pan-info")) return;
-    pulsantePanchina(s);
-    $("#pan-riavvia").classList.toggle("hidden", !s.attiva || s.cloudflared === false);
-    $("#pan-nuovo").classList.toggle("hidden", !s.attiva || s.cloudflared === false);
-    if (!s.attiva) {
-      qrUrl = "";
-      $("#pan-info").innerHTML = `<span class="small">Panchina spenta.</span>`;
-      return;
-    }
-    const tunnel = !s.cloudflared ? `Accesso esterno non disponibile: <b>cloudflared</b> non trovato (cartella <code>bin</code> dell'app).`
-      : s.url ? `Indirizzo pubblico: <a href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.url)}</a> ${badgeTunnel(s)}`
-        : `Tunnel: ${badgeTunnel(s)}`;
-    const lanRiga = s.lan && s.lan_urls && s.lan_urls.length
-      ? `<br><span class="small">Rete locale: ${s.lan_urls.map((u) => `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(u)}</a>`).join(" · ")}</span>`
-      : "";
-    let qrBox = $("#pan-qr");
-    if (!qrBox) {
-      $("#pan-info").innerHTML = `<div class="pan-qr" id="pan-qr"></div><div class="pan-t" id="pan-t"></div>`;
-      qrBox = $("#pan-qr");
-    }
-    $("#pan-t").innerHTML = `${tunnel}${lanRiga}<br><span class="small">In questo PC: ${esc(s.locale)}</span><br>${rigaVideo(s)}<br>Collegati: <b>${s.spettatori}</b> · PIN <b>${esc(s.pin)}</b>`;
-    const targetQr = s.url || (s.lan_urls && s.lan_urls[0]) || "";
-    if (targetQr && targetQr !== qrUrl && (await caricaQR()) && $("#pan-qr")) {
-      qrUrl = targetQr;
-      const q = qrcode(0, "M"); q.addData(targetQr); q.make();
-      $("#pan-qr").innerHTML = q.createSvgTag({ cellSize: 4, margin: 2 });
-    } else if (!targetQr) {
-      qrUrl = "";
-      qrBox.innerHTML = "";
-    }
-  };
-  const giro = async () => { if ($("#dlg").classList.contains("hidden") || !$("#pan-info")) return clearInterval(PAN.poll); disegna(await api("/api/panchina").catch(() => null)); };
-  clearInterval(PAN.poll); PAN.poll = setInterval(giro, 1500);
-  disegna({ ...s0 });
-  $("#pan-avvia").onclick = async () => {
-    const p = $("#pan-pin").value.trim();
-    if (!/^\d{4,8}$/.test(p)) return toast("Il PIN deve avere da 4 a 8 cifre", true);
-    const q = Number($("#pan-q").value), lan = $("#pan-lan").checked;
-    store.set("panchina.pin", p); store.set("panchina.qualita", q); store.set("panchina.lan", lan);
-    try {
-      const s = await api("/api/panchina", { azione: "avvia", pin: p, qualita: q, lan });
-      PAN.attiva = true; PAN.firma = ""; panchinaInvia(true);
-      $("#pan-avvia").textContent = "Applica"; $("#pan-ferma").classList.remove("hidden");
-      disegna({ ...s, cloudflared: (await api("/api/panchina")).cloudflared });
-    } catch (e) { toast(e.message, true); }
-  };
-  $("#pan-riavvia").onclick = async () => {
-    qrUrl = "";
-    try {
-      const s = await api("/api/panchina", { azione: "riavvia-tunnel" });
-      toast(s.url ? "Tunnel Cloudflare riavviato sullo stesso indirizzo" : "Tunnel Cloudflare riavviato: indirizzo in arrivo");
-      disegna({ ...s, cloudflared: true });
-    } catch (e) { toast(e.message, true); }
-  };
-  let nuovoArmato = 0;
-  $("#pan-nuovo").onclick = async () => {
-    const b = $("#pan-nuovo");
-    if (Date.now() - nuovoArmato > 4000) {          // secondo clic entro 4 s: l'indirizzo vecchio smette di funzionare
-      nuovoArmato = Date.now(); b.textContent = "Confermare nuovo indirizzo";
-      setTimeout(() => { if ($("#pan-nuovo")) $("#pan-nuovo").textContent = "Nuovo indirizzo"; }, 4000);
-      return;
-    }
-    nuovoArmato = 0; b.textContent = "Nuovo indirizzo"; qrUrl = "";
-    try {
-      const s = await api("/api/panchina", { azione: "nuovo-indirizzo" });
-      toast("Indirizzo nuovo in arrivo: i tablet vanno ricollegati con il QR nuovo");
-      disegna({ ...s, cloudflared: true });
-    } catch (e) { toast(e.message, true); }
-  };
-  $("#pan-ferma").onclick = async () => {
-    await api("/api/panchina", { azione: "ferma" }).catch(() => {});
-    PAN.attiva = false; $("#pan-ferma").classList.add("hidden"); $("#pan-riavvia").classList.add("hidden"); $("#pan-nuovo").classList.add("hidden"); $("#pan-avvia").textContent = "Avvia";
-    disegna(await api("/api/panchina").catch(() => null));
-  };
-}
-$("#b-panchina").onclick = () => panchina();
-panchinaStato();
-setInterval(() => { if (PAN.attiva) panchinaStato(); }, 10000);
 
 // ------------------------------------------------------------------ dialoghi
 function dialog(html) {
@@ -2194,8 +1916,9 @@ async function datiPartita() {
     if ($("#dp-col-h").value !== col0["*"]) colori["*"] = toTcolor($("#dp-col-h").value);
     if ($("#dp-col-a").value !== col0.a) colori.a = toTcolor($("#dp-col-a").value);
     try {
-      if (R.dirty) await salva(true);
-      const esito = await api("/api/scout/dati", { path: R.path, meta, colori });
+      if (R.dirty && !(await salva(true))) throw new Error("Partita non salvata: dati non modificati");
+      const esito = await api("/api/scout/dati", { path: R.path, versione: R.dati.versione, meta, colori });
+      R.dati.versione = esito.versione;
       // la partita in memoria prende subito i valori nuovi: il prossimo salvataggio non li riporta indietro
       Object.assign(R.dati.meta, meta);
       Object.entries(colori).forEach(([t, c]) => { R.dati.squadre[t].colore = c; });
@@ -2203,7 +1926,7 @@ async function datiPartita() {
       applicaColoriPartita(R.dati.squadre);
       $("#match-title").textContent = [R.dati.meta.data, `${R.dati.squadre["*"].nome} – ${R.dati.squadre.a.nome}`].filter(Boolean).join(" · ");
       render();
-      toast(`Dati partita aggiornati · ${(esito.file || []).length} file`);
+      toast(`Dati partita aggiornati · ${(esito.file || []).length} file${testoAdattati(esito.adattati)}`, !!(esito.adattati || []).length);
     } catch (e) { $("#dp-err").textContent = e.message; }
   };
 }
@@ -2213,7 +1936,7 @@ async function modificaSquadra(team) {
   if (!P || !R.path) return;
   const proposta = R.attesaS && input.value === R.proposta;
   if (P.rally.length || (input.value.trim() && !proposta)) return toast("Modifica squadra: prima chiudere o svuotare l'azione in corso", true);
-  if (R.dirty) await salva(true);
+  if (R.dirty && !(await salva(true))) return;
   const orig = R.dati.squadre[team], ref = riferimentiSquadra(team);
   const ruoli = { 0: "—", 1: "Libero", 2: "Schiacciatore", 3: "Opposto", 4: "Centrale", 5: "Palleggiatore" };
   const S = { gio: rosa(team).map((g) => ({ ...g, n0: g.numero })), riass: {} };
@@ -2319,7 +2042,7 @@ async function modificaSquadra(team) {
     if (ren.length && S.conferma !== firma) {
       S.conferma = firma;
       $("#ms-pr").innerHTML = `Rinumerazione <b>${ren.map(([a, b]) => `${a} → ${b}`).join(" · ")}</b> · righe modificate: `
-        + Object.entries(pr.righe).map(([f, n]) => `${esc(f)} ${n}`).join(" · ") + ". Copia .bak di ogni file alla prima modifica.";
+        + Object.entries(pr.righe).map(([f, n]) => `${esc(f)} ${n}`).join(" · ") + ". La versione attuale di ogni file resta fra le versioni precedenti.";
       $("#ms-ok").textContent = "Conferma e applica";
       return;
     }
@@ -2330,7 +2053,7 @@ async function modificaSquadra(team) {
       salvaSessione();
       if (esito.stagione && R.nome) R.st = await api("/api/stagione?nome=" + encodeURIComponent(R.nome));
       await apriPartita(R.path);
-      toast(`Squadra aggiornata: ${squadra.nome}${ren.length ? ` · ${ren.length} numeri rinumerati` : ""} · ${(esito.file || []).length} file${esito.stagione ? ` · stagione ${esito.stagione}` : ""}`);
+      toast(`Squadra aggiornata: ${squadra.nome}${ren.length ? ` · ${ren.length} numeri rinumerati` : ""} · ${(esito.file || []).length} file${esito.stagione ? ` · stagione ${esito.stagione}` : ""}${testoAdattati(esito.adattati)}`, !!(esito.adattati || []).length);
     } catch (e) { $("#ms-err").textContent = e.message; }
   };
 }
@@ -2343,14 +2066,19 @@ function salva(auto = false) {
   R.codaSalva = p.catch(() => {});
   return p;
 }
-async function salvaOra(auto) {
+async function salvaOra(auto, sovrascrivi = false) {
   if (!R.P || !R.path) return true;
+  if (Conflitto.aperto && !sovrascrivi) {                // in attesa della scelta: si continua a rilevare, senza scrivere
+    R.dirty = true; $("#save-state").textContent = "salvataggio sospeso"; $("#save-state").classList.add("dirty");
+    if (!auto) toast("Salvataggio sospeso: partita modificata in un'altra finestra", true);
+    return false;
+  }
   const t0 = performance.now();
-  const partita = { meta: R.dati.meta, squadre: R.dati.squadre, combinazioni: R.dati.combinazioni, chiamate: R.dati.chiamate,
-    video: R.dati.video || "", righe: R.P.rows.map((r) => r.f), durate: R.dati.durate || {}, autore: R.dati.squadre["*"].nome };
+  const dati = R.dati, partita = partitaOra();
   R.dirty = false;
   try {
-    const esito = await api("/api/scout/salva", { path: R.path, partita });
+    const esito = await api("/api/scout/salva", { path: R.path, partita, versione: dati.versione, sovrascrivi });
+    dati.versione = esito.versione;
     Diario.evento("salvataggio", { file: R.path.split(/[\\/]/).pop(), auto: !!auto, righe: esito.righe, durata_ms: Math.round(performance.now() - t0) });
     // dopo il salvataggio cambia solo la scritta: chi ha modificato la partita ha già ridisegnato (render() prima di
     // salva()); ridisegnare di nuovo l'elenco intero costava un secondo render per ogni codice
@@ -2361,706 +2089,33 @@ async function salvaOra(auto) {
     return true;
   } catch (e) {
     R.dirty = true;
+    if (e.dati && e.dati.conflitto) { conflittoScout(true); return false; }
     Diario.evento("salvataggio-errore", { file: R.path.split(/[\\/]/).pop(), auto: !!auto, errore: String(e.message || e), durata_ms: Math.round(performance.now() - t0) }, true);
     toast("Salvataggio non riuscito: " + e.message, true);
     return false;
   }
 }
+function partitaOra() {
+  return { meta: R.dati.meta, squadre: R.dati.squadre, combinazioni: R.dati.combinazioni, chiamate: R.dati.chiamate,
+    video: R.dati.video || "", righe: R.P.rows.map((r) => r.f), durate: R.dati.durate || {}, autore: R.dati.squadre["*"].nome };
+}
+/* partita cambiata in un'altra finestra: si ricarica (le righe di questa pagina restano fra le versioni) o si
+ * mantiene questa pagina (la versione sul disco resta fra le versioni) */
+function conflittoScout(modifiche) {
+  $("#save-state").textContent = modifiche ? "salvataggio sospeso" : "non aggiornata"; $("#save-state").classList.add("dirty");
+  Conflitto.mostra({ modifiche,
+    ricarica: async () => {
+      if (R.dirty) await api("/api/partita/scarta", { path: R.path, partita: partitaOra() });
+      R.dirty = false; store.set("scout.sessione", null); pulisci();
+      await apriPartita(R.path);
+    },
+    sostituisci: async () => { if (!(await salvaOra(true, true))) throw new Error("salvataggio non riuscito"); } });
+}
+Conflitto.sorveglia(async () => {
+  if (!R.P || !R.path) return;
+  const d = R.dati, path = R.path, leggi = async () => { await (R.codaSalva || Promise.resolve()); return api("/api/partita/versione?path=" + encodeURIComponent(path)); };
+  // due letture: un salvataggio di questa pagina partito durante la prima ha già cambiato la versione
+  const diversa = (r) => R.P && R.dati === d && !R.dirty && r.versione !== d.versione;
+  if (diversa(await leggi()) && diversa(await leggi())) conflittoScout(false);
+});
 $("#btn-save").onclick = () => salva();
-/* ------------------------------------------------------------------ ricerca codice a caselle (sotto l'elenco)
- * Come in DataVolley: si scrive il codice come nel quadro (valgono i tasti del layout: ù = #, à = a, ò = *…) e il
- * cursore avanza da solo; sopra la casella attiva c'è l'aiuto con i valori possibili, cliccabili. Esc svuota,
- * Invio va al prossimo trovato, ← → Backspace per muoversi e correggere. */
-const CG = [
-  { t: "Sq", n: "Squadra" }, { t: "N", n: "Numero di maglia" }, { t: "", n: "Numero di maglia" },
-  { t: "Fn", n: "Fondamentale" }, { t: "Tp", n: "Tipo di palla" }, { t: "±", n: "Valutazione" },
-  { t: "Cmb", n: "Combinazione d'attacco o chiamata" }, { t: "", n: "Combinazione d'attacco o chiamata" },
-  { t: "Sv", n: "Attaccante servito" }, { t: "zp", n: "Zona di partenza" }, { t: "za", n: "Zona di arrivo" },
-  { t: "sz", n: "Sottozona" }, { t: "Es", n: "Tipo esteso" }, { t: "Gi", n: "Giocatori a muro" }, { t: "Sp", n: "Speciale" },
-];
-const NUMERICHE = [1, 2, 9, 10, 13];
-function cgCasella(k) { return $(`#cg input[data-k="${k}"]`); }
-// gruppi della striscia: etichetta sopra e posizioni del codice (giocatori a muro e speciale non servono qui)
-const CG_GRUPPI = [["Sq", [0]], ["N°", [1, 2]], ["Fnd", [3]], ["Tipo", [4]], ["Val", [5]], ["Comb", [6, 7]], ["Serv", [8]], ["Zone", [9, 10, 11]], ["Est", [12]]];
-function cgDisegna() {
-  $("#cg").innerHTML = CG_GRUPPI.map(([t, ks]) => `<div class="cg-g"><span class="cg-gl">${t}</span><div class="cg-gs">`
-    + ks.map((k) => `<input type="text" data-k="${k}" maxlength="1" autocomplete="off" spellcheck="false" placeholder="·" value="${esc(R.cercaP[k])}" title="${esc(CG[k].n)}">`).join("")
-    + `</div></div>`).join("");
-  $$("#cg input").forEach((el) => {
-    el.addEventListener("focus", () => { el.select(); cgAiuto(Number(el.dataset.k)); });
-    el.addEventListener("keydown", cgTasto);
-    // testo incollato o arrivato senza tasti: si rimette in ordine il carattere della casella
-    el.addEventListener("input", () => {
-      const k = Number(el.dataset.k), ch = el.value.slice(-1);
-      R.cercaP[k] = !ch || ch === " " || ch === "?" ? "" : k === 0 ? (ch === "*" ? "*" : ch.toLowerCase() === "a" ? "a" : "") : ch.toUpperCase();
-      cgAggiorna(ch ? k + 1 : k);
-    });
-  });
-}
-// i valori possibili di una casella, con il significato: [[valore (1 o 2 caratteri), descrizione]]
-function cgValori(k) {
-  const sq = R.dati ? R.dati.squadre : {}, fond = R.cercaP[3];
-  const rosa = (t) => ((sq[t] || {}).giocatori || []).map((g) => [t + String(g.numero).padStart(2, "0"), `${g.numero} ${g.cognome || ""}${g.libero ? " (L)" : ""}`]);
-  if (k === 0) return [["*", (sq["*"] || {}).nome || "casa"], ["a", (sq.a || {}).nome || "ospite"]];
-  if (k === 1 || k === 2) return R.cercaP[0] ? rosa(R.cercaP[0]) : [...rosa("*"), ...rosa("a")];
-  if (k === 3) return Object.entries(SKN);
-  if (k === 4) return [["H", "alta / float"], ["M", "mezza / jump float"], ["Q", "veloce / salto"], ["T", "tesa"], ["U", "super"], ["N", "fast"], ["O", "altro"]];
-  if (k === 5) return valutazioniDi(fond);
-  if (k === 6 || k === 7) return fond === "E" ? (R.dati.chiamate || []).map((c) => [c.codice, c.descrizione || ""])
-    : (R.dati.combinazioni || []).map((c) => [c.codice, c.descrizione || ""]);
-  if (k === 8) return [["F", "front"], ["C", "centro"], ["B", "back"], ["P", "pipe"], ["S", "palleggiatore"]];
-  if (k === 9 || k === 10) return "123456789".split("").map((z) => [z, "zona " + z]);
-  if (k === 11) return [["A", "sottozona A"], ["B", "sottozona B"], ["C", "sottozona C"], ["D", "sottozona D"]];
-  if (k === 12) return [["H", "forte"], ["P", "piazzato"], ["T", "pallonetto"]];
-  if (k === 13) return "01234".split("").map((n) => [n, n + " a muro"]);
-  return [];
-}
-function cgAiuto(k) {
-  const box = $("#cg-aiuto"), v = cgValori(k);
-  const lungo = v.length && v[0][0].length > 1;             // numero o combinazione: riempie due caselle
-  box.innerHTML = `<div class="cg-a-tit"><b>${esc(CG[k].n)}</b><span class="small">vuota = qualsiasi · Backspace svuota · Esc azzera la ricerca</span></div>`
-    + (v.length ? `<div class="cg-a-voci">${v.map(([val, d]) => `<button class="chip" data-v="${esc(val)}"><b>${esc(val.replace(/^[*a](?=\d\d$)/, ""))}</b> ${esc(d)}</button>`).join("")}</div>`
-      : `<div class="small">Qualsiasi carattere</div>`);
-  box.classList.remove("hidden");
-  $$("#cg-aiuto .chip").forEach((b) => b.onmousedown = (e) => {
-    e.preventDefault();                                    // la casella resta attiva
-    const val = b.dataset.v;
-    if (lungo && /^[*a]\d\d$/.test(val)) { R.cercaP[0] = val[0]; R.cercaP[1] = val[1]; R.cercaP[2] = val[2]; cgAggiorna(3); }
-    else if (lungo) { R.cercaP[6] = val[0] || ""; R.cercaP[7] = val[1] || ""; cgAggiorna(8); }
-    else { R.cercaP[k] = val; cgAggiorna(k + 1); }
-  });
-}
-function cgAggiorna(vai) {
-  $$("#cg input").forEach((el) => { el.value = R.cercaP[Number(el.dataset.k)]; el.classList.toggle("on", !!el.value); });
-  R.selRow = null; R.vistaPartita = false;
-  if (R.P) renderCodes();
-  if (vai !== undefined) { const el = cgCasella(Math.min(vai, 12)); if (el) el.focus(); }   // 12 = ultima casella della striscia
-}
-function cgTasto(e) {
-  e.stopPropagation();                                     // i comandi del layout non partono da qui
-  const k = Number(e.target.dataset.k);
-  if (e.key === "Escape") { e.preventDefault(); togliRicerca(); input.focus(); return; }
-  if (e.key === "Enter") { e.preventDefault(); prossimoTrovato(); return; }
-  if (e.key === "ArrowLeft") { e.preventDefault(); if (k > 0) cgCasella(k - 1).focus(); return; }
-  if (e.key === "ArrowRight") { e.preventDefault(); if (k < 12) cgCasella(k + 1).focus(); return; }
-  if (e.key === "Backspace" || e.key === "Delete") {
-    e.preventDefault();
-    if (R.cercaP[k] || e.key === "Delete") { R.cercaP[k] = ""; cgAggiorna(k); } else if (k > 0) { R.cercaP[k - 1] = ""; cgAggiorna(k - 1); }
-    return;
-  }
-  if (e.key === "Tab" || e.ctrlKey || e.altKey) return;
-  let ch = Tasti.carattere(e) || (e.key.length === 1 ? e.key : null);
-  if (!ch) return;
-  e.preventDefault();
-  if (ch === " " || ch === "?") { R.cercaP[k] = ""; cgAggiorna(k + 1); return; }   // spazio o ? = qualsiasi
-  // squadra: * o a; se scrivi subito il numero la squadra resta "qualsiasi"
-  if (k === 0) {
-    if (ch === "*" || ch.toLowerCase() === "a") { R.cercaP[0] = ch === "*" ? "*" : "a"; cgAggiorna(1); return; }
-    if (/\d/.test(ch)) { R.cercaP[1] = ch; cgAggiorna(2); return; }
-  }
-  // numero di una cifra sola: scrivendo subito il fondamentale diventa 0 + cifra (5 → 05), come nel quadro
-  if (k === 2 && !/\d/.test(ch) && /\d/.test(R.cercaP[1])) { R.cercaP[2] = R.cercaP[1]; R.cercaP[1] = "0"; R.cercaP[3] = ch.toUpperCase(); cgAggiorna(4); return; }
-  if (NUMERICHE.includes(k) && !/\d/.test(ch)) return toast(`${CG[k].n}: valore numerico richiesto`, true);
-  R.cercaP[k] = k === 0 ? ch : ch.toUpperCase();
-  cgAggiorna(k + 1);
-}
-// la ricerca in parole, sotto le caselle: "Attacchi del 14 Petrone (Aquila) · valutazione # · 12 trovati"
-function descriviRicerca(n) {
-  const el = $("#cerca-n");
-  if (!el) return;
-  if (!cercaAttiva()) { el.textContent = "Codice da cercare: casella vuota = qualsiasi valore"; return; }
-  const p = R.cercaP, sq = R.dati.squadre, parti = [];
-  if (!p.some(Boolean)) {                                  // solo ricerca avanzata: i filtri accesi in breve
-    const acc = avanzGruppi().filter(([k]) => R.avanz[k] && R.avanz[k].size)
-      .map(([k, t, voci]) => voci.filter(([v]) => R.avanz[k].has(v)).map(([, et]) => et).join(" o "));
-    if (Regole.attive(R.regole).length) acc.push(Regole.riassunto(R.regole));
-    el.innerHTML = `Avanzata: ${esc(acc.join(" · "))} · <b>${n ? n + " trovati" : "nessuno"}</b>`;
-    return;
-  }
-  const num = p[1] && p[2] ? parseInt(p[1] + p[2], 10) : null;
-  const g = num !== null && p[0] ? ((sq[p[0]] || {}).giocatori || []).find((x) => x.numero === num) : null;
-  parti.push(p[3] ? (SKN[p[3]] || p[3]) : "Tutti i fondamentali");
-  if (num !== null) parti.push(`n. ${num}${g ? " " + g.cognome : ""}`);
-  if (p[0]) parti.push((sq[p[0]] || {}).nome || p[0]);
-  if (p[4]) parti.push("tipo " + p[4]);
-  if (p[5]) parti.push("valutazione " + p[5]);
-  if (p[6] || p[7]) parti.push((p[3] === "E" ? "chiamata " : "combinazione ") + (p[6] || "?") + (p[7] || "?"));
-  if (p[8]) parti.push("servito " + p[8]);
-  if (p[9]) parti.push("da zona " + p[9]);
-  if (p[10]) parti.push("in zona " + p[10] + (p[11] || ""));
-  if (p[12]) parti.push("esteso " + p[12]);
-  if (avanzAttiva()) parti.push("+ filtri avanzati");
-  if (Regole.attive(R.regole).length) parti.push(Regole.riassunto(R.regole));
-  el.innerHTML = `${esc(parti.join(" · "))} · <b>${n ? n + " trovati" : "nessuno"}</b>`;
-}
-function prossimoTrovato() {
-  if (!R.P || !cercaAttiva()) return;
-  const rows = R.P.rows, da = R.selRow ?? -1;
-  let k = rows.findIndex((r, j) => j > da && navigabile(j));
-  if (k < 0) k = rows.findIndex((r, j) => navigabile(j));
-  if (k >= 0) { selectRow(k); evidenzia(k); }
-}
-/* dopo un salto (prossimo errore, prossimo 00, prossimo trovato) la riga va al centro dell'elenco e lampeggia,
- * così si vede subito quale è (prima restava sotto l'intestazione fissa e sembrava quella dopo) */
-function evidenzia(k) {
-  const el = $(`#codes .r[data-i="${k}"]`);
-  if (!el) return;
-  portaInVista(el, true);
-  el.classList.remove("salto"); void el.offsetWidth; el.classList.add("salto");
-}
-function togliRicerca() { R.vistaPartita = false; R.cercaP = new Array(15).fill(""); R.avanz = {}; R.regole = { regole: [], modo: "e" }; $("#cg-aiuto").classList.add("hidden"); cgAggiorna(); avanzEtichetta(); }
-
-/* finestra della ricerca avanzata: pastiglie per filtro, il conteggio si aggiorna mentre scegli */
-function avanzGruppi() {
-  const rows = R.P.rows, sq = R.dati.squadre, codici = rows.filter((r) => /^[*a]\d\d[SREABDF]/.test(r.code));
-  const usati = (f) => [...new Set(codici.map(AV_VALORE[f]).filter(Boolean))].sort((a, b) => a.localeCompare(b, "it", { numeric: true }));
-  const squadre = R.avanz.squadra && R.avanz.squadra.size ? [...R.avanz.squadra] : ["*", "a"];
-  const nomeComb = (k) => ((R.dati.combinazioni || []).find((c) => c.codice === k) || (R.dati.chiamate || []).find((c) => c.codice === k) || {}).descrizione || "";
-  return [
-    ["squadra", "Squadra", [["*", (sq["*"] || {}).nome || "casa"], ["a", (sq.a || {}).nome || "ospite"]]],
-    ["fond", "Fondamentale", Object.entries(SKN)],
-    ["val", "Valutazione", [["#", "#"], ["+", "+"], ["!", "!"], ["-", "−"], ["/", "/"], ["=", "="]]],
-    ["tipo", "Tipo di palla", [["H", "alta"], ["M", "mezza"], ["Q", "veloce"], ["T", "tesa"], ["U", "super"], ["N", "fast"], ["O", "altro"]]],
-    ["est", "Colpo", [["H", "forte"], ["P", "piazzato"], ["T", "pallonetto"]]],
-    ["giocatore", "Giocatori", squadre.flatMap((t) => ((sq[t] || {}).giocatori || []).map((g) => [t + String(g.numero).padStart(2, "0"), `${g.numero} ${g.cognome || ""}`, (sq[t] || {}).nome]))],
-    ["comb", "Combinazione / chiamata", usati("comb").map((k) => [k, `${k} ${nomeComb(k)}`.trim()])],
-    ["partenza", "Zona di partenza", usati("partenza").map((z) => [z, z])],
-    ["arrivo", "Zona di arrivo", usati("arrivo").map((z) => [z, z])],
-    ["rot", "Rotazione (palleggiatore in P…)", ["1", "6", "5", "4", "3", "2"].map((p) => [p, "P" + p])],
-    ["set", "Set", usati("set").map((s) => [s, "set " + s])],
-  ];
-}
-function ricercaAvanzata() {
-  R.vistaPartita = false;
-  if (!R.P) return;
-  const corpo = () => avanzGruppi().map(([k, t, voci]) => {
-    let g = null;
-    const chips = voci.map(([v, et, gruppo]) => (gruppo && gruppo !== g ? `<span class="gruppo">${esc((g = gruppo))}</span>` : "")
-      + `<button class="chip ${R.avanz[k] && R.avanz[k].has(v) ? "on" : ""}" data-k="${k}" data-v="${esc(v)}">${esc(et)}</button>`).join("");
-    return `<div class="av-g"><div class="av-t">${esc(t)}</div><div class="chips">${chips || '<span class="small">—</span>'}</div></div>`;
-  }).join("");
-  dialog(`<h2>Ricerca avanzata</h2>
-    <p class="note">Nello stesso filtro: almeno un valore (o: X5 o X6); fra filtri diversi: tutti (e: attacco e X5 e P1). Si combina con la ricerca a caselle.</p>
-    <div id="av-corpo" class="av">${corpo()}</div>
-    <div class="av-t" style="margin-top:12px">Regole sui codici <span class="small">· es. attacchi con "Stesso possesso, prima: R+|R#" o "Codice precedente: *14E" (alzata del 14)</span></div>
-    <div id="av-regole"></div>
-    <div class="row-actions"><b id="av-n"></b><div class="grow"></div><button id="av-zero">Azzera i filtri</button><button class="primary" id="av-ok">Chiudi</button></div>`);
-  $("#dlg-card").classList.add("imp-dlg");
-  const conta = () => { contestoRighe(); $("#av-n").textContent = `${R.P.rows.filter((r, i) => cercaAttiva() && corrisponde(r, i)).length} codici trovati`; };
-  const collega = () => $$("#av-corpo .chip").forEach((b) => b.onclick = () => {
-    const k = b.dataset.k, v = b.dataset.v;
-    if (!R.avanz[k]) R.avanz[k] = new Set();
-    R.avanz[k].has(v) ? R.avanz[k].delete(v) : R.avanz[k].add(v);
-    if (k === "squadra") { $("#av-corpo").innerHTML = corpo(); collega(); } else b.classList.toggle("on");
-    R.selRow = null; renderCodes(); avanzEtichetta(); conta();
-  });
-  collega(); conta();
-  Regole.editor($("#av-regole"), R.regole, () => { R.selRow = null; renderCodes(); avanzEtichetta(); conta(); });
-  $("#av-zero").onclick = () => { R.avanz = {}; R.regole = { regole: [], modo: "e" }; Regole.editor($("#av-regole"), R.regole, () => { R.selRow = null; renderCodes(); avanzEtichetta(); conta(); }); $("#av-corpo").innerHTML = corpo(); collega(); R.selRow = null; renderCodes(); avanzEtichetta(); conta(); };
-  $("#av-ok").onclick = () => { chiudiDialog(); if (cercaAttiva()) prossimoTrovato(); };
-}
-// il pulsante dice quanti filtri avanzati sono accesi
-function avanzEtichetta() {
-  const n = Object.values(R.avanz).filter((s) => s && s.size).length + Regole.attive(R.regole).length;
-  $("#av-apri").textContent = n ? `Avanzata (${n})` : "Avanzata";
-  $("#av-apri").classList.toggle("on", !!n);
-}
-Tasti.azioni["ricerca-avanzata"] = () => ricercaAvanzata();
-Tasti.azioni["segnala"] = () => segnalaProblema();
-// contesto degli eventi del diario di funzionamento (comune.js): dove si era nella partita
-Diario.contesto = () => (R.P ? { partita: (R.path || "").split(/[\\/]/).pop(), righe: R.P.rows.length, set: R.P.set,
-  punteggio: `${R.P.score["*"]}-${R.P.score.a}`, azione_in_corso: R.P.rally.length, video_s: video && video.currentSrc ? +video.currentTime.toFixed(1) : undefined,
-  non_salvato: R.dirty || undefined } : null);
-cgDisegna();
-$("#cerca-x").onclick = () => { togliRicerca(); input.focus(); };
-$("#av-apri").onclick = () => ricercaAvanzata();
-$("#cerca-vai").onclick = () => vaiPosizione();
-document.addEventListener("keydown", (e) => {
-  if (e.ctrlKey && !e.shiftKey && !e.altKey && (e.key === "g" || e.key === "G") && R.P && $("#dlg").classList.contains("hidden")) {
-    e.preventDefault(); e.stopPropagation(); vaiPosizione();
-  }
-}, true);
-// l'aiuto si chiude quando il fuoco esce dalle caselle
-$("#cerca-box").addEventListener("focusout", () => setTimeout(() => { if (!$("#cerca-box").contains(document.activeElement)) $("#cg-aiuto").classList.add("hidden"); }, 0));
-document.addEventListener("keydown", (e) => {
-  if (e.ctrlKey && e.shiftKey && !e.altKey && e.key.toLowerCase() === "f" && R.P && $("#dlg").classList.contains("hidden")) {
-    e.preventDefault(); e.stopPropagation(); ricercaAvanzata(); return;
-  }
-  if (e.ctrlKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "f" && R.P && $("#dlg").classList.contains("hidden")) {
-    e.preventDefault(); e.stopPropagation();
-    const primo = R.cercaP.findIndex((x) => !x);
-    cgCasella(primo < 0 ? 0 : primo).focus();
-  }
-}, true);
-window.addEventListener("beforeunload", (e) => { if (R.dirty && !window._spikelabsUscita) { e.preventDefault(); e.returnValue = ""; } });
-avvio().catch((e) => toast(e.message, true));
-
-// ------------------------------------------------------------------ collegare un video alla partita
-async function collegaVideo(scelto, prima = "") {
-  const path = scelto || (await api("/api/scegli", { tipo: "video" })).path;
-  if (!path) return;
-  R.dati.video = path;
-  await salva(true);                                     // il .dvw ora punta al video ([3VIDEO])
-  if (await timecodeTelefono(path, prima)) return;
-  const d = await api("/api/scout/apri?path=" + encodeURIComponent(R.path));
-  Object.assign(R.dati, { video: d.video, video_ok: d.video_ok, video_conversione: d.video_conversione });
-  setupVideo();
-  // partita rilevata senza video (o video di un altro scout): codici con l'orario ma senza timecode → si allineano
-  // dalla prima battuta seguendo l'orario della rilevazione (come "Vai in cima alla lista" + "Allinea dal selezionato" di DV4)
-  const codici = R.P.rows.filter((r) => isCodeRow(r));
-  const senza = codici.filter((r) => r.f[12] === "" || r.f[12] == null);
-  const k = primoCodiceUtile();
-  if (senza.length && k >= 0 && secOrario(R.P.rows[k].f[7]) !== null) {
-    selectRow(k, true, false); evidenzia(k);
-    const tasto = Tasti.etichetta(Tasti.tastoDi("allinea-dopo")) || "⇥ Da qui";
-    await confermaTema("Allinea i codici al video",
-      `${senza.length} codici su ${codici.length} senza timecode. Selezionata la prima battuta senza timecode
-       <code>${esc(R.P.rows[k].code.replace(/~+$/, ""))}</code> (orario ${esc(R.P.rows[k].f[7])}).<br>
-       Portare il video al momento del servizio e premere <b>${esc(tasto)}</b>: tutti i codici seguenti prendono il
-       timecode dall'orario della rilevazione. Si può partire da un altro codice selezionandolo nell'elenco.`, "OK");
-    return;
-  }
-  toast("Video collegato: timecode dal video per i nuovi codici");
-}
-$("#nv-btn").onclick = () => collegaVideo();
-/* video registrato sul telefono (scaricato dal pannello del telefono): copia di riserva di una registrazione dal PC
- * → timecode spostati della differenza fra i due inizi; registrazione del telefono da solo → timecode dall'orario
- * dei codici. Chiede conferma; con la conferma riapre la partita. */
-async function timecodeTelefono(path, prima) {
-  const r = await api("/api/scout/timecode-telefono", { path: R.path, video: path, prima }).catch(() => ({}));
-  if (!r.modo || !r.righe) return false;
-  const testo = r.modo === "allinea"
-    ? `Video registrato sul telefono come copia di riserva. Timecode di ${r.righe} righe spostati di ${r.secondi > 0 ? "+" : ""}${r.secondi.toFixed(2).replace(".", ",")} s per allinearli al nuovo file.`
-    : `Video registrato sul telefono, inizio alle ${esc(r.inizio)}. Timecode calcolati dall'orario dei codici per ${r.righe} righe${r.fuori ? ` (${r.fuori} fuori dalla durata del video, invariate)` : ""}.${r.gia ? " Le righe con un timecode esistente vengono sovrascritte." : ""} Precisione di circa 1 s: affinare con F12 o con l'analisi video.`;
-  const ok = await confermaTema("Timecode dal video del telefono", testo, r.modo === "allinea" ? "Allinea i timecode" : "Calcola i timecode");
-  if (!ok) return false;
-  const f = await api("/api/scout/timecode-telefono", { path: R.path, video: path, prima, conferma: true });
-  toast(`Timecode aggiornati: ${f.righe} righe`);
-  location.reload();
-  return true;
-}
-/* cambiare il video di una partita che ne ha già uno (richiesta dell'utente): si sceglie il file, la finestra dice
- * quale si toglie e quale si mette; i timecode dei codici non cambiano */
-async function cambiaVideo() {
-  const vecchio = R.dati.video || "";
-  const nome = (p) => String(p).split(/[\\/]/).pop();
-  const { path } = await api("/api/scegli", { tipo: "video", iniziale: vecchio ? vecchio.replace(/[\\/][^\\/]*$/, "") : "" });
-  if (!path) return;
-  if (vecchio && path.toLowerCase() === vecchio.toLowerCase()) return toast("Video già collegato a questa partita");
-  const ok = await confermaTema("Cambia video",
-    `${vecchio ? `Video collegato adesso: <b>${esc(nome(vecchio))}</b><br>` : ""}Nuovo video: <b>${esc(nome(path))}</b><br>
-     I timecode dei codici restano quelli di prima: se il nuovo file comincia in un altro momento si allineano con «Sposta tutta la partita» nei Montaggi.`,
-    "Collega il nuovo video");
-  if (!ok) return;
-  video.pause();
-  await collegaVideo(path, vecchio);
-}
-$("#v-cambia").onclick = () => cambiaVideo().catch((e) => toast(e.message, true));
-/* scollegare il video dallo scout (richiesta dell'utente): si svuota [3VIDEO] (Camera0=), il file resta dov'è;
- * i timecode dei codici restano, così ricollegando lo stesso file torna tutto allineato */
-async function scollegaVideo() {
-  const vecchio = R.dati.video || "";
-  if (!vecchio) return toast("Nessun video collegato a questa partita");
-  const ok = await confermaTema("Scollega video",
-    `Video collegato: <b>${esc(String(vecchio).split(/[\\/]/).pop())}</b><br>
-     Il collegamento viene rimosso dallo scout (sezione [3VIDEO]); il file video non viene cancellato e i timecode dei codici restano invariati.`,
-    "Scollega", true);
-  if (!ok) return;
-  video.pause();
-  R.dati.video = ""; R.dati.video_ok = false; R.dati.video_conversione = false;
-  await salva(true);
-  setupVideo(); aggiornaRec();
-  toast("Video scollegato dallo scout");
-}
-$("#v-scollega").onclick = () => scollegaVideo().catch((e) => toast(e.message, true));
-
-/* ------------------------------------------------------------------ cattura dal vivo
- * Registra dalla telecamera mentre si rileva (il motore è video.py, la pagina completa
- * è /video). Qui: avvio (subito o programmato, con avvio anticipato), il pallino rosso col
- * tempo, la visione in diretta o in differita (HLS locale della registrazione) e lo stop.
- * I timecode dei codici sono i secondi dall'inizio della registrazione: allo stop il file
- * si può collegare alla partita e combacia. */
-const REC = { on: false, programmata: false, manca: 0, inizio: 0, t0ms: 0, file: "", partita: "", live: false };
-REC.secondi = () => (REC.on ? (Date.now() - REC.t0ms) / 1000 : 0);
-const oraTxt = (ts) => new Date(ts * 1000).toTimeString().slice(0, 5);
-
-function aggiornaRec() {
-  $("#rec-top").classList.toggle("hidden", !(REC.on || REC.programmata));
-  $("#rec-top").classList.toggle("attesa", REC.programmata && !REC.on);
-  const btn = $("#nv-rec");
-  if (btn) {
-    btn.textContent = REC.on ? "■ Stop registrazione"
-      : REC.programmata ? "✕ Annulla programmazione" : "● Registra da telecamera…";
-    btn.classList.toggle("primary", REC.on);
-  }
-  $("#nv-ora").classList.toggle("hidden", !(REC.programmata && !REC.on));
-  $("#nv-btn").classList.toggle("hidden", REC.on || REC.programmata);
-  if (REC.on) {
-    $("#nv-tit").textContent = "Registrazione in corso";
-    $("#nv-msg").textContent = "Timecode dei codici dalla registrazione. Allo stop il file può essere collegato alla partita.";
-    $("#mode").textContent = "REC · timecode dalla registrazione";
-    $("#no-video").classList.toggle("hidden", recQui());
-  } else if (REC.programmata) {
-    $("#nv-tit").textContent = "Registrazione programmata · avvio alle " + oraTxt(REC.inizio);
-    $("#nv-msg").textContent = "Avvio automatico all'ora impostata, oppure anticipato con «Avvia ora». "
-      + "I codici rilevati prima dell'avvio restano senza timecode.";
-    $("#mode").textContent = "registrazione programmata · avvio alle " + oraTxt(REC.inizio);
-    $("#no-video").classList.remove("hidden");
-  } else {
-    $("#nv-tit").textContent = "Nessun video collegato";
-    // durante la registrazione la diretta (liveOn) nasconde il riquadro: dopo lo stop senza collegare
-    // va rimesso, se no spariscono «Collega video» e «Registra da telecamera» (2026-11-28)
-    if (R.dati) $("#no-video").classList.toggle("hidden", !!R.dati.video && (!!R.dati.video_ok || !!R.dati.video_conversione));
-    if (R.dati && !R.dati.video) {
-      $("#nv-msg").textContent = "Rilevazione senza video: i codici non hanno timecode. Collegare il file video della partita "
-        + "oppure avviare la registrazione da telecamera, immediata o programmata (F12 assegna il timecode al singolo codice).";
-      $("#mode").textContent = "senza video · nessun timecode";
-    }
-  }
-  liveOn(REC.on && recQui());
-}
-setInterval(() => {
-  if (REC.on) { $("#rec-t").textContent = fmtT(REC.secondi()); $("#live-rec").textContent = fmtT(REC.secondi()); }
-  else if (REC.programmata) {
-    REC.manca = Math.max(0, REC.manca - 0.5);
-    $("#rec-t").textContent = "avvio " + oraTxt(REC.inizio) + " · −" + fmtT(REC.manca);
-  }
-}, 500);
-async function leggiRec() {
-  const st = await api("/api/video/cattura").catch(() => null);
-  if (!st) return;
-  const prima = REC.on + "|" + REC.programmata + "|" + REC.live;
-  REC.on = !!st.in_corso;
-  REC.programmata = !!st.programmata;
-  REC.live = !!st.live;
-  // secondi del file in cui comincia la diretta (ricodifica partita dopo); null = non ancora misurato
-  REC.liveOff = st.live_offset === null || st.live_offset === undefined ? null : Number(st.live_offset) || 0;
-  MARGINE_LIVE = 1.5 * (Number(st.live_seg) || 2);
-  // diretta cambiata (Panchina accesa o spenta: altra cartella, pezzi da capo): il lettore si ricarica
-  const idPrima = REC.liveId; REC.liveId = st.live_id;
-  if (LIVE.attivo && idPrima !== undefined && st.live_id !== idPrima) riavviaLive("Flusso video cambiato: ricaricamento…");
-  if (REC.on || REC.programmata) { REC.file = st.file; REC.partita = st.partita || ""; }
-  if (REC.on) REC.t0ms = Date.now() - st.secondi * 1000;
-  // il PC non regge la codifica e il video si accoda: allo stop la coda andrebbe persa
-  if (REC.on && st.arretrato >= 3 && Date.now() - (REC.avvisoArr || 0) > 30000) {
-    REC.avvisoArr = Date.now();
-    toast(`Registrazione in ritardo di ${Math.round(st.arretrato)} s: il PC non regge la codifica. Ridurre il formato (1080p 30 fps) o chiudere altri programmi.`, true);
-  }
-  if (REC.programmata) { REC.manca = st.manca; REC.inizio = st.inizio; }
-  // stop automatico (ora di fine programmata): il salvataggio del file si vede anche senza la finestra dello stop
-  if (st.chiusura && !chiusuraAperta()) toast(`Salvataggio della registrazione: ${st.chiusura.perc.toLocaleString("it-IT")}% · non chiudere SpikeLabs`);
-  if (prima !== REC.on + "|" + REC.programmata + "|" + REC.live) {
-    const partita = REC.on && prima.startsWith("false");
-    aggiornaRec();
-    if (partita) toast("Registrazione avviata");
-  }
-}
-setInterval(leggiRec, 2500);
-
-// avvio anticipato di una registrazione programmata (richiesta dell'utente: partire quando decide lui)
-async function avviaOra() {
-  const r = await api("/api/video/cattura", { azione: "adesso" }).catch((e) => ({ ok: false, errore: e.message }));
-  if (!r.ok) return toast(r.errore || "Avvio non riuscito", true);
-  toast("Avvio della registrazione…");
-  for (let k = 0; k < 8 && !REC.on; k++) { await new Promise((ok) => setTimeout(ok, 700)); await leggiRec(); }
-}
-$("#nv-ora").onclick = () => avviaOra();
-$("#rec-top").onclick = () => dialogoRec().catch((e) => toast(e.message, true));
-$("#rec-top").style.cursor = "pointer";
-
-/* ---- visione in diretta e in differita (richiesta dell'utente: vedere il live mentre registra,
- * con un ritardo per rivedere le azioni). La registrazione scrive anche un HLS a 720p con tutta la
- * partita (tempo 0 = inizio del file): la pagina lo segue a "ritardo" secondi dalla registrazione;
- * con −10 s, pausa o la barra del video si passa in differita libera, «Torna al ritardo» riaggancia. */
-const live = $("#live");
-const LIVE = { hls: null, segui: true, mio: false, rit: 0, tc: false, attivo: false, vede: false };
-// Visione spenta di partenza (l'utente 2026-10-25: "lagga troppo… meglio non metterlo"): spenta non si carica
-// hls.js, non si scarica niente e non si decodifica niente; la registrazione su file non dipende da questo.
-LIVE.rit = Number(store.get("scout.liveRitardo", 0)) || 0; LIVE.tc = !!store.get("scout.liveTc", false);
-LIVE.vede = !!store.get("scout.liveVideo", false);
-// distanza minima dalla fine della playlist: i segmenti sono da 2 s e arrivano ogni 2 s; con meno di ~2 s di
-// margine il video arriva in fondo al buffer e si ferma a ogni segmento (misurato: 34 s fermo su 60 a 0,5 s)
-// pezzi da 1 s (diretta della Rilevazione) o da 2 s (con la Panchina accesa): margine 1,5 pezzi
-let MARGINE_LIVE = 3;
-$("#live-rit").value = String(LIVE.rit);
-if (!$("#live-rit").value) $("#live-rit").value = "0";
-$("#live-tc").checked = LIVE.tc;
-function caricaHls() {
-  if (window.Hls) return Promise.resolve(true);
-  return new Promise((ok) => {
-    const s = document.createElement("script");
-    s.src = "/web/lib/hls.min.js";
-    s.onload = () => ok(true); s.onerror = () => ok(false);
-    document.head.appendChild(s);
-  });
-}
-function liveVisibile() { return LIVE.attivo && live.readyState >= 2; }
-function liveComandi() {
-  // con il video visibile "Nascondi video" sta nel menu ⋯ (barra più corta sugli schermi piccoli)
-  $("#live-vis").textContent = "▶ Mostra video";
-  $("#live-vis").classList.toggle("hidden", LIVE.vede);
-  live.style.display = LIVE.vede ? "" : "none";
-  for (const id of ["#live-m10", "#live-play", "#live-dir", "#live-altro", "#live-vsize"]) $(id).classList.toggle("hidden", !LIVE.vede);
-  $("#live-rit").closest("label").classList.toggle("hidden", !LIVE.vede);
-  if (!LIVE.vede) $("#live-pop").classList.add("hidden");
-  if (!LIVE.vede) { $("#live-stato").textContent = "Visione video disattivata"; $("#live-stato").classList.remove("diff"); }
-}
-async function liveOn(on) {
-  $("#live-box").classList.toggle("hidden", !on);
-  $("#video-box").classList.toggle("coperto", !!on);
-  if (on) { video.pause(); $("#no-video").classList.add("hidden"); }
-  liveComandi();
-  if (on && !LIVE.vede) { $("#live-msg").classList.add("hidden"); on = false; $("#live-box").classList.remove("hidden"); }
-  if (!on) {
-    if (LIVE.attivo || LIVE.hls) {
-      LIVE.attivo = false;
-      if (LIVE.hls) { LIVE.hls.destroy(); LIVE.hls = null; }
-      live.removeAttribute("src"); live.load();
-    }
-    return;
-  }
-  $("#live-msg").classList.toggle("hidden", REC.live && LIVE.attivo);
-  if (!REC.live || LIVE.attivo) return;             // la playlist compare dopo il primo segmento (2-4 s)
-  LIVE.attivo = true; LIVE.segui = true;
-  LIVE.posPrec = -1; LIVE.tFermo = Date.now() + 6000;   // 6 s in più all'avvio: la playlist arriva dopo il primo pezzo
-  $("#live-msg").textContent = "Flusso video in preparazione…";
-  const src = "/live/live.m3u8";
-  if ((await caricaHls()) && window.Hls && Hls.isSupported()) {
-    LIVE.hls = new Hls({ liveSyncDurationCount: 2, maxBufferLength: 30, backBufferLength: 600 });
-    LIVE.hls.loadSource(src); LIVE.hls.attachMedia(live);
-    LIVE.hls.on(Hls.Events.MANIFEST_PARSED, () => live.play().catch(() => {}));
-    LIVE.hls.on(Hls.Events.ERROR, (ev, d) => {
-      if (!d.fatal) return;
-      LIVE.hls.destroy(); LIVE.hls = null; LIVE.attivo = false;
-      setTimeout(() => liveOn(REC.on && recQui()), 3000);
-    });
-  } else if (live.canPlayType("application/vnd.apple.mpegurl")) {
-    live.src = src; live.play().catch(() => {});
-  } else {
-    $("#live-msg").textContent = "Visione in diretta non disponibile: libreria HLS non caricata (connessione internet assente).";
-    $("#live-msg").classList.remove("hidden");
-  }
-}
-function riavviaLive(msg) {
-  if (LIVE.hls) { LIVE.hls.destroy(); LIVE.hls = null; }
-  LIVE.attivo = false; LIVE.tFermo = 0;
-  live.removeAttribute("src"); live.load();
-  $("#live-msg").textContent = msg || "Ricaricamento del video…"; $("#live-msg").classList.remove("hidden");
-  clearTimeout(LIVE.tRiavvio);
-  LIVE.tRiavvio = setTimeout(() => liveOn(REC.on && recQui()), 1500);
-}
-function liveVai(t) { LIVE.mio = true; live.currentTime = Math.max(0, t); setTimeout(() => { LIVE.mio = false; }, 400); }
-function liveLibera() { LIVE.segui = false; }
-setInterval(() => {
-  if (!LIVE.attivo) return;
-  $("#live-play").textContent = live.paused ? "▶" : "⏸";
-  // video fermo per 4 s mentre dovrebbe scorrere (l'utente 2026-11-28: "il video in rilevazione si è bloccato"):
-  // il lettore si riavvia e riparte dalla diretta
-  if (!live.paused && LIVE.vede) {
-    if (live.currentTime !== LIVE.posPrec) { LIVE.posPrec = live.currentTime; LIVE.tFermo = Date.now(); }
-    else if (LIVE.tFermo && Date.now() - LIVE.tFermo > 4000) { riavviaLive("Video fermo: ricaricamento…"); return; }
-  }
-  if (live.readyState < 2) return;
-  $("#live-msg").classList.add("hidden");
-  if (REC.liveOff === null) { $("#live-stato").textContent = "Diretta · allineamento…"; return; }
-  // posizioni del lettore + liveOff = secondi della registrazione
-  const off = REC.liveOff || 0, reg = REC.secondi() - off, n = live.seekable.length, fine = n ? live.seekable.end(n - 1) : 0;
-  if (LIVE.segui) {
-    // si salta solo se si è lontani; le piccole differenze si recuperano con la velocità (±10%),
-    // senza seek: ogni seek svuota il buffer e ferma il video
-    const target = Math.min(reg - LIVE.rit, fine - MARGINE_LIVE), d = target - live.currentTime;
-    if (target > 0 && Math.abs(d) > 4) { live.playbackRate = 1; liveVai(target); }
-    else live.playbackRate = d > 1.2 ? 1.08 : d < -1.2 ? 0.92 : 1;   // la fine della playlist avanza a scatti di 2 s
-    if (live.paused) live.play().catch(() => {});
-  } else if (live.playbackRate !== 1) live.playbackRate = 1;
-  const rit = Math.max(0, reg - live.currentTime);
-  const st = $("#live-stato");
-  st.textContent = (LIVE.segui ? (LIVE.rit ? "Differita" : "Diretta") : "Differita libera")
-    + " · ritardo " + rit.toFixed(1).replace(".", ",") + " s";
-  st.classList.toggle("diff", !LIVE.segui);
-  $("#live-dir").disabled = LIVE.segui;
-}, 500);
-// niente "seeking" → differita libera: il video non ha controlli, i seek non chiesti sono di hls.js
-// (posizione iniziale, salto dei buchi) e mandavano la visione in differita libera da sola
-$("#live-vis").onclick = () => {
-  LIVE.vede = !LIVE.vede;
-  store.set("scout.liveVideo", LIVE.vede);
-  liveOn(REC.on && recQui());
-};
-live.addEventListener("dblclick", () => videoLargo());   // come il video: doppio clic = più largo (pausa: ⏸)
-const ZOOM_LIVE = zoomabile(live, $("#live-zoom"));
-$("#live-altro").onclick = (e) => { e.stopPropagation(); $("#live-pop").classList.toggle("hidden"); };
-$("#live-pop").onclick = (e) => e.stopPropagation();
-document.addEventListener("click", () => $("#live-pop").classList.add("hidden"));
-$("#live-nascondi").onclick = () => { $("#live-pop").classList.add("hidden"); $("#live-vis").click(); };
-$("#live-m10").onclick = () => { liveLibera(); liveVai(live.currentTime - 10); };
-$("#live-play").onclick = () => { if (live.paused) live.play().catch(() => {}); else { liveLibera(); live.pause(); } };
-$("#live-dir").onclick = () => { LIVE.segui = true; live.play().catch(() => {}); };
-$("#live-rit").onchange = () => {
-  LIVE.rit = Number($("#live-rit").value) || 0; LIVE.segui = true;
-  store.set("scout.liveRitardo", LIVE.rit);
-};
-$("#live-tc").onchange = () => {
-  LIVE.tc = $("#live-tc").checked;
-  store.set("scout.liveTc", LIVE.tc);
-  toast(LIVE.tc ? "Timecode dal video visualizzato (rilevazione in differita)" : "Timecode dalla registrazione (rilevazione dal vivo)");
-};
-$("#live-stop").onclick = () => fermaRec().catch((e) => toast(e.message, true));
-
-async function dialogoRec() {
-  if (REC.on) return fermaRec();
-  if (REC.programmata) {
-    const cosa = await scelta("Registrazione programmata",
-      `Avvio automatico alle <b>${oraTxt(REC.inizio)}</b> (tra ${fmtT(REC.manca)}).`,
-      [{ v: "annulla", t: "Annulla programmazione" }, { v: "ora", t: "▶ Avvia ora", primaria: true }]);
-    if (cosa === "ora") return avviaOra();
-    if (cosa !== "annulla") return;
-    await api("/api/video/cattura", { azione: "annulla" }).catch(() => {});
-    REC.programmata = false; aggiornaRec(); return toast("Programmazione annullata");
-  }
-  if (!R.path) return toast("Nessuna partita aperta", true);
-  const d = await api("/api/video/periferiche").catch(() => ({ video: [] }));
-  const dev = d.video || [];
-  const file = R.path.replace(/\.dvw$/i, "") + ".mp4";
-  dialog(`<h2>Registrazione da telecamera</h2>
-    <p class="note">Durante la registrazione i codici prendono il timecode dalla registrazione e il video è visibile
-      in diretta o in differita. Solo video, senza audio. Allo stop il file può essere collegato alla partita.</p>
-    <div class="form" style="grid-template-columns:1fr">
-      <label>Telecamera<select id="rc-dev">${dev.map((v, i) => `<option value="${i}">${esc(v.nome)}</option>`).join("")}</select></label>
-      <label>Formato<select id="rc-mod"><option>…</option></select></label>
-      <div id="rc-tel" class="hidden"></div>
-      <div id="rc-ant" class="hidden"></div>
-      <label>File di destinazione<span style="display:flex;gap:8px"><input type="text" id="rc-file" value="${esc(file)}" style="flex:1" readonly><button id="rc-dove">Sfoglia…</button></span></label>
-      <label>Avvio<select id="rc-quando"><option value="adesso">immediato</option><option value="ora">programmato</option></select></label>
-      <span id="rc-dur-l"><label>Durata massima <span class="small">(hh:mm · vuoto = fino allo stop)</span><input type="text" id="rc-dur" placeholder="2:30"></label></span>
-      <span id="rc-ora-l" class="hidden" style="display:none">
-        <label>Ora di inizio<input type="time" id="rc-ini" step="60"></label>
-        <label>Ora di fine <span class="small">(vuoto = fino allo stop)</span><input type="time" id="rc-fin" step="60"></label>
-      </span>
-    </div>
-    <p class="note" id="rc-msg"></p>
-    <div class="row-actions"><div class="grow"></div><button onclick="chiudiDialog()">Annulla</button>
-      <button class="primary" id="rc-ok" ${dev.length ? "" : "disabled"}>● Avvia registrazione</button></div>`);
-  let opz = [], ant = null;
-  // anteprima della webcam prima di registrare, con la periferica e la modalità scelte
-  const cfgWebcam = () => {
-    const v = dev[Number($("#rc-dev").value) || 0] || {}, o = opz[Number($("#rc-mod").value)] || {};
-    return { periferica: v.id, formato: o.formato || "", tipo: o.tipo || "", larghezza: o.larghezza || 0, altezza: o.altezza || 0, fps: o.fps || "" };
-  };
-  const modalita = async () => {
-    const v = dev[Number($("#rc-dev").value) || 0];
-    if (!v) return;
-    // telefono: pannello di abbinamento con il QR; il formato (30/60 fps) si sceglie sull'app
-    const tel = v.id === "__telefono__";
-    $("#rc-tel").classList.toggle("hidden", !tel);
-    $("#rc-ant").classList.toggle("hidden", tel);
-    if (tel && ant) ant.spegni();
-    if (tel && !$("#rc-tel").children.length) pannelloTelefono($("#rc-tel"), (s) => {
-      const f = s.formato || {};
-      if (s.collegato && f.fps) $("#rc-mod").innerHTML = `<option value="0">${f.larghezza}x${f.altezza} @${f.fps} · scelto sul telefono</option>`;
-    });
-    $("#rc-mod").innerHTML = "<option>Ricerca formati…</option>";
-    opz = (await api("/api/video/opzioni?periferica=" + encodeURIComponent(v.id)).catch(() => ({ opzioni: [] }))).opzioni || [];
-    $("#rc-mod").innerHTML = opz.length ? opz.map((o, i) => `<option value="${i}"${o.predefinita ? " selected" : ""}>${esc(o.etichetta)}</option>`).join("")
-      : `<option value="-1">automatico</option>`;
-  };
-  $("#rc-dev").onchange = async () => { await modalita(); if (ant) ant.aggiorna(); };
-  await modalita();
-  ant = anteprimaWebcam($("#rc-ant"), cfgWebcam);
-  $("#rc-mod").onchange = () => ant.aggiorna();
-  /* stesse regole della pagina Video: immediata con durata, oppure programmata (un'ora già
-   * passata vale per domani, e sotto è scritto cosa succederà) */
-  const minuti = (t) => {
-    t = String(t || "").trim();
-    if (!t) return 0;
-    const m = /^(\d+):([0-5]\d)$/.exec(t);
-    return m ? Number(m[1]) * 60 + Number(m[2]) : (/^\d+$/.test(t) ? Number(t) : -1);
-  };
-  const prossima = (hhmm, dopo) => {
-    const m = /^(\d{1,2}):(\d{2})$/.exec(String(hhmm || "").trim());
-    if (!m) return 0;
-    const base = dopo ? dopo * 1000 : Date.now();
-    const d = new Date(base);
-    const q = new Date(d.getFullYear(), d.getMonth(), d.getDate(), Number(m[1]), Number(m[2]), 0, 0);
-    if (q.getTime() <= base + (dopo ? 0 : 5000)) q.setDate(q.getDate() + 1);
-    return q.getTime() / 1000;
-  };
-  const quandoTxt = (ts) => {
-    const d = new Date(ts * 1000);
-    return (d.toDateString() === new Date().toDateString() ? "oggi" : "domani") + " alle " + d.toTimeString().slice(0, 5);
-  };
-  let Q = { prog: false, durata_min: 0 };
-  const rivedi = () => {
-    const prog = $("#rc-quando").value === "ora";
-    $("#rc-dur-l").style.display = prog ? "none" : "";
-    $("#rc-ora-l").style.display = prog ? "" : "none";
-    $("#rc-ora-l").classList.toggle("hidden", !prog);
-    const ok = $("#rc-ok");
-    if (!prog) {
-      const m = minuti($("#rc-dur").value);
-      Q = { prog: false, durata_min: Math.max(0, m) };
-      ok.textContent = "● Avvia registrazione";
-      ok.disabled = !dev.length || m < 0;
-      $("#rc-msg").textContent = m < 0 ? "Formato della durata: ore:minuti (es. 2:30)."
-        : m ? `Avvio immediato · stop automatico dopo ${Math.floor(m / 60)} h ${m % 60} min.`
-          : "Avvio immediato · stop manuale.";
-      return;
-    }
-    const i = prossima($("#rc-ini").value);
-    const f = i && $("#rc-fin").value ? prossima($("#rc-fin").value, i) : 0;
-    Q = { prog: true, inizio_ts: i, fine_ts: f };
-    ok.textContent = "⏱ Programma";
-    ok.disabled = !dev.length || !i;
-    $("#rc-msg").textContent = !i ? "Impostare l'ora di inizio."
-      : `Avvio automatico ${quandoTxt(i)} · ` + (f ? `stop ${quandoTxt(f)}.` : "stop manuale.")
-        + " Avvio anticipato possibile con «Avvia ora».";
-  };
-  $("#rc-quando").onchange = rivedi;
-  ["rc-dur", "rc-ini", "rc-fin"].forEach((id) => { $("#" + id).oninput = rivedi; });
-  rivedi();
-  $("#rc-dove").onclick = async () => {
-    const { path } = await api("/api/scegli", { tipo: "salva-file-video", iniziale: $("#rc-file").value });
-    if (path) $("#rc-file").value = path;
-  };
-  $("#rc-ok").onclick = async () => {
-    const v = dev[Number($("#rc-dev").value) || 0], o = opz[Number($("#rc-mod").value)] || {};
-    const base = { periferica: v.id, formato: o.formato || "", tipo: o.tipo || "",
-      larghezza: o.larghezza || 0, altezza: o.altezza || 0, fps: o.fps || "",
-      file: $("#rc-file").value, partita: R.path };
-    try {
-      const r = await api("/api/video/cattura", Q.prog
-        ? { ...base, azione: "programma", inizio_ts: Q.inizio_ts, fine_ts: Q.fine_ts }
-        : { ...base, durata_min: Q.durata_min });
-      if (!r.ok) return toast((Q.prog ? "Programmazione non riuscita: " : "Avvio non riuscito: ") + r.errore, true);
-      REC.file = r.file; REC.partita = R.path;
-      if (Q.prog) { REC.programmata = true; REC.manca = Q.inizio_ts - Date.now() / 1000; REC.inizio = r.inizio || Q.inizio_ts; }
-      else { REC.on = true; REC.t0ms = Date.now(); }
-      chiudiDialog(); aggiornaRec();
-      toast(Q.prog ? "Registrazione programmata · avvio alle " + oraTxt(REC.inizio) : "Registrazione avviata");
-    } catch (e) { toast(e.message, true); }
-  };
-}
-async function fermaRec() {
-  // il file si collega alla partita da cui è partita la registrazione: se nel frattempo
-  // ne è stata aperta un'altra non si tocca niente, si dice solo dov'è finito il file
-  const altra = REC.partita && R.path && REC.partita !== R.path;
-  const ha = R.dati && R.dati.video;
-  const cosa = await scelta("Stop registrazione",
-    altra ? "Registrazione avviata da un'altra partita: il file non viene collegato a questa."
-      : `Il file registrato può essere collegato a questa partita${ha ? ", al posto del video attuale" : ""}: i codici hanno già i timecode della registrazione.`,
-    altra ? [{ v: "solo", t: "Stop", primaria: true }]
-      : [{ v: "solo", t: "Stop senza collegare" }, { v: "collega", t: "Stop e collega alla partita", primaria: true }]);
-  if (!cosa) return;
-  let r;
-  try { r = await fermaRegistrazione(); } catch (e) { return toast(e.message, true); }
-  REC.on = false; REC.live = false; REC.partita = ""; aggiornaRec();
-  if (!r.ok) return toast(r.errore, true);
-  if (cosa === "solo") return toast(`Registrazione salvata (${fmtT(r.durata || 0)}), non collegata: ${r.file}`);
-  R.dati.video = r.file;
-  await salva(true);                                     // il .dvw ora punta al file registrato
-  const d = await api("/api/scout/apri?path=" + encodeURIComponent(R.path));
-  Object.assign(R.dati, { video: d.video, video_ok: d.video_ok, video_conversione: d.video_conversione });
-  setupVideo();
-  toast(`Registrazione salvata e collegata: ${fmtT(r.durata || 0)}${r.persi ? ` · ${r.persi} fotogrammi persi` : ""}`);
-}
-$("#nv-rec").onclick = () => dialogoRec().catch((e) => toast(e.message, true));

@@ -1,7 +1,10 @@
-"""Partite da un PC all'altro in rete locale (richiesta dell'utente 2026-12-06: "da un PC ad un altro senza PIN").
+"""Partite da un PC all'altro in rete locale.
 
 Sul PC che ha le partite si accende la condivisione: un secondo server HTTP, separato da quello dell'app, su
 0.0.0.0:8790, **in sola lettura** e solo per indirizzi di rete locale (10/8, 172.16/12, 192.168/16, 169.254/16).
+Serve un PIN di 6 cifre, creato da solo alla prima accensione e mostrato nella stessa finestra: sull'altro PC si scrive
+una volta e resta ricordato (per nome del PC). Cinque PIN errati bloccano quell'indirizzo per 5 minuti. La richiesta del
+PIN si può togliere. Senza PIN risponde solo /ciao (nome del PC). Il PIN viaggia in chiaro nella rete locale.
 Non scrive niente e non dà accesso ad altri file del PC: solo l'elenco delle stagioni, l'elenco delle partite di
 una stagione, i file della cartella di ogni partita (scout, file corretto, stime del motore, registri) e il video
 collegato alla partita. Si spegne da Partite → Importa partite → Da un altro PC.
@@ -20,6 +23,7 @@ import ipaddress
 import json
 import os
 import re
+import secrets
 import socket
 import threading
 import time
@@ -33,7 +37,9 @@ PORTA = 8790
 VIDEO_EXT = (".mp4", ".avi", ".mov", ".mkv", ".m4v", ".mts", ".m2ts", ".ts", ".wmv", ".mpg", ".mpeg")
 SALTA_EXT = (".bak", ".tmp", ".part")
 LOCALE = os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "SpikeLabs")
-CONF = os.path.join(LOCALE, "condivisione.json")
+CONF = os.environ.get("SPIKELABS_CONDIVISIONE") or os.path.join(LOCALE, "condivisione.json")      # variabile solo per le prove
+PIN_ERRORI, PIN_BLOCCO_S = 5, 300
+PIN_RX = re.compile(r"\d{6}")
 REGOLA_FW = "SpikeLabs - Condivisione partite (TCP 8790)"
 
 
@@ -116,6 +122,7 @@ class Condivisione:
         self.srv = None
         self.lock = threading.Lock()
         self.errore = ""
+        self.errori_pin = {}                  # indirizzo → (PIN errati, fine del blocco)
         self.richieste = {}          # ip → ultima richiesta
 
     def attiva(self):
@@ -130,6 +137,8 @@ class Condivisione:
             srv.daemon_threads = True
             self.srv, self.errore = srv, ""
             threading.Thread(target=srv.serve_forever, daemon=True).start()
+        if not PIN_RX.fullmatch(str(_leggi_conf().get("pin", ""))):
+            nuovo_pin()
         _scrivi_conf({"attiva": True})
         return self.stato()
 
@@ -148,7 +157,27 @@ class Condivisione:
         with self.lock:
             collegati = sorted(ip for ip, t in self.richieste.items() if adesso - t < 60)
         return {"attiva": self.srv is not None, "porta": PORTA, "nome": socket.gethostname(),
-                "indirizzi": indirizzi(), "errore": self.errore, "collegati": collegati}
+                "indirizzi": indirizzi(), "errore": self.errore, "collegati": collegati,
+                "pin": str(_leggi_conf().get("pin", "")), "richiedi_pin": richiede_pin()}
+
+    def _pin_ok(self, ip, scritto):
+        """(codice HTTP, motivo) se la richiesta non passa, None se passa. Il motivo si legge anche dalle versioni di
+        SpikeLabs che non conoscono il PIN (lo mostrano come errore HTTP)."""
+        if not richiede_pin():
+            return None
+        adesso, atteso = time.time(), str(_leggi_conf().get("pin", ""))
+        with self.lock:
+            n, fino = self.errori_pin.get(ip, (0, 0.0))
+            if fino > adesso:
+                return 429, "Troppi PIN errati - riprovare fra qualche minuto"
+            if not scritto:
+                return 401, "PIN richiesto - se il campo PIN non compare aggiornare SpikeLabs su questo PC"
+            if PIN_RX.fullmatch(atteso) and secrets.compare_digest(scritto.encode(), atteso.encode()):
+                self.errori_pin.pop(ip, None)
+                return None
+            n = 1 if fino else n + 1                       # blocco scaduto: si ricomincia a contare
+            self.errori_pin[ip] = (n, adesso + PIN_BLOCCO_S if n >= PIN_ERRORI else 0.0)
+            return 401, "PIN errato"
 
     def _handler(self):
         cond = self
@@ -159,9 +188,9 @@ class Condivisione:
             def log_message(self, *a):
                 pass
 
-            def _json(self, obj, code=200):
+            def _json(self, obj, code=200, motivo=None):
                 b = json.dumps(obj, ensure_ascii=False).encode("utf-8")
-                self.send_response(code)
+                self.send_response(code, motivo)
                 self.send_header("Content-Type", "application/json; charset=utf-8")
                 self.send_header("Content-Length", str(len(b)))
                 self.end_headers()
@@ -230,7 +259,10 @@ class Condivisione:
                 q = {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}
                 try:
                     if u.path == "/ciao":
-                        return self._json({"app": "SpikeLabs", "nome": socket.gethostname(), "porta": PORTA})
+                        return self._json({"app": "SpikeLabs", "nome": socket.gethostname(), "porta": PORTA, "pin": richiede_pin()})
+                    no = cond._pin_ok(ip, (self.headers.get("X-SpikeLabs-PIN") or "").strip())
+                    if no:
+                        return self._json({"errore": no[1], "pin": True}, *no)
                     if u.path == "/stagioni":
                         return self._json({"stagioni": cond.dati["stagioni"]()})
                     st = q.get("stagione", "")
@@ -289,6 +321,18 @@ def _scrivi_conf(d):
     os.replace(CONF + ".tmp", CONF)
 
 
+def richiede_pin():
+    return bool(_leggi_conf().get("richiedi_pin", True))
+
+
+def nuovo_pin():
+    _scrivi_conf({"pin": f"{secrets.randbelow(10 ** 6):06d}"})
+
+
+def imposta_richiesta(si):
+    _scrivi_conf({"richiedi_pin": bool(si)})
+
+
 def era_attiva():
     return bool(_leggi_conf().get("attiva"))
 
@@ -322,9 +366,45 @@ def indirizzi():
 
 
 # ------------------------------------------------------------------ client (PC che riceve)
+class PinRichiesto(ValueError):
+    """L'altro PC chiede il PIN, o quello mandato non è giusto."""
+
+
+_nomi = {}                                      # indirizzo → nome del PC (da /ciao): il PIN va solo al PC per cui è stato scritto
+
+
+def _richiesta(ip, perc, **testate):
+    pin = _leggi_conf().get("pin_noti", {}).get(_nomi.get(ip, ""), "")
+    return urllib.request.Request(f"http://{ip}:{PORTA}{perc}", headers={**testate, **({"X-SpikeLabs-PIN": pin} if pin else {})})
+
+
+def _errore_http(e):
+    try:
+        d = json.loads(e.read().decode("utf-8"))
+    except (OSError, ValueError):
+        d = {}
+    if d.get("pin"):
+        return PinRichiesto(d.get("errore") or "PIN richiesto")
+    return RuntimeError(d.get("errore") or f"Errore {e.code} dall'altro PC")
+
+
 def chiedi(ip, perc, timeout=8):
-    with urllib.request.urlopen(f"http://{ip}:{PORTA}{perc}", timeout=timeout) as r:
-        return json.loads(r.read().decode("utf-8"))
+    try:
+        with urllib.request.urlopen(_richiesta(ip, perc), timeout=timeout) as r:
+            d = json.loads(r.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        raise _errore_http(e) from e
+    if perc == "/ciao" and d.get("nome"):
+        _nomi[ip] = str(d["nome"])
+    return d
+
+
+def ricorda_pin(ip, pin):
+    """PIN dell'altro PC, ricordato per nome ("" = dimentica)."""
+    nome, noti = _nomi.get(ip, ""), dict(_leggi_conf().get("pin_noti", {}))
+    if nome:
+        noti.pop(nome, None)
+        _scrivi_conf({"pin_noti": {**noti, **({nome: pin} if pin else {})}})
 
 
 def _prova(ip):
@@ -365,14 +445,14 @@ def scarica(ip, perc, dest, avanza=None, mtime=None):
     """Scarica in `dest` passando da un file .part (ripreso se c'è), poi lo mette al posto giusto."""
     part = dest + ".part"
     da = os.path.getsize(part) if os.path.exists(part) else 0
-    req = urllib.request.Request(f"http://{ip}:{PORTA}{perc}", headers={"Range": f"bytes={da}-"} if da else {})
+    req = _richiesta(ip, perc, **({"Range": f"bytes={da}-"} if da else {}))
     try:
         r = urllib.request.urlopen(req, timeout=20)
     except urllib.error.HTTPError as e:
         if e.code == 416 and da:
             os.remove(part)
             return scarica(ip, perc, dest, avanza, mtime)
-        raise
+        raise _errore_http(e) from e
     with r:
         if da and r.status != 206:
             da = 0

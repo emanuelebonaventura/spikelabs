@@ -1,6 +1,10 @@
 // Rigioca un .dvw reale nel motore e confronta le righe prodotte con quelle scritte da DV4.
-// uso: node tests/replay.js file.dvw [...]
-const fs = require("fs");
+// uso: node tests/replay.js                  partite di riferimento: fallisce se una riga è diversa
+//      node tests/replay.js file.dvw [...]   solo confronto (partite modificate dopo la rilevazione o di altri programmi
+//                                            hanno differenze legittime)
+// Riferimento = partite rilevate per intero in DV4. Le righe di formazione iniziali (prime 4) non contano: il motore ci
+// mette l'orario e il set del primo codice.
+const fs = require("fs"), path = require("path");
 const { Partita, parseNormalized } = require("../web/scout-engine.js");
 function sections(text) {
   const out = {}; let cur = null;
@@ -9,9 +13,17 @@ function sections(text) {
   }
   return out;
 }
+const ADDESTRAMENTO = path.join(__dirname, "../../dv4-vision-tracker/dati/addestramento");
+const RIFERIMENTO = ["palermo", "santateresa", "ciclope_casa", "corigliano", "lamezia", "letojanni", "vibo_trasferta"];
+function riferimento() {
+  return RIFERIMENTO.flatMap((d) => {
+    const c = path.join(ADDESTRAMENTO, d);
+    return fs.existsSync(c) ? fs.readdirSync(c).filter((f) => /\.dvw$/i.test(f) && !/ - (corretto|sync)\.dvw$/i.test(f)).map((f) => path.join(c, f)) : [];
+  });
+}
 let pendingAmp = null;
-let tot = { righe: 0, diff: 0 };
-for (const file of process.argv.slice(2)) {
+/* dopoPunto(P): chiamata dopo ogni punto con il motore com'è in quel momento (riprendi.js) */
+function rigioca(file, dopoPunto) {
   const S = sections(fs.readFileSync(file, "latin1"));
   const combos = (S["3ATTACKCOMBINATION"] || []).map((l) => l.split(";")).filter((f) => f[0]).map((f) => ({ codice: f[0], zona: f[1], tipo: f[3], attaccante: f[8] || "-" }));
   const calls = (S["3SETTERCALL"] || []).map((l) => l.split(";")).filter((f) => f[0]).map((f) => ({ codice: f[0] }));
@@ -42,6 +54,7 @@ for (const file of process.argv.slice(2)) {
       // le righe di codice dell'azione sono già nel rally; le $$& sono automatiche
       const before = P.rows.length;
       P.puntoA(winner);
+      if (dopoPunto) dopoPunto(P);
       // righe attese: codici dell'azione + $$& + punto (+ z)
       i++;
       const engineRotated = /^[*a]z\d$/.test(P.rows[P.rows.length - 1].code) || /^\*\*\d+set/.test(P.rows[P.rows.length - 1].code) && /^[*a]z\d$/.test(P.rows[P.rows.length - 2]?.code || "");
@@ -92,8 +105,22 @@ for (const file of process.argv.slice(2)) {
     const bad = fields.filter((j) => norm(g[j]).replace(/^0+(?=\d)/, "") !== norm(e[j]).replace(/^0+(?=\d)/, ""));
     if (bad.length) diffs.push({ k, bad, got: g.slice(0, 11).join(";") + " | " + g.slice(14, 26).join(","), exp: e.slice(0, 11).join(";") + " | " + e.slice(14, 26).join(",") });
   }
-  tot.righe += expected.length; tot.diff += diffs.length;
-  console.log(`${file.split(/[\/]/).pop()}: righe attese ${expected.length}, prodotte ${got.length}, diverse ${diffs.length}`);
-  for (const d of diffs.filter((d) => d.k > 3).slice(0, 2)) console.log(`  #${d.k} campi ${d.bad}\n    noi: ${d.got}\n    dv4: ${d.exp}`);
+  return { attese: expected.length, prodotte: got.length, diffs };
 }
-console.log(`TOTALE: ${tot.diff} righe diverse su ${tot.righe}`);
+
+if (require.main === module) {
+  const scelti = process.argv.slice(2), files = scelti.length ? scelti : riferimento();
+  if (!files.length) { console.log("SALTATO: partite di riferimento non presenti su questo PC"); process.exit(0); }
+  let righe = 0, diverse = 0;
+  for (const file of files) {
+    const { attese, prodotte, diffs } = rigioca(file);
+    const vere = diffs.filter((d) => d.k > 3);
+    righe += attese; diverse += vere.length + Math.abs(attese - prodotte);
+    if (scelti.length || vere.length || attese !== prodotte)
+      console.log(`${file.split(/[\\/]/).pop()}: righe attese ${attese}, prodotte ${prodotte}, diverse ${vere.length}`);
+    for (const d of vere.slice(0, 2)) console.log(`  #${d.k} campi ${d.bad}\n    noi: ${d.got}\n    dv4: ${d.exp}`);
+  }
+  console.log(`replay: ${files.length} partite, ${diverse} righe diverse su ${righe}`);
+  if (!scelti.length && diverse) process.exit(1);
+}
+module.exports = { rigioca, riferimento };

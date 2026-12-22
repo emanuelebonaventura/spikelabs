@@ -18,6 +18,8 @@ Temi (Preferenze › Generale › Aspetto, `ui.tema` in `preferenze.json`): Viol
 ## Preferenze (`/preferenze`)
 `PREF_SCHEMA` e `IMPOSTAZIONI_DEF` in `comune.js`; `preferenze.json` (GET/POST `/api/preferenze`, `null` = predefinito). `store.get/set` delle chiavi in schema leggono/scrivono il file (migrano il valore del browser la prima volta). `Pref.get/set/reset/def`, `Pref.eMia` (`mia.squadra`). Le voci della Rilevazione scrivono `impostazioni.json`. Post-scout: anche `cr.campi.dopo`, `cr.dopoSoloContinua`, `cr.sogliaMancanti`. Tipi di voce: bool, num, scelta, testo, lista, tabella, campi, effetti (griglia coppie × valutazioni, `.pf-eff`, riga a tutta larghezza), azione.
 
+Oltre alle voci dello schema, le pagine `#aggiornamenti` e `#backup` (Copie di sicurezza, `disegnaBackup`; vedi `architettura.md`).
+
 ## Tasti (`tasti.js`)
 Layout per funzione come `TTasti.DB` di DV4; caratteri del codice inseriti nel quadro (es. `ù` #, `-` −, `/` /, `ì` =, `à` ospite, `ò` casa, `,` fine azione destra, `<` sinistra), funzioni come comandi. `Tasti.gestisci`, `Tasti.carattere(e)`, `Tasti.propostaIntatta`, `Tasti.predefinito()`; un'azione che restituisce `false` lascia il tasto al browser. `tasti.json` di questo PC; import da DV4 `/api/tasti/dv4`. Valgono anche in Post-scout, Montaggi e Analisi (regole).
 

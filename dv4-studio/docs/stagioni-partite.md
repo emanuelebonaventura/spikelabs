@@ -19,7 +19,7 @@ Editor con disegno (`Campo`): combinazione = punto di colpo, rincorsa L/C/R, tip
 ## Conversione di una partita (`converti.py`)
 - Traduce i codici di un .dvw nelle combinazioni/chiamate della stagione (posizioni 6-7, opzionalmente tipo e partenza) e sostituisce le due sezioni tabella. Lavora sul testo.
 - `converti.proposta`: abbinamento per significato (tipo, zona, servito, seconda linea, poi descrizione). Solo codici usati.
-- `converti_piano` / `converti_fai` (`/api/stagione/converti-piano`, `/api/stagione/converti`): partita già nella stagione → sul posto con `.bak`, anche corretto e sync; fuori stagione → copia nuova.
+- `converti_piano` / `converti_fai` (`/api/stagione/converti-piano`, `/api/stagione/converti`): partita già nella stagione → sul posto con versione conservata, anche corretto e sync; fuori stagione → copia nuova.
 - Mappe salvate in `conversioni.json` (`/api/conversioni`, `azione: elimina`).
 - UI: `convertiDvw(…, opz)` e `tabelleDiverse(…, opz)` in `comune.js` (`opz.out`, `opz.fine`, `opz.sulPosto`); più partite in fila con le scelte riproposte.
 
@@ -39,7 +39,7 @@ Editor con disegno (`Campo`): combinazione = punto di colpo, rincorsa L/C/R, tip
 - Partita attiva: `partita.attiva` (selezione).
 
 ## Partite fra PC (`condivisione.py`)
-Server sola lettura su 0.0.0.0:8790 (solo rete locale, niente PIN), attivo da `condivisione.json`. Dà stagioni, partite (file con sha1, .dvw senza `Camera0=`, niente video né .bak) e video (Range). Lato ricevente: ricerca sulla /24, stati Nuova / Già uguale / Più recente qui o là / Modificata su entrambi; copia in background (chiave `rete:`), `.bak` dei sostituiti, video nella cartella e `Camera0=` riscritto. Regola firewall "SpikeLabs - Condivisione partite (TCP 8790)": `_cond_firewall(forza)` (`/api/condivisione?fw=1`, `&forza=1`) tiene la risposta `COND_FW_TTL` (60 s), letture dirette per `COND_FW_DOPO` (30 s) dopo "Consenti nel firewall". API `/api/condivisione`. Non copia calibrazioni, analisi del motore, `partite.json`, squadre.
+Server sola lettura su 0.0.0.0:8790 (solo rete locale), attivo da `condivisione.json`. PIN di 6 cifre creato all'attivazione (`richiedi_pin`, attivo di partenza e disattivabile), nell'intestazione `X-SpikeLabs-PIN`; senza PIN risponde solo `/ciao`; 5 PIN errati = 5 minuti di blocco per quell'indirizzo (429). Chi si collega ricorda il PIN per nome del PC (`ricorda_pin`, `PinRichiesto`). Azioni `nuovo-pin`, `richiedi-pin`. Dà stagioni, partite (file con sha1, .dvw senza `Camera0=`, niente video né .bak) e video (Range). Lato ricevente: ricerca sulla /24, stati Nuova / Già uguale / Più recente qui o là / Modificata su entrambi; copia in background (chiave `rete:`), versione conservata dei sostituiti, video nella cartella e `Camera0=` riscritto. Regola firewall "SpikeLabs - Condivisione partite (TCP 8790)": `_cond_firewall(forza)` (`/api/condivisione?fw=1`, `&forza=1`) tiene la risposta `COND_FW_TTL` (60 s), letture dirette per `COND_FW_DOPO` (30 s) dopo "Consenti nel firewall". API `/api/condivisione`. Non copia calibrazioni, analisi del motore, `partite.json`, squadre.
 
 ## Finestre di Windows
 `/api/scegli` (`scegli()` in `studio.py`): famiglie video / montaggio / dvw / dvw-multi / immagine / sq / xlsx / cartella; parte dall'ultima cartella della famiglia (`cartelle_recenti.json`).

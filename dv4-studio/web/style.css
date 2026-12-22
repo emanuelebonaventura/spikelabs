@@ -154,6 +154,12 @@ kbd { background: var(--card); border: 1px solid var(--line); border-bottom-widt
 
 .toast { position: fixed; bottom: 22px; left: 50%; transform: translateX(-50%); background: var(--on-sec-cont); color: #1b1a2b; border: 0; border-radius: var(--r-m); font-weight: 600; padding: 9px 16px; z-index: 30; box-shadow: 0 6px 24px rgba(0, 0, 0, .4); }
 .toast.err { border-color: var(--bad); }
+/* partita modificata in un'altra finestra: in alto al centro, sopra le finestre, senza bloccare la pagina */
+.conflitto { position: fixed; top: 10px; left: 50%; transform: translateX(-50%); z-index: 40; display: flex; align-items: center; gap: 10px; max-width: calc(100vw - 24px); background: var(--panel-2); border: 1px solid var(--warn); border-radius: var(--r-l); padding: 10px 14px; box-shadow: 0 6px 24px rgba(0, 0, 0, .5); }
+.conflitto > div { display: grid; }
+.conflitto b { color: var(--warn); }
+.conflitto span { color: var(--muted); font-size: 12px; }
+.conflitto button { white-space: nowrap; }
 
 /* ---------------------------------------------------------------- navigazione e pagine nuove */
 .nav { display: flex; gap: 2px; margin-left: 8px; }

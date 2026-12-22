@@ -12,7 +12,7 @@ App di scout pallavolo compatibile con i `.dvw` di DataVolley 4: partite per sta
 ## Vincoli che non si discutono
 - I `.dvw` si condividono con utenti DV4: niente dati solo-SpikeLabs (decimali dei timecode, file paralleli). Timecode interi, troncati.
 - Lo scout non si modifica mai in automatico; le correzioni vanno nel `- corretto`; il `- sync` è la stima del motore, nascosto all'utente.
-- Salvataggio di un .dvw esistente = solo le righe cambiate (`dvw_scrivi.componi(p, base)`), resto byte per byte.
+- Salvataggio di un .dvw esistente = solo le righe cambiate (`dvw_scrivi.componi(p, base)`), resto byte per byte; sempre sotto `salvataggi.lock` e con `salvataggi.conserva` prima di scrivere.
 - Ogni pagina vede solo le partite della stagione scelta.
 - Niente CDN, niente `confirm/prompt/alert`, testi tecnici e impersonali.
 - Telefono: cavo USB con Debug USB (adb reverse) o Wi-Fi; mai il tethering USB come soluzione.

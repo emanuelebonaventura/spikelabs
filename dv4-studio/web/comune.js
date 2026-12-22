@@ -12,7 +12,7 @@ async function api(path, body) {
   const d = Math.round(performance.now() - t0);
   if (!r.ok) Diario.evento("api-errore", { percorso: path.split("?")[0], codice: r.status, errore: j.errore || r.statusText, durata_ms: d });
   else if (d >= Diario.API_LENTA_MS && !Diario.lunga(path)) Diario.evento("api-lenta", { percorso: path.split("?")[0], durata_ms: d });
-  if (!r.ok) throw new Error(j.errore || r.statusText);
+  if (!r.ok) throw Object.assign(new Error(j.errore || r.statusText), { codice: r.status, dati: j });
   return j;
 }
 
@@ -212,6 +212,48 @@ function toast(msg, err) {
   clearTimeout(toast._t); toast._t = setTimeout(() => el.classList.add("hidden"), err ? 6000 : 2600);
 }
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+/* ------------------------------------------------------------------ partita modificata in un'altra finestra
+ * Il server risponde 409 al salvataggio se il file è cambiato dopo l'apertura in questa pagina (salvataggi.py). La
+ * striscia non blocca la rilevazione in corso: i salvataggi restano sospesi finché non si sceglie. In tutti e due i
+ * casi la versione che si perde resta fra le versioni precedenti della partita. */
+const Conflitto = {
+  aperto: false,
+  mostra({ modifiche, ricarica, sostituisci }) {
+    let el = $("#conflitto");
+    if (!el) { el = document.createElement("div"); el.id = "conflitto"; el.className = "conflitto"; document.body.appendChild(el); }
+    this.aperto = true;
+    el.innerHTML = `<div><b>Partita modificata in un'altra finestra</b><span>${modifiche
+      ? "Salvataggio sospeso in questa pagina. La versione non scelta resta fra le versioni precedenti (Partite → ⋯)."
+      : "Questa pagina mostra il contenuto precedente."}</span></div>
+      <button data-c="r" class="primary">Ricarica dal file</button>${modifiche ? `<button data-c="s">Mantieni questa pagina</button>` : ""}`;
+    el.querySelectorAll("button").forEach((b) => b.onclick = async () => {
+      el.querySelectorAll("button").forEach((x) => { x.disabled = true; });
+      try { await (b.dataset.c === "r" ? ricarica() : sostituisci()); this.chiudi(); }
+      catch (e) { toast("Operazione non riuscita: " + e.message, true); el.querySelectorAll("button").forEach((x) => { x.disabled = false; }); }
+    });
+  },
+  chiudi() { this.aperto = false; const el = $("#conflitto"); if (el) el.remove(); },
+  /* tornando sulla finestra: se il file è cambiato si vede subito, prima di modificare la versione vecchia */
+  sorveglia(controllo) {
+    let inCorso = false;
+    const via = async () => {
+      if (inCorso || this.aperto || document.visibilityState === "hidden") return;
+      inCorso = true;
+      try { await controllo(); } catch (e) { /* server occupato o in riavvio: ci pensa il salvataggio */ } finally { inCorso = false; }
+    };
+    window.addEventListener("focus", via);
+    document.addEventListener("visibilitychange", via);
+  },
+};
+/* copie di sicurezza (backup.py): cosa segnalare, "" se tutto a posto */
+function avvisoBackup(s) {
+  if (!s.attivo) return "";
+  if (s.errore) return "Copia non riuscita: " + s.errore;
+  if (s.giorni !== null && s.giorni >= 7) return `Ultima copia di ${s.giorni} giorni fa`;
+  if (s.stesso_disco) return "Cartella sullo stesso disco delle partite: un guasto del disco perderebbe anche le copie";
+  return "";
+}
+const testoAdattati = (L) => (L && L.length ? ` · caratteri non previsti dal formato .dvw: ${L.map(([a, b]) => `${a} → ${b}`).join(", ")}` : "");
 /* ------------------------------------------------------------------ preferenze
  * Pagina Preferenze (richiesta dell'utente 2026-11-12: "tutto modificabile, piano piano riguardiamo tutto").
  * Le scelte dell'utente stanno in preferenze.json accanto a studio.py (viaggiano con la cartella); qui

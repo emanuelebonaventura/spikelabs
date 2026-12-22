@@ -17,11 +17,11 @@ indice di riga, che non cambiano.
 """
 import os
 import re
-import shutil
 
 import percorsi  # noqa: E402  (cartella del motore già nel path)
 
 import dvw_scrivi
+import salvataggi
 
 OFF = {"*": 14, "a": 20}
 RE_COD = re.compile(r"^([*a])(\d\d)([SREABDF].*)$")
@@ -190,12 +190,9 @@ def _squadra_file(vecchia, nuova):
     return sq
 
 
-def _scrivi(dest, p):
-    if not os.path.exists(percorsi.bak(dest)):
-        shutil.copyfile(dest, percorsi.bak(dest))
-    tmp = dest + ".tmp"
-    dvw_scrivi.scrivi(tmp, p, base=dest)
-    os.replace(tmp, dest)
+def _scrivi(dest, p, motivo="squadre"):
+    salvataggi.conserva(dest, motivo, forza=True)
+    dvw_scrivi.scrivi(dest, p, base=dest)
 
 
 def collegati(path):

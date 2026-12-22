@@ -416,6 +416,7 @@ async function apri(path, ritorno = null) {
   let d;
   try { d = await api("/api/correzione/apri?path=" + encodeURIComponent(path)); }
   catch (e) { toast(e.message, true); return elenco(); }
+  Conflitto.chiudi();
   C.d = d; C.righe = d.righe.map((f) => { const g = f.slice(); while (g.length < 26) g.push(""); return g; });
   C.reg = Object.assign({ A: {}, S: {} }, d.registro || {});
   C.motore = d.motore || null; C.tDubbi = null; C.sDubbi = null;
@@ -2004,26 +2005,31 @@ function salva() {
   C.codaSalva = p.catch(() => {});
   return p;
 }
-async function _salvaOra() {
+async function _salvaOra(sovrascrivi = false) {
   clearTimeout(C.salvaT);
   if (!C.d || !C.dirty) return true;
+  if (Conflitto.aperto && !sovrascrivi) return false;      // in attesa della scelta nella striscia
   const d = C.d;
   const t0 = performance.now();
   C._salvaInVolo = (C._salvaInVolo || 0) + 1;
   if (C._salvaInVolo > 1) Diario.evento("salvataggio-concorrente", { in_volo: C._salvaInVolo, file: (d.path || "").split(/[\\/]/).pop() }, true);
-  const partita = { meta: d.meta, squadre: d.squadre, combinazioni: d.tab_combinazioni, chiamate: d.tab_chiamate, video: d.video, righe: C.righe, durate: d.durate };
+  const partita = partitaOra();
   let ok = false;
   try {
     C.dirty = false;
-    await api("/api/correzione/salva", { path: d.path, partita, registro: C.reg });
+    const esito = await api("/api/correzione/salva", { path: d.path, partita, registro: C.reg, versione: d.versione, sovrascrivi });
+    d.versione = esito.versione;
     d.esiste = true;
     ok = true;
     const cr = $("#dove .crea"); if (cr) cr.remove();
     Diario.evento("salvataggio", { file: (d.path || "").split(/[\\/]/).pop(), durata_ms: Math.round(performance.now() - t0) });
   } catch (e) {
     C.dirty = true;
+    if (e.dati && e.dati.conflitto) conflittoCorrezione(true);
+    else {
     Diario.evento("salvataggio-errore", { file: (d.path || "").split(/[\\/]/).pop(), errore: String(e.message || e), durata_ms: Math.round(performance.now() - t0) }, true);
     toast("Salvataggio non riuscito: " + e.message, true);
+    }
   } finally {
     C._salvaInVolo = Math.max(0, (C._salvaInVolo || 1) - 1);
   }
@@ -2031,6 +2037,26 @@ async function _salvaOra() {
   return ok;
 }
 async function salvaSeServe() { return C.dirty ? salva() : true; }
+function partitaOra() {
+  const d = C.d;
+  return { meta: d.meta, squadre: d.squadre, combinazioni: d.tab_combinazioni, chiamate: d.tab_chiamate, video: d.video, righe: C.righe, durate: d.durate };
+}
+/* file corretto (o scout) cambiato in un'altra finestra: la versione non scelta resta fra le versioni precedenti */
+function conflittoCorrezione(modifiche) {
+  Conflitto.mostra({ modifiche,
+    ricarica: async () => {
+      if (C.dirty) await api("/api/partita/scarta", { path: C.d.salva_in, partita: partitaOra(), registro: C.reg });
+      C.dirty = false;
+      await apri(C.d.path);
+    },
+    sostituisci: async () => { if (!(await _salvaOra(true))) throw new Error("salvataggio non riuscito"); } });
+}
+Conflitto.sorveglia(async () => {
+  if (!C.d || C.ril) return;                                // con la Rilevazione aperta qui sopra il file cambia da lì
+  const d = C.d, leggi = async () => { await (C.codaSalva || Promise.resolve()); return api("/api/partita/versione?tipo=correzione&path=" + encodeURIComponent(d.path)); };
+  const diversa = (r) => C.d === d && !C.ril && !C.dirty && r.versione !== d.versione;
+  if (diversa(await leggi()) && diversa(await leggi())) conflittoCorrezione(false);
+});
 window.primaDiUscire = async () => {
   video.pause();
   if (C.d && (C.dirty || C._salvaInVolo)) {

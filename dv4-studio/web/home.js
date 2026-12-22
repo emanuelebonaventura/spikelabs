@@ -68,6 +68,10 @@ function disegnaFiltri() {
 async function avvio() {
   const nome = await selettoreStagione($("#sel-stagione"), carica);
   await carica(nome);
+  api("/api/backup").then((s) => {
+    const av = avvisoBackup(s);                          // una volta per avvio dell'app; il resto in Preferenze
+    if (av && !sessionStorage.getItem("avviso-backup")) { sessionStorage.setItem("avviso-backup", "1"); toast(av + " · Preferenze → Copie di sicurezza", true); }
+  }).catch(() => {});
   // dal menu Post-scout → "Analisi video e sincronizzazione": la finestra sulla partita attiva
   if (new URLSearchParams(location.search).get("analisi")) {
     history.replaceState(null, "", "/");
@@ -308,6 +312,7 @@ function menu(e, x) {
   }]);
   voci.push(["Converti nelle combinazioni della stagione…",
     () => convertiDvw(x.path, H.stagione, () => carica(H.stagione)).catch((e) => toast(e.message, true))]);
+  voci.push(["Versioni precedenti…", () => versioniPartita(x).catch((e) => toast(e.message, true))]);
   voci.push(["Rimuovi dalla stagione (cestino della stagione)", async () => {
     if (!(await confermaTema("Rimuovi dalla stagione", `«${esc(x.casa)} – ${esc(x.ospite)}»: il file non viene eliminato ma spostato nella cartella «cestino» della stagione.`, "Rimuovi", true))) return;
     await api("/api/home/togli", { path: x.path }); toast("Spostata nel cestino della stagione"); carica(H.stagione);
@@ -318,6 +323,31 @@ function menu(e, x) {
   m.style.left = Math.min(window.innerWidth - 240, r.right - 220) + "px"; m.style.top = r.bottom + 4 + "px";
   m.querySelectorAll("button").forEach((b) => b.onclick = (ev) => { ev.stopPropagation(); m.remove(); voci[Number(b.dataset.i)][1](); });
   setTimeout(() => document.addEventListener("click", () => m.remove(), { once: true }), 0);
+}
+/* versioni precedenti dello scout e del file corretto (salvataggi.py): il ripristino conserva la versione attuale */
+const MOTIVO_VER = { "": "Salvataggio", originale: "Copia originale", sostituita: "Sostituita dopo un conflitto", scartata: "Modifiche non salvate, scartate dopo un conflitto",
+  timecode: "Prima dello spostamento dei timecode", squadre: "Prima della modifica squadra", dati: "Prima della modifica dei dati partita", conversione: "Prima della conversione delle combinazioni",
+  "copia-da-pc": "Prima della copia da un altro PC", ripristino: "Prima di un ripristino" };
+async function versioniPartita(x) {
+  const r = await api("/api/partita/versioni?path=" + encodeURIComponent(x.path));
+  const V = r.versioni;
+  const sint = (v) => `${v.codici} codici${v.punteggio ? " · " + esc(v.punteggio) : ""}`;
+  dialog(`<h2>Versioni precedenti</h2><p class="note">${esc(x.casa)} – ${esc(x.ospite)} · ${esc(x.data)}. Prima di ogni ripristino la versione attuale viene conservata nell'elenco.</p>
+    ${Object.entries(r.attuali).map(([t, v]) => `<p class="small"><b>${esc(t)} attuale</b> · ${sint(v)}</p>`).join("")}
+    ${V.length ? `<div class="imp-lista">${V.map((v, i) => `<div class="imp-r ver-r"><span>${esc(v.quando)}</span>
+      <span><b>${esc(v.tipo)}</b> · ${sint(v)}<br><span class="m-file">${esc(MOTIVO_VER[v.motivo] || v.motivo)}</span></span>
+      <button class="ghost small" data-i="${i}">Ripristina</button></div>`).join("")}</div>` : `<p>Nessuna versione precedente: la prima nasce alla prossima modifica.</p>`}
+    <div class="row-actions"><div class="grow"></div><button onclick="chiudiDialog()">Chiudi</button></div>`);
+  $$("#dlg-card [data-i]").forEach((b) => b.onclick = async () => {
+    // dentro una finestra: conferma con una seconda pressione
+    if (!b.dataset.conferma) { b.dataset.conferma = "1"; b.textContent = "Conferma"; b.classList.add("pericolo"); return; }
+    const v = V[+b.dataset.i];
+    try {
+      const e = await api("/api/partita/ripristina", { path: v.path, id: v.id });
+      const pr = testoPropagato(e.propagato);
+      chiudiDialog(); toast(`${v.tipo} del ${v.quando} ripristinato${pr.testo}`, pr.errore); carica(H.stagione);
+    } catch (err) { toast(err.message, true); }
+  });
 }
 function nuovaPartita() { location.href = "/scout?nuova=1"; }
 
@@ -416,7 +446,7 @@ $("#f-svuota").onclick = svuotaFiltri;
 avvio().catch((e) => toast(e.message, true));
 
 /* Partite da un altro PC in rete locale (condivisione.py). Sul PC che ha le partite si accende la condivisione
- * (sola lettura, solo rete locale, nessun PIN: decisione dell'utente 2026-12-06); su questo si sceglie il PC,
+ * (sola lettura, solo rete locale, PIN mostrato qui e scritto una volta sull'altro PC); su questo si sceglie il PC,
  * la stagione e le partite, che si copiano nella stessa sottocartella della stagione di questo PC. */
 const RETE = { ip: "", nome: "", stagione: "", partite: [] };
 const STATO_RETE = {
@@ -453,6 +483,8 @@ async function statoQui() {
       ${s.attiva ? `<span class="badge ok">Attiva</span> <span class="small">${esc(s.indirizzi.join(", "))} · sola lettura, rete locale</span>`
         : `<span class="badge">Disattivata</span> <span class="small">da attivare sul PC che ha le partite</span>`}
       <button class="${s.attiva ? "ghost" : "primary"} small" id="rete-on">${s.attiva ? "Disattiva" : "Attiva"}</button></div>
+    ${s.attiva ? `<div class="rete-pin">${s.richiedi_pin ? `PIN da scrivere sull'altro PC: <b>${esc(s.pin)}</b> <button class="ghost small" id="rete-pin-nuovo">Nuovo PIN</button>` : `<span class="small">Accesso senza PIN: chiunque nella rete locale può copiare le partite</span>`}
+      <label class="small"><input type="checkbox" id="rete-pin-si" ${s.richiedi_pin ? "checked" : ""}> Richiedi il PIN</label></div>` : ""}
     ${s.attiva && s.collegati.length ? `<div class="small">Collegati nell'ultimo minuto: ${esc(s.collegati.join(", "))}</div>` : ""}
     ${s.errore ? `<div class="small" style="color:var(--bad)">${esc(s.errore)}</div>` : ""}
     ${s.attiva ? fw : ""}`;
@@ -461,6 +493,9 @@ async function statoQui() {
     if (r.errore) toast(r.errore, true);
     statoQui();
   };
+  const pinCmd = (azione, valore) => api("/api/condivisione", { azione, valore }).catch((e) => toast(e.message, true)).then(statoQui);
+  if ($("#rete-pin-si")) $("#rete-pin-si").onchange = (e) => pinCmd("richiedi-pin", e.target.checked);
+  if ($("#rete-pin-nuovo")) $("#rete-pin-nuovo").onclick = () => pinCmd("nuovo-pin");
   const b = $("#rete-fw");
   if (b) b.onclick = async () => {
     // dentro un'altra finestra: conferma con una seconda pressione
@@ -483,15 +518,25 @@ async function cercaPc() {
   box.querySelectorAll("[data-ip]").forEach((b) => { b.onclick = () => apriPc(b.dataset.ip); });
 }
 
-async function apriPc(ip) {
+async function apriPc(ip, pin = "") {
   if (!ip) return toast("Indirizzo IP mancante", true);
   const box = $("#rete-lista");
   box.innerHTML = `<p class="small">Collegamento a ${esc(ip)}…</p>`;
-  const r = await api("/api/condivisione", { azione: "stagioni", ip }).catch((e) => ({ errore: e.message }));
+  const r = await api("/api/condivisione", { azione: "stagioni", ip, pin }).catch((e) => ({ errore: e.message }));
   if (!$("#rete-lista")) return;
   if (r.errore) { box.innerHTML = `<p class="small" style="color:var(--bad)">${esc(r.errore)}</p>`; return; }
   Object.assign(RETE, { ip, nome: r.nome });
   $("#rete-ip").value = ip;
+  if (r.pin) {
+    box.innerHTML = `<div class="rete-st"><label>PIN di ${esc(r.nome)} <input type="text" id="rete-pin" inputmode="numeric" maxlength="6" autocomplete="off" placeholder="6 cifre"></label>
+        <button class="primary" id="rete-pin-ok">Continua</button></div>
+      <p class="small" ${r.motivo ? `style="color:var(--bad)"` : ""}>${r.motivo ? esc(r.motivo) + ". " : ""}Il PIN è mostrato su ${esc(r.nome)}, in questa stessa finestra.</p>`;
+    const via = () => { const v = $("#rete-pin").value.trim(); if (/^\d{6}$/.test(v)) apriPc(ip, v); else toast("PIN di 6 cifre", true); };
+    $("#rete-pin-ok").onclick = via;
+    $("#rete-pin").onkeydown = (e) => { if (e.key === "Enter") via(); };
+    $("#rete-pin").focus();
+    return;
+  }
   const opz = (L, sel) => L.map((x) => `<option ${x === sel ? "selected" : ""}>${esc(x)}</option>`).join("");
   const pref = r.stagioni.includes(H.stagione) ? H.stagione : r.stagioni[0];
   box.innerHTML = `<div class="rete-st"><label>Stagione su ${esc(r.nome)} <select id="rete-st">${opz(r.stagioni, pref)}</select></label>
@@ -525,7 +570,7 @@ async function elencoRete() {
         <span class="m-file">${esc(x.cartella ? x.cartella + " · " : "")}${esc(x.partita.split("/").pop())} · ${x.files.length} file, ${mbRete(lav)}</span></span>
       <span class="rete-stato"><span class="badge ${c}">${esc(t)}</span>${vid}</span></label>`;
   }).join("")}</div>
-    <p class="small">Le partite si copiano nella stessa sottocartella della stagione <b>${esc(locale)}</b>. Un file di questo PC sostituito resta come copia .bak nella cartella .spikelabs della partita.</p>
+    <p class="small">Le partite si copiano nella stessa sottocartella della stagione <b>${esc(locale)}</b>. La versione di questo PC sostituita resta fra le versioni precedenti della partita.</p>
     <div class="row-actions"><button id="rete-tutte">Seleziona tutte</button><button id="rete-nessuna">Nessuna</button>
       <label class="small"><input type="checkbox" id="rete-video" checked> Copia anche i video</label>
       <span class="small" id="rete-tot"></span><div class="grow"></div><button class="primary" id="rete-ok">Copia su questo PC</button></div>

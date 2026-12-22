@@ -22,6 +22,7 @@ import os
 import re
 import shutil
 
+import testo_dvw  # noqa: F401  (gestore d'errore "dvw")
 from paradox import dv_text, read_table
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -148,7 +149,7 @@ def importa_dv4(season_dir, nome=None):
 
 def squadre_da_dvw(path):
     """[(squadra, combinazioni, chiamate)] dalle sezioni di un .dvw."""
-    with open(path, encoding=ENC, errors="replace") as f:
+    with open(path, encoding=ENC, errors="dvw") as f:
         lines = f.read().splitlines()
     sec, cur = {}, None
     for l in lines:
@@ -192,12 +193,12 @@ SQ_EXTRA = (3, 4, 5, 7, 10, 11, 12, 13, 16, 17)
 
 
 def _hex_dv(t):
-    return chr(15) + "2" + (t or "").encode(ENC, "replace").hex().upper()
+    return chr(15) + "2" + (t or "").encode(ENC, "dvw").hex().upper()
 
 
 def leggi_sq(path):
     with open(path, "rb") as f:
-        righe = f.read().decode(ENC, "replace").split("\r\n")
+        righe = f.read().decode(ENC, "dvw").split("\r\n")
     if not righe or not righe[0].startswith("DV-Team"):
         raise ValueError("Non è un file squadra di DataVolley (.sq)")
     t = righe[1].split("\t") + [""] * 11
@@ -241,7 +242,7 @@ def scrivi_sq(team, path):
         f[14] = _hex_dv(g.get("cognome", ""))
         f[15] = _hex_dv(g.get("nome", ""))
         righe.append("\t".join(f))
-    dati = ("\r\n".join(righe) + "\r\n").encode(ENC, "replace")
+    dati = ("\r\n".join(righe) + "\r\n").encode(ENC, "dvw")
     if os.path.exists(path):
         shutil.copyfile(path, path + ".bak")
     with open(path, "wb") as f:

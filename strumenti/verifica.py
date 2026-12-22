@@ -15,6 +15,7 @@ import shutil
 import subprocess
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 STRUMENTI = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(STRUMENTI)
@@ -22,6 +23,7 @@ STUDIO = os.path.join(ROOT, "dv4-studio")
 MOTORE = os.path.join(ROOT, "dv4-vision-tracker")
 WEB = os.path.join(STUDIO, "web")
 TESTS = os.path.join(STUDIO, "tests")
+IN_PARALLELO = 4
 NO_WINDOW = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
 
 
@@ -90,32 +92,35 @@ def controllo_cdn():
 
 
 def esegui():
+    """Controlli di sintassi, poi i test: ognuno è un processo a sé con porte e cartelle proprie, quindi girano a
+    gruppi di IN_PARALLELO; i risultati restano nell'ordine scritto qui."""
     passi = [controllo_py(), controllo_js(), controllo_cdn()]
-    node = shutil.which("node")
+    lavori, node = [], shutil.which("node")
     if node:
-        for t in ("parse.js", "arrivo_base.js", "colpo_muro.js", "annulla.js", "orario_codici.js"):
-            p = os.path.join(TESTS, t)
-            if not os.path.isfile(p):
-                continue
-            ok, dt, out = _esegui([node, p], cwd=STUDIO, timeout=20)
-            ultima = [x for x in out.splitlines() if x.strip()]
-            passi.append({"nome": f"Test {t}", "ok": ok, "s": dt,
-                          "dettaglio": (ultima[-1] if ultima else "") if ok else out[-400:]})
+        # replay e riprendi: motore contro partite di DV4 (dati non nel repository: senza, risultano "SALTATO")
+        for t in ("parse.js", "arrivo_base.js", "colpo_muro.js", "annulla.js", "orario_codici.js", "replay.js", "riprendi.js"):
+            lavori.append((t, [node, os.path.join(TESTS, t)], STUDIO, 20))
     # compatibilita_dv4: i .dvw aperti e salvati restano identici a quelli di DV4; tabellino: 165 numeri uguali a DV4
-    for py_name, to in (("live_e_distro.py", 30), ("distro_delta.py", 60), ("sicurezza_rete.py", 30),
-                        ("panchina_stabilita.py", 60), ("motore_e_dvw.py", 30), ("compatibilita_dv4.py", 120),
-                        ("tabellino.py", 60), ("smoke_web.py", 60)):
-        py_test = os.path.join(TESTS, py_name)
-        if os.path.isfile(py_test):
-            ok, dt, out = _esegui([sys.executable, py_test], cwd=ROOT, timeout=to)
-            ultima = [x for x in out.splitlines() if x.strip()]
-            passi.append({"nome": f"Test {py_name}", "ok": ok, "s": dt,
-                          "dettaglio": (ultima[-1] if ultima else "") if ok else out[-500:]})
+    for t, to in (("live_e_distro.py", 30), ("distro_delta.py", 60), ("sicurezza_rete.py", 30), ("salva_e_versioni.py", 60),
+                  ("copie_sicurezza.py", 60), ("panchina_stabilita.py", 60), ("motore_e_dvw.py", 30),
+                  ("compatibilita_dv4.py", 120), ("tabellino.py", 60), ("smoke_web.py", 60)):
+        lavori.append((t, [sys.executable, os.path.join(TESTS, t)], ROOT, to))
+
+    def prova(lavoro):
+        nome, cmd, cwd, to = lavoro
+        ok, dt, out = _esegui(cmd, cwd=cwd, timeout=to)
+        ultima = [x for x in out.splitlines() if x.strip()]
+        return {"nome": f"Test {nome}", "ok": ok, "s": dt, "dettaglio": (ultima[-1] if ultima else "") if ok else out[-500:]}
+    t0 = time.monotonic()
+    with ThreadPoolExecutor(max_workers=IN_PARALLELO) as ex:
+        passi += list(ex.map(prova, [x for x in lavori if os.path.isfile(x[1][1])]))
+    durata = round(sum(p["s"] for p in passi[:3]) + time.monotonic() - t0, 2)
     ok_tot = all(p["ok"] for p in passi)
-    return {"ok": ok_tot, "passi": passi, "durata": round(sum(p["s"] for p in passi), 2)}
+    return {"ok": ok_tot, "passi": passi, "durata": durata}
 
 
 if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     res = esegui()
     if "--json" in sys.argv:
         print(json.dumps(res, ensure_ascii=False, indent=2))

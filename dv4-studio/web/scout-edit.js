@@ -1658,3 +1658,6 @@ $("#ct-ins").onclick = () => inserisci(R.selRow ?? R.P.rows.length - 1);
 $("#ct-del").onclick = () => (R.selRow === null ? toast("Nessun codice selezionato nell'elenco") : elimina(R.selRow));
 $("#ct-f12").onclick = () => tempoDalVideo();
 $("#ct-dopo").onclick = () => allineaDaQuiComando();
+
+// ultimo script della pagina: la partita si apre quando tutte le funzioni di scout*.js ci sono
+avvio().catch((e) => toast(e.message, true));

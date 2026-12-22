@@ -21,6 +21,8 @@ import difflib
 import os
 import re
 
+import salvataggi
+import testo_dvw
 from stagioni import riga_chiamata, riga_combinazione
 
 ENC = "cp1252"
@@ -35,7 +37,7 @@ def _norm(s):
 
 
 def leggi_sezioni(path):
-    with open(path, encoding=ENC, errors="replace") as f:
+    with open(path, encoding=ENC, errors="dvw") as f:
         testo = f.read()
     return testo
 
@@ -193,9 +195,6 @@ def converti(st, path, out, mappa, adatta=True):
         if n and not mappa.get(k):
             fuori.append({"codice": k, "usi": n})
 
-    tmp = out + ".tmp"
-    with open(tmp, "w", encoding=ENC, errors="replace", newline="") as f:
-        f.write(testa + scout)
-    os.replace(tmp, out)
+    salvataggi.scrivi_byte(out, testo_dvw.codifica(testa + scout))
     return {"out": out, "nome": os.path.basename(out), "tocchi": tocchi, "adattati": adattati,
             "cambi": cambi, "non_convertiti": fuori}

@@ -18,6 +18,7 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "dv4-vision-tracker"))
 import percorsi  # noqa: E402
+import salvataggi  # noqa: E402
 import stagioni  # noqa: E402
 
 ACCESSORI = (".stime.json", ".revisione.json", ".correzione.json",
@@ -31,8 +32,7 @@ def _cambia_camera(dvw, vecchio, nuovo):
     a = ("Camera0=" + vecchio).encode("cp1252", "replace")
     if a not in b:
         return False
-    with open(dvw, "wb") as f:
-        f.write(b.replace(a, ("Camera0=" + nuovo).encode("cp1252", "replace")))
+    salvataggi.scrivi_byte(dvw, b.replace(a, ("Camera0=" + nuovo).encode("cp1252", "replace")))
     return True
 
 

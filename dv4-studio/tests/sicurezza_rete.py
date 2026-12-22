@@ -3,7 +3,7 @@
     validazione nome video remoto, /api/foglio/schede 404 su file mancante.
   - panchina.py: login con JSON non-dict (403 senza crash), scadenza sessione >12h (401), /api/segnala con chiave
     "ip" (200 senza TypeError), blocco PIN dopo 5 tentativi.
-  - condivisione.py: rifiuto file non-video su /video (404), Range negativo (416), POST 405.
+  - condivisione.py: PIN (richiesto, errato, giusto, blocco dopo 5 errori, disattivato), rifiuto file non-video su /video (404), Range negativo (416), POST 405.
   - dvw.py: set_video_time troncato (mai arrotondato, >= 0, campo 11 = "1") e save atomico.
 """
 import http.client
@@ -25,6 +25,7 @@ sys.path.insert(0, os.path.join(ROOT, "dv4-vision-tracker"))
 tmp = tempfile.mkdtemp(prefix="sl_test_sicurezza_")
 os.environ["SPIKELABS_DIARIO"] = os.path.join(tmp, "diario")
 os.environ["SPIKELABS_PREFERENZE"] = os.path.join(tmp, "pref.json")
+os.environ["SPIKELABS_CONDIVISIONE"] = os.path.join(tmp, "condivisione.json")
 
 import condivisione  # noqa: E402
 import dvw  # noqa: E402
@@ -153,11 +154,45 @@ def test_condivisione():
         "radice": lambda st: rad,
         "video": lambda st, sc: secret_f,
     })
+    condivisione.nuovo_pin()
+    pin = condivisione._leggi_conf()["pin"]
     cp = _free_port()
     cond.server = studio.ThreadingHTTPServer(("127.0.0.1", cp), cond._handler())
     threading.Thread(target=cond.server.serve_forever, daemon=True).start()
     try:
         c = http.client.HTTPConnection("127.0.0.1", cp, timeout=5)
+
+        def stato(perc, p=None):
+            c.request("GET", perc, headers={"X-SpikeLabs-PIN": p} if p else {})
+            r = c.getresponse()
+            return r.status, r.read()
+
+        # 0) PIN: senza risponde solo /ciao; il client lo ricorda per nome del PC; cinque errori = blocco
+        assert stato("/ciao")[0] == 200
+        for perc in ("/stagioni", "/partite?stagione=S", "/file?stagione=S&rel=m.dvw", "/video?stagione=S&partita=m.dvw"):
+            assert stato(perc)[0] == 401, perc
+        assert stato("/stagioni", pin)[0] == 200
+        vecchia, condivisione.PORTA = condivisione.PORTA, cp
+        try:
+            condivisione.chiedi("127.0.0.1", "/ciao")
+            try:
+                condivisione.chiedi("127.0.0.1", "/stagioni")
+                raise AssertionError("client senza PIN accettato")
+            except condivisione.PinRichiesto:
+                pass
+            condivisione.ricorda_pin("127.0.0.1", pin)
+            assert condivisione.chiedi("127.0.0.1", "/stagioni")["stagioni"] == ["S"]
+            condivisione.scarica("127.0.0.1", "/file?stagione=S&rel=m.dvw", os.path.join(tmp, "copia.dvw"))
+            assert open(os.path.join(tmp, "copia.dvw"), encoding="utf-8").read() == "dvw"
+        finally:
+            condivisione.PORTA = vecchia
+        errato = "000000" if pin != "000000" else "111111"
+        assert [stato("/stagioni", errato)[0] for _ in range(5)] == [401] * 5
+        assert stato("/stagioni", pin)[0] == 429, "nessun blocco dopo 5 PIN errati"
+        cond.errori_pin.clear()
+        condivisione.imposta_richiesta(False)
+        assert stato("/stagioni")[0] == 200, "PIN disattivato ma ancora richiesto"
+
         # 1) Non-video su /video -> 404
         c.request("GET", "/video?stagione=S&partita=m.dvw")
         r = c.getresponse()
@@ -197,6 +232,6 @@ if __name__ == "__main__":
         test_panchina()
         test_condivisione()
         test_dvw_timecode()
-        print("OK  sicurezza_rete (studio CSRF/Range/404, panchina auth/TTL, condivisione video/Range, dvw timecode)")
+        print("OK  sicurezza_rete (studio CSRF/Range/404, panchina auth/TTL, condivisione PIN/video/Range, dvw timecode)")
     finally:
         shutil.rmtree(tmp, ignore_errors=True)

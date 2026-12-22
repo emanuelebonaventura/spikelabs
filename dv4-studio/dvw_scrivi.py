@@ -20,6 +20,8 @@ import json
 import os
 import re
 
+import salvataggi
+import testo_dvw
 from stagioni import riga_chiamata, riga_combinazione
 
 ENC = "cp1252"
@@ -34,7 +36,7 @@ MATCH = (("data", 0), ("ora", 1), ("annata", 2), ("competizione", 3), ("fase", 4
 
 def hexs(s):
     """Testo come lo salva DV4: "2" + esadecimale dei byte ANSI."""
-    return chr(15) + "2" + (s or "").encode(ENC, "replace").hex().upper()   # DV4 ci mette davanti il carattere 0x0F
+    return chr(15) + "2" + (s or "").encode(ENC, "dvw").hex().upper()   # DV4 ci mette davanti il carattere 0x0F
 
 
 def _set_info(righe):
@@ -182,7 +184,7 @@ def componi(p, base=None):
     nuovo = _da_zero(p)
     if not base or not os.path.exists(base):
         return nuovo
-    with open(base, encoding=ENC, errors="replace", newline="") as f:
+    with open(base, encoding=ENC, errors="dvw", newline="") as f:
         orig = f.read()
     O, N = _sezioni(orig), _sezioni(nuovo)
     prima = leggi(base)                                # come l'aveva letto la pagina
@@ -354,16 +356,14 @@ def _set_chiuso(righe, s):
 
 
 def scrivi(path, partita, base=None):
-    text = componi(partita, base)
-    with open(path, "wb") as f:
-        f.write(text.encode(ENC, "replace"))
+    salvataggi.scrivi_byte(path, testo_dvw.codifica(componi(partita, base)))
     return path
 
 
 def leggi(path):
     """Il contrario: un .dvw (anche scritto da DV4) → dizionario per riprendere la rilevazione."""
     from stagioni import squadre_da_dvw
-    with open(path, encoding=ENC, errors="replace") as f:
+    with open(path, encoding=ENC, errors="dvw") as f:
         lines = f.read().splitlines()
     sec, cur = {}, None
     for l in lines:

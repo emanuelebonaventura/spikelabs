@@ -23,7 +23,6 @@ import shutil
 import socket
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 import urllib.parse
@@ -55,6 +54,8 @@ from dvw import Match  # noqa: E402
 
 sys.path.insert(0, HERE)
 import dvw_scrivi  # noqa: E402
+import salvataggi  # noqa: E402
+import testo_dvw  # noqa: E402
 import propaga  # noqa: E402
 import squadra_partita  # noqa: E402
 import montaggio  # noqa: E402
@@ -70,6 +71,12 @@ import posizioni  # noqa: E402
 import diario  # noqa: E402
 import foglio_gara  # noqa: E402
 import condivisione  # noqa: E402
+from aggiornamenti import (aggiornamenti_config, aggiornamenti_installa, aggiornamenti_lavoro,  # noqa: E402
+                           aggiornamenti_pubblica, aggiornamenti_stato, aggiornamenti_verifica)
+from impostazioni import (alias_leggi, alias_salva, grafica_leggi, grafica_salva, impostazioni_leggi,  # noqa: E402
+                          impostazioni_salva, mappe_elimina, mappe_leggi, mappe_salva, preferenze_leggi,
+                          preferenze_salva, read_json, tasti_dv4, tasti_leggi, tasti_salva)
+import backup  # noqa: E402
 import collections  # noqa: E402
 
 _last_ping = time.time()
@@ -124,19 +131,6 @@ def load_partite():
 def sync_path(dvw, crea=False):
     """File sync della partita: in .spikelabs (percorsi.sync_di), lo stesso che scrive sincronizza.output_path."""
     return percorsi.sync_di(dvw, crea)
-
-
-def files_of(info):
-    """File .dvw apribili per una partita, dal più utile al meno."""
-    out = []
-    sp = sync_path(info["dvw"])   # lo stesso nome che usa sincronizza.output_path
-    if os.path.exists(sp):
-        out.append({"tipo": "sync", "etichetta": "Sincronizzato dal programma", "path": sp})
-    out.append({"tipo": "dvw", "etichetta": "Scout (" + ("già sincronizzato a mano" if info.get("alzate_vere") else "originale") + ")",
-                "path": info["dvw"]})
-    if info.get("dvw_non_sync"):
-        out.append({"tipo": "orig", "etichetta": "Scout non sincronizzato", "path": info["dvw_non_sync"]})
-    return out
 
 
 # ----------------------------------------------------------------------- video
@@ -330,14 +324,6 @@ def side_files(path):
     return percorsi.accessorio(root + ".stime.json", crea=True), percorsi.accessorio(root + ".revisione.json", crea=True)
 
 
-def read_json(path, default):
-    try:
-        with open(path, encoding="utf-8") as f:
-            return json.load(f)
-    except (OSError, ValueError):
-        return default
-
-
 def tracker_name(path):
     """La partita di DV4 Sync (partite.json) a cui appartiene questo .dvw, se c'è."""
     n = os.path.normcase(os.path.abspath(path))
@@ -375,79 +361,6 @@ def video_for(path):
     v, conv = media_video(vp)
     return {"url": "/media?path=" + urllib.parse.quote(vp) if v else None, "conversione": conv,
             "conv": {"tipo": "file", "chiave": media_key(vp) if vp else None, "path": vp}, "file": vp}
-
-
-def related_files(path):
-    """Il file aperto e il suo parente nella STESSA cartella: "<nome>.dvw" (scout) e "<nome> - sync.dvw"
-    (versione sincronizzata). Nient'altro: niente file di DV4 Sync o di altre cartelle."""
-    base = percorsi.base_scout(path) if path.lower().endswith(" - sync.dvw") else path
-    out = []
-    sp = sync_path(base)
-    if os.path.exists(sp):
-        out.append({"tipo": "sync", "etichetta": "File sync", "path": sp})
-    if os.path.exists(base):
-        out.append({"tipo": "orig", "etichetta": "Scout originale", "path": base})
-    return out
-
-
-def match_payload(name, path):
-    name = name or tracker_name(path) or tracker_per_file(path)
-    m = Match(path)
-    stime_p, rev_p = side_files(path)
-    stime = read_json(stime_p, {}).get("righe", {})
-    rev = read_json(rev_p, {})
-    rallies = []
-    for ra in m.rallies:
-        rows = []
-        for t in ra.touches:
-            r = {"row": t.row.index, "code": t.row.code, "team": t.team, "player": t.player, "skill": t.skill,
-                 "type": t.type, "eval": t.eval, "t": t.video_time}
-            s = stime.get(str(t.row.index))
-            if s:
-                r.update(stima=s.get("stima"), prob=s.get("prob"), sicurezza=s.get("sicurezza"), livello=s.get("livello"))
-            if str(t.row.index) in rev:
-                r["stato"] = rev[str(t.row.index)]
-            rows.append(r)
-        rallies.append({"set": ra.set, "number": ra.number, "score": list(ra.score) if ra.score else None,
-                        "winner": ra.winner, "rows": rows,
-                        "point_row": ra.point_row.index if ra.point_row else None,
-                        "point_t": ra.point_row.video_time if ra.point_row else None})
-    vid = video_for(path)
-    return {"name": name, "titolo": " – ".join(m.teams), "path": path, "teams": m.teams,
-            "players": players(m), "rallies": rallies, "video": bool(vid["url"]), "video_url": vid["url"],
-            "video_file": vid["file"], "conversione": vid["conversione"], "conv": vid["conv"],
-            "files": related_files(path), "sincronizzabile": bool(name),
-            "dove": posizione(path),
-            "salva_in": sync_path(path), "originale": not path.endswith(" - sync.dvw")}
-
-
-def save(name, path, changes, revisione):
-    """changes: {riga: secondi} — scrive nel file sync (mai nell'originale)."""
-    target = sync_path(path, crea=True)
-    if not os.path.exists(target):
-        shutil.copyfile(path, target)
-    elif not os.path.exists(percorsi.bak(target)):
-        shutil.copyfile(target, percorsi.bak(target))
-    if path != target and os.path.exists(side_files(path)[1]) and not os.path.exists(side_files(target)[1]):
-        shutil.copyfile(side_files(path)[1], side_files(target)[1])
-    m = Match(target)
-    by_index = {r.index: r for r in m.rows}
-    n = 0
-    for k, v in changes.items():
-        r = by_index.get(int(k))
-        if r is not None and r.video_time != (None if v is None else int(v)):
-            m.set_video_time(r, v)
-            n += 1
-    m.save(target)
-    rp = side_files(target)[1]
-    rev = read_json(rp, {})
-    rev.update({str(k): v for k, v in revisione.items() if v})
-    for k, v in revisione.items():
-        if not v:
-            rev.pop(str(k), None)
-    with open(rp, "w", encoding="utf-8") as f:
-        json.dump(rev, f)
-    return {"salvato": target, "righe_cambiate": n}
 
 
 # ------------------------------------------------------------------ video di un file qualsiasi
@@ -1097,7 +1010,7 @@ def motore_mancanti(path):
 def collega_video(path, vp, bak=True):
     """Scrive Camera0=<video> nella sezione [3VIDEO] del .dvw, cambiando solo quella riga
     (o aggiungendo la sezione prima di [3SCOUT]). Copia .bak prima, se non c'è già."""
-    with open(path, encoding="cp1252", errors="replace", newline="") as f:
+    with open(path, encoding="cp1252", errors="dvw", newline="") as f:
         txt = f.read()
     nl = "\r\n" if "\r\n" in txt else "\n"
     riga = "Camera0=" + vp
@@ -1108,10 +1021,10 @@ def collega_video(path, vp, bak=True):
         txt = testa + "[3VIDEO]" + nl + nl.join([riga] + righe) + nl + sep + resto
     else:
         txt = txt.replace("[3SCOUT]", "[3VIDEO]" + nl + riga + nl + "[3SCOUT]", 1)
-    if bak and not os.path.exists(percorsi.bak(path)):
-        shutil.copyfile(path, percorsi.bak(path))
-    with open(path, "w", encoding="cp1252", errors="replace", newline="") as f:
-        f.write(txt)
+    with salvataggi.lock(path):
+        if bak:
+            salvataggi.conserva(path)
+        salvataggi.scrivi_byte(path, testo_dvw.codifica(txt))
 
 
 # ------------------------------------------------------------------ partite fra PC in rete locale (condivisione.py)
@@ -1293,8 +1206,13 @@ def cond_importa(body):
                     messaggio=f"{fatto[0] / 1e6:,.0f} di {tot / 1e6:,.0f} MB".replace(",", "."))
         try:
             for url, d, _b, mt, _x in piano:
+                if d.lower().endswith(".dvw"):
+                    with salvataggi.lock(d):
+                        salvataggi.conserva(d, "copia-da-pc", forza=True)     # versione di questo PC, se era diversa
+                        condivisione.scarica(ip, url, d, avanza, mt)
+                    continue
                 if os.path.isfile(d) and not d.lower().endswith(condivisione.VIDEO_EXT):
-                    shutil.copy2(d, percorsi.bak(d))        # versione di questo PC, se era diversa
+                    shutil.copy2(d, percorsi.bak(d))
                 condivisione.scarica(ip, url, d, avanza, mt)
             # video copiato o già su questo PC: Camera0= dei .dvw della partita con il percorso di questo PC
             for x in remote:
@@ -1325,18 +1243,32 @@ def cond_api(body):
         return CONDIVISIONE.attiva()
     if az == "disattiva":
         return CONDIVISIONE.disattiva()
+    if az == "nuovo-pin":
+        condivisione.nuovo_pin()
+        return CONDIVISIONE.stato()
+    if az == "richiedi-pin":
+        condivisione.imposta_richiesta(body.get("valore"))
+        return CONDIVISIONE.stato()
     if az == "firewall":
         return {"ok": _cond_firewall_configura()}
     if az == "cerca":
         return {"pc": condivisione.cerca()}
     if az == "stagioni":
-        ip = body["ip"].strip()
+        ip, pin = body["ip"].strip(), str(body.get("pin") or "").strip()
+        if not condivisione.privato(ip):
+            raise ValueError("Indirizzo non consentito (solo rete locale)")
         try:
             d = condivisione.chiedi(ip, "/ciao", timeout=4)
         except (OSError, ValueError) as e:
             raise ValueError(f"{ip}: nessun SpikeLabs con la condivisione accesa ({e})") from e
-        return {"nome": d.get("nome", ip), "stagioni": condivisione.chiedi(ip, "/stagioni")["stagioni"],
-                "locali": stagioni.elenco()}
+        if pin:
+            condivisione.ricorda_pin(ip, pin)
+        try:
+            st = condivisione.chiedi(ip, "/stagioni")["stagioni"]
+        except condivisione.PinRichiesto as e:
+            condivisione.ricorda_pin(ip, "")                # sbagliato o cambiato sull'altro PC
+            return {"nome": d.get("nome", ip), "pin": True, "motivo": str(e) if pin else ""}
+        return {"nome": d.get("nome", ip), "stagioni": st, "locali": stagioni.elenco()}
     if az == "elenco":
         r = condivisione.chiedi(body["ip"], "/partite?stagione=" + urllib.parse.quote(body["stagione"]), timeout=60)
         return {"partite": _cond_confronta(r["partite"], body["locale"])}
@@ -1801,10 +1733,10 @@ def converti_fai(body):
     st = stagioni.carica(body["stagione"])
     out = body["out"]
     os.makedirs(os.path.dirname(out) or ".", exist_ok=True)
-    if os.path.exists(out):
-        shutil.copyfile(out, percorsi.bak(out))
     mappa, adatta = body.get("mappa", {}), bool(body.get("adatta", True))
-    r = converti.converti(st, body["path"], out, mappa, adatta)
+    with salvataggi.lock(out):
+        salvataggi.conserva(out, "conversione", forza=True)
+        r = converti.converti(st, body["path"], out, mappa, adatta)
     # conversione sul posto: anche le altre versioni della stessa partita (file corretto, file sync),
     # così scout e versioni usano gli stessi codici
     r["altre"] = []
@@ -1812,8 +1744,9 @@ def converti_fai(body):
         for v in versioni(out)["versioni"]:
             if os.path.normcase(v["path"]) == os.path.normcase(out):
                 continue
-            shutil.copyfile(v["path"], percorsi.bak(v["path"]))
-            rv = converti.converti(st, v["path"], v["path"], mappa, adatta)
+            with salvataggi.lock(v["path"]):
+                salvataggi.conserva(v["path"], "conversione", forza=True)
+                rv = converti.converti(st, v["path"], v["path"], mappa, adatta)
             r["altre"].append({"file": v["file"], "etichetta": v["etichetta"], "tocchi": rv["tocchi"]})
     return r
 
@@ -1904,27 +1837,27 @@ def scout_dati(body):
     file = squadra_partita.collegati(path)
     if os.path.normcase(path) not in map(os.path.normcase, file):
         file.insert(0, path)
-    for dest in file:
-        with _salva_lock_di(dest):
+    with salvataggi.lock(path):
+        salvataggi.controlla(body, salvataggi.versione(path), path)
+        for dest in file:
             p = dvw_scrivi.leggi(dest)
             p["meta"] = {**p["meta"], **meta}
             p["squadre"] = {t: (dict(x, colore=colori[t]) if t in colori else x) for t, x in p["squadre"].items()}
-            squadra_partita._scrivi(dest, p)
-    return {"file": [os.path.basename(x) for x in file]}
+            squadra_partita._scrivi(dest, p, "dati")
+        return {"file": [os.path.basename(x) for x in file], "versione": salvataggi.versione(path),
+                "adattati": testo_dvw.adattati(*meta.values())}
 
 
 _salva_attivi = {}
-_salva_locks = {}
 
 
-def _salva_lock_di(target):
-    chiave = os.path.normcase(os.path.abspath(target))
-    with _lock:
-        lk = _salva_locks.get(chiave)
-        if lk is None:
-            lk = threading.Lock()
-            _salva_locks[chiave] = lk
-        return lk
+def con_lucchetto(f):
+    """Tutta l'operazione su body["path"] sotto il lucchetto della partita (lettura compresa)."""
+    @functools.wraps(f)
+    def g(body):
+        with salvataggi.lock(body["path"]):
+            return f(body)
+    return g
 
 
 def _salva_traccia_inizio(dove, target):
@@ -1946,40 +1879,26 @@ def _salva_traccia_fine(chiave):
             _salva_attivi[chiave] = n
 
 
-def _tmp_accanto(path, suffix=".tmp"):
-    d = os.path.dirname(os.path.abspath(path))
-    os.makedirs(d, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(prefix=".spikelabs_", suffix=suffix, dir=d)
-    os.close(fd)
-    return tmp
-
-
 def scout_salva(body):
     path = body["path"]
     t0 = time.perf_counter()
     chiave = _salva_traccia_inizio("scout_salva", path)
-    tmp = None
     try:
-        with _salva_lock_di(path):
-            if os.path.exists(path) and not os.path.exists(percorsi.bak(path)):
-                shutil.copyfile(path, percorsi.bak(path))
+        with salvataggi.lock(path):
+            salvataggi.controlla(body, salvataggi.versione(path), path)
+            salvataggi.conserva(path, "sostituita" if body.get("sovrascrivi") else "", forza=bool(body.get("sovrascrivi")))
             prima = propaga.righe(path)
-            tmp = _tmp_accanto(path, ".dvw.tmp")
             # il file che c'è già fa da base: si cambia solo quello che SpikeLabs gestisce, il resto resta com'era
-            dvw_scrivi.scrivi(tmp, body["partita"], base=path if os.path.exists(path) else None)
-            os.replace(tmp, path)
-            tmp = None
+            dvw_scrivi.scrivi(path, body["partita"], base=path if os.path.exists(path) else None)
             # le modifiche allo scout valgono anche per il file corretto e il file sync (propaga.py)
-            esito = {"salvato": path, "righe": len(body["partita"].get("righe", [])), "propagato": propaga.dopo_salvataggio(path, prima)}
+            esito = {"salvato": path, "righe": len(body["partita"].get("righe", [])), "propagato": propaga.dopo_salvataggio(path, prima),
+                     "versione": salvataggi.versione(path)}
         diario.evento("salvataggio", "server", dove="scout_salva", path=os.path.basename(path),
                       righe=esito["righe"], durata_ms=round((time.perf_counter() - t0) * 1000))
         return esito
+    except salvataggi.Conflitto:
+        raise                                               # non è un errore: decide l'utente nella pagina
     except Exception as e:
-        if tmp and os.path.exists(tmp):
-            try:
-                os.remove(tmp)
-            except OSError:
-                pass
         diario.evento("salvataggio-errore", "server", dove="scout_salva", path=os.path.basename(path),
                       errore=f"{type(e).__name__}: {e}", durata_ms=round((time.perf_counter() - t0) * 1000))
         raise
@@ -1995,11 +1914,85 @@ def scout_squadra(body):
     st = None
     if body.get("stagione") and not body.get("prova"):
         st = squadra_partita.aggiorna_stagione(stagioni.carica(body["stagione"]), vecchio_cod, body["squadra"])
-    esito = squadra_partita.applica(path, team, body["squadra"], body.get("riassegna"), bool(body.get("prova")))
+    with salvataggi.lock(path):
+        esito = squadra_partita.applica(path, team, body["squadra"], body.get("riassegna"), bool(body.get("prova")))
+    esito["adattati"] = testo_dvw.adattati(*(v for x in [body["squadra"], *(body["squadra"].get("giocatori") or [])]
+                                             for k, v in x.items() if k in ("nome", "cognome", "codice", "allenatore", "assistente", "soprannome")))
     if st is not None:
         stagioni.salva(st)
         esito["stagione"] = st["nome"]
     return esito
+
+
+# ------------------------------------------------------------------ versioni precedenti (salvataggi.py)
+def _riassunto(dati):
+    """Codici e ultimo punteggio di un .dvw, per riconoscere una versione nell'elenco."""
+    righe = dati.decode("latin-1").partition("[3SCOUT]")[2].splitlines()
+    codici = sum(1 for r in righe if re.match(r"[*a]\d\d[SREABDF]", r))
+    punti = [r for r in righe if re.match(r"[*a]p\d+:\d+;", r)]
+    if not punti:
+        return {"codici": codici, "punteggio": ""}
+    f = punti[-1].split(";")
+    casa, osp = f[0][2:].split(":")
+    return {"codici": codici, "punteggio": f"{f[8] + '° set ' if len(f) > 8 and f[8] else ''}{int(casa)}-{int(osp)}"}
+
+
+def partita_versioni(path):
+    """Versioni precedenti dello scout e del file corretto di una partita, dalla più recente."""
+    base = percorsi.base_scout(path)
+    out = []
+    for tipo, p in (("Scout", base), ("File corretto", corretto_path(base))):
+        for v in salvataggi.elenco(p):
+            with open(v["path"], "rb") as f:
+                out.append({**_riassunto(f.read()), "id": v["id"], "quando": v["quando"], "motivo": v["motivo"], "tipo": tipo, "path": p})
+    return {"versioni": out, "attuali": {t: _riassunto(open(p, "rb").read()) for t, p in
+                                         (("Scout", base), ("File corretto", corretto_path(base))) if os.path.exists(p)}}
+
+
+def partita_scarta(body):
+    """Modifiche non salvate che una pagina abbandona dopo un conflitto: restano fra le versioni precedenti."""
+    path = body["path"]
+    with salvataggi.lock(path):
+        base = path if os.path.exists(path) else percorsi.base_scout(path)
+        dati = testo_dvw.codifica(dvw_scrivi.componi(body["partita"], base))
+        reg = json.dumps(body["registro"], ensure_ascii=False).encode("utf-8") if body.get("registro") else None
+        return {"id": salvataggi.conserva(path, "scartata", forza=True, dati=dati, registro=reg)}
+
+
+def partita_ripristina(body):
+    """Rimette una versione precedente. Il file com'è adesso diventa a sua volta una versione; per lo scout le
+    differenze valgono anche per il file corretto e il file sync, come in ogni modifica dell'utente."""
+    path = body["path"]
+    with salvataggi.lock(path):
+        dvw, registro = salvataggi.contenuto(path, body["id"])
+        salvataggi.conserva(path, "ripristino", forza=True)
+        prima = propaga.righe(path)
+        salvataggi.scrivi_byte(path, dvw)
+        if registro is not None and path.lower().endswith(" - corretto.dvw"):
+            salvataggi.scrivi_byte(registro_path(path), registro)
+        esito = {"ripristinato": path, "propagato": propaga.dopo_salvataggio(path, prima)}
+    diario.evento("ripristino-versione", "server", path=os.path.basename(path), versione=body["id"])
+    return esito
+
+
+def backup_azione(body):
+    az = body.get("azione", "")
+    if az == "esegui":
+        if backup.esegui() is None:
+            raise ValueError("Nessuna partita nelle stagioni: copia non eseguita")
+        return backup.stato()
+    if az == "attivo":
+        return backup.configura(attivo=body.get("valore"))
+    if az == "cartella":
+        p = scegli("cartella-backup", backup.stato()["cartella"])
+        return backup.configura(cartella=p) if p else backup.stato()
+    if az == "apri":
+        d = backup.stato()["cartella"]
+        if not os.path.isdir(d):
+            raise ValueError("Cartella non ancora creata: nessuna copia eseguita")
+        os.startfile(d)  # noqa: S606
+        return {"ok": True}
+    raise ValueError("azione sconosciuta")
 
 
 # ------------------------------------------------------------------ correzione
@@ -2106,10 +2099,16 @@ def tempi_motore(base):
     return {"file": sp, "tempi": tempi, "battute": battute, "righe": righe, "mancanti": mancanti}
 
 
+def versione_correzione(cp, base):
+    """Impronta di quello che il Post-scout ha aperto: file corretto (o scout, se non c'è ancora) e registro."""
+    return salvataggi.versione(cp if os.path.exists(cp) else base, registro_path(cp))
+
+
 def correzione_apri(path):
     cp = corretto_path(path)
     base = path if not path.lower().endswith(" - corretto.dvw") else cp[:-len(" - corretto.dvw")] + ".dvw"
     src = cp if os.path.exists(cp) else base
+    ver, registro = versione_correzione(cp, base), read_json(registro_path(cp), {})
     x = dvw_scrivi.leggi(src)
     pos = posizione(base)
     st = None
@@ -2124,7 +2123,7 @@ def correzione_apri(path):
              tab_combinazioni=st["combinazioni"] if st else x["combinazioni"],
              tab_chiamate=st["chiamate"] if st else x["chiamate"],
              video_url=vid["url"], conversione=vid["conversione"], conv=vid["conv"],
-             registro=read_json(registro_path(cp), {}), storico=correzione_storico(base),
+             versione=ver, registro=registro, storico=correzione_storico(base),
              motore=tempi_motore(base))
     return x
 
@@ -2134,34 +2133,20 @@ def correzione_salva(body):
     cp = corretto_path(path)
     t0 = time.perf_counter()
     chiave = _salva_traccia_inizio("correzione_salva", cp)
-    tmp = None
-    rtmp = None
     try:
-        with _salva_lock_di(cp):
-            if not os.path.exists(cp):
-                shutil.copyfile(path, cp)                       # si parte dallo scout: il resto del file resta com'era
-            elif not os.path.exists(percorsi.bak(cp)):
-                shutil.copyfile(cp, percorsi.bak(cp))
-            tmp = _tmp_accanto(cp, ".dvw.tmp")
-            dvw_scrivi.scrivi(tmp, body["partita"], base=cp)
-            os.replace(tmp, cp)
-            tmp = None
-            rp = registro_path(cp)
-            rtmp = _tmp_accanto(rp, ".json.tmp")
-            with open(rtmp, "w", encoding="utf-8") as f:
-                json.dump(body.get("registro", {}), f, ensure_ascii=False)
-            os.replace(rtmp, rp)
-            rtmp = None
+        with salvataggi.lock(cp):
+            salvataggi.controlla(body, versione_correzione(cp, path), cp)
+            salvataggi.conserva(cp, "sostituita" if body.get("sovrascrivi") else "", forza=bool(body.get("sovrascrivi")))
+            # senza file corretto si parte dallo scout: il resto del file resta com'era
+            dvw_scrivi.scrivi(cp, body["partita"], base=cp if os.path.exists(cp) else path)
+            salvataggi.scrivi_byte(registro_path(cp), json.dumps(body.get("registro", {}), ensure_ascii=False).encode("utf-8"))
+            nuova = versione_correzione(cp, path)
         diario.evento("salvataggio", "server", dove="correzione_salva", path=os.path.basename(cp),
                       righe=len(body["partita"].get("righe", [])), durata_ms=round((time.perf_counter() - t0) * 1000))
-        return {"salvato": cp}
+        return {"salvato": cp, "versione": nuova}
+    except salvataggi.Conflitto:
+        raise
     except Exception as e:
-        for t in (tmp, rtmp):
-            if t and os.path.exists(t):
-                try:
-                    os.remove(t)
-                except OSError:
-                    pass
         diario.evento("salvataggio-errore", "server", dove="correzione_salva", path=os.path.basename(cp),
                       errore=f"{type(e).__name__}: {e}", durata_ms=round((time.perf_counter() - t0) * 1000))
         raise
@@ -2474,6 +2459,7 @@ def tabellino_dati(path):
 # ------------------------------------------------------------------ montaggi video
 def montaggio_dati(path):
     """Le azioni di una partita e il suo video, per la pagina dei montaggi."""
+    ver = salvataggi.versione(path)              # prima della lettura: se cambia in mezzo, al salvataggio si vede
     m = Match(path)
     vid = video_for(path)
     # sigle delle squadre (LET26…) e nomi di combinazioni e chiamate (X5 → "Spinta in posto 4"),
@@ -2489,7 +2475,7 @@ def montaggio_dati(path):
             f = l.split(";")
             if len(f) > 13 and f[1].strip().isdigit() and f[13].strip().isdigit():
                 ruoli[f"{team}{int(f[1]):02d}"] = int(f[13])
-    return {"path": path, "titolo": " - ".join(m.teams), "squadre": m.teams, "giocatori": players(m), "ruoli": ruoli,
+    return {"path": path, "versione": ver, "titolo": " - ".join(m.teams), "squadre": m.teams, "giocatori": players(m), "ruoli": ruoli,
             "sigle": [t.get("codice", "") for t in sq],
             "combinazioni": {c["codice"].upper(): c["descrizione"] for c in combos if c.get("descrizione")},
             "chiamate": {c["codice"].upper(): c["descrizione"] for c in calls if c.get("descrizione")},
@@ -2582,6 +2568,7 @@ def _secondi_orario(o):
     return int(p[0]) * 3600 + int(p[1]) * 60 + int(p[2])
 
 
+@con_lucchetto
 def timecode_telefono(body):
     """Timecode dei codici per un video registrato sul telefono, appena collegato alla partita:
     - copia di riserva di una registrazione fatta sul PC (stesso orologio del telefono): timecode spostati della
@@ -2619,8 +2606,7 @@ def timecode_telefono(body):
     if not body.get("conferma"):
         return {"modo": "orario", "inizio": inizio.strftime("%H:%M:%S"), "righe": len(dentro),
                 "fuori": len(calc) - len(dentro), "gia": len(con_tc)}
-    if not os.path.exists(percorsi.bak(path)):
-        shutil.copyfile(path, percorsi.bak(path))
+    salvataggi.conserva(path, "timecode", forza=True)
     for r, t in dentro:
         m.set_video_time(r, max(0, int(t)))
     m.save(path)
@@ -2631,35 +2617,37 @@ def montaggio_tempo(body):
     """changes: {riga: secondi}. Nei Montaggi si lavora a file (decisione dell'utente): il tempo
     si scrive nel .dvw aperto, dopo averne fatto la copia .bak; cambia solo il campo del tempo."""
     path = body["path"]
-    if not os.path.exists(percorsi.bak(path)):
-        shutil.copyfile(path, percorsi.bak(path))
-    prima = propaga.righe(path)
-    m = Match(path)
-    by_index = {r.index: r for r in m.rows}
-    n = 0
-    for k, v in body.get("changes", {}).items():
-        r = by_index.get(int(k))
-        if r is not None and r.video_time != (None if v is None else max(0, int(v))):
-            m.set_video_time(r, v)
-            n += 1
-    m.save(path)
-    return {"salvato": path, "righe_cambiate": n, "propagato": propaga.dopo_salvataggio(path, prima)}
+    with salvataggi.lock(path):
+        salvataggi.controlla(body, salvataggi.versione(path), path)       # le righe sono per posizione nel file
+        salvataggi.conserva(path)
+        prima = propaga.righe(path)
+        m = Match(path)
+        by_index = {r.index: r for r in m.rows}
+        n = 0
+        for k, v in body.get("changes", {}).items():
+            r = by_index.get(int(k))
+            if r is not None and r.video_time != (None if v is None else max(0, int(v))):
+                m.set_video_time(r, v)
+                n += 1
+        m.save(path)
+        return {"salvato": path, "righe_cambiate": n, "propagato": propaga.dopo_salvataggio(path, prima),
+                "versione": salvataggi.versione(path)}
 
 
 def _sposta_file(path, dt):
     """Sposta di dt secondi tutti i tempi video di un .dvw (con copia .bak prima). Ritorna le righe spostate."""
-    if not os.path.exists(percorsi.bak(path)):
-        shutil.copyfile(path, percorsi.bak(path))
-    m = Match(path)
-    n = 0
-    for r in m.rows:
-        t = r.video_time
-        if t is None:
-            continue
-        m.set_video_time(r, max(0, int(t + dt)))
-        n += 1
-    m.save(path)
-    return n
+    with salvataggi.lock(path):
+        salvataggi.conserva(path, "timecode", forza=True)
+        m = Match(path)
+        n = 0
+        for r in m.rows:
+            t = r.video_time
+            if t is None:
+                continue
+            m.set_video_time(r, max(0, int(t + dt)))
+            n += 1
+        m.save(path)
+        return n
 
 
 def _sposta_stime(sync_path, dt):
@@ -2673,17 +2661,16 @@ def _sposta_stime(sync_path, dt):
     for v in (d.get("righe") or {}).values():
         if isinstance(v.get("scritto"), (int, float)):
             v["scritto"] = max(0, int(v["scritto"] + dt))
-    tmp = _tmp_accanto(p, ".json.tmp")
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(d, f)
-    os.replace(tmp, p)
+    salvataggi.scrivi_byte(p, json.dumps(d).encode("utf-8"))
 
 
+@con_lucchetto
 def montaggio_sposta(body):
     """Sposta di N secondi TUTTI i tempi video del file aperto (con copia .bak prima). Se è lo scout, lo stesso
     spostamento va nel file corretto e nel file sync (regola dell'utente: le sue modifiche valgono in tutti i file),
     righe aggiunte dal Post-scout comprese, e nei timecode dello scout conservati nel registro (t0)."""
     path, dt = body["path"], float(body["secondi"])
+    salvataggi.controlla(body, salvataggi.versione(path), path)
     n = _sposta_file(path, dt)
     propagato = []
     low = path.lower()
@@ -2707,113 +2694,11 @@ def montaggio_sposta(body):
                             if "e" in t0:
                                 t0["e"] = sp(t0["e"])
                             t0["d"] = [sp(x) for x in t0.get("d", [])]
-                    with open(rp, "w", encoding="utf-8") as f:
-                        json.dump(reg, f, ensure_ascii=False)
+                    salvataggi.scrivi_byte(rp, json.dumps(reg, ensure_ascii=False).encode("utf-8"))
                 propagato.append({"file": os.path.basename(dest), "modificate": k, "tolte": 0, "aggiunte": 0, "non_trovate": 0})
             except Exception as e:                       # noqa: BLE001
                 propagato.append({"file": os.path.basename(dest), "errore": str(e)})
-    return {"salvato": path, "righe": n, "secondi": dt, "propagato": propagato}
-
-
-# ------------------------------------------------------------- layout dei tasti
-TASTI_JSON = os.path.join(HERE, "tasti.json")
-# nome della funzione in DV4 (Data/TTasti.DB) → id della funzione in SpikeLabs
-TASTI_DV4 = {
-    "=": "val-uguale", "-": "val-meno", "/": "val-slash", "+": "val-piu", "#": "val-punto", "!": "val-ex",
-    "a": "pre-osp", "*": "pre-casa",
-    "fine azione sx": "fine-sx", "fine azione dx": "fine-dx",
-    "rotaz sx +": "rot-sx+", "rotaz sx -": "rot-sx-", "rotaz dx +": "rot-dx+", "rotaz dx -": "rot-dx-",
-    "difesalibero sx": "lib-dif-sx", "difesalibero dx": "lib-dif-dx",
-    "dig libero 2 lft": "lib2-dif-sx", "dig libero 2 rgt": "lib2-dif-dx",
-}
-
-
-def tasti_dv4():
-    r"""Legge il layout dei tasti di DataVolley 4 (tabella Paradox Data\TTasti.DB)."""
-    path = os.path.join(os.path.dirname(stagioni.DV4_SEASONS), "Data", "TTasti.DB")
-    if not os.path.exists(path):
-        return {"trovati": False, "layout": {}, "non_importate": []}
-    import paradox
-    layout, fuori = {}, []
-    for r in paradox.read_table(path):
-        f = re.sub(r"\s+", " ", str(r.get("Funzione") or "")).strip()
-        k = (r.get("Tasto") or "").strip()
-        if not k:
-            continue
-        fid = TASTI_DV4.get(f) if f in ("=", "-", "/", "+", "#", "!", "a", "*") else TASTI_DV4.get(f.lower())
-        if fid:
-            layout[k] = fid
-        else:
-            fuori.append(f)                       # funzioni di DV4 che SpikeLabs non ha (es. Punti sx +)
-    return {"trovati": True, "layout": layout, "non_importate": sorted(set(fuori))}
-
-
-def tasti_leggi():
-    return read_json(TASTI_JSON, {}).get("layout", {})
-
-
-def tasti_salva(layout):
-    with open(TASTI_JSON, "w", encoding="utf-8") as f:
-        json.dump({"layout": layout}, f, ensure_ascii=False, indent=1)
-    return {"tasti": len(layout)}
-
-
-# ------------------------------------------------- impostazioni della rilevazione
-# Come la rilevazione aiuta lo scoutman (battuta proposta, alzata/difese/muro automatici, tempi e
-# direzioni collegate...): un file solo per questo PC, come tasti.json. Se manca valgono i predefiniti,
-# che stanno in web/scout.js (IMPOSTAZIONI_DEF).
-IMPOSTAZIONI_JSON = os.path.join(HERE, "impostazioni.json")
-
-
-def impostazioni_leggi():
-    return read_json(IMPOSTAZIONI_JSON, {})
-
-
-def impostazioni_salva(valori):
-    if os.path.exists(IMPOSTAZIONI_JSON):
-        shutil.copyfile(IMPOSTAZIONI_JSON, IMPOSTAZIONI_JSON + ".bak")
-    with open(IMPOSTAZIONI_JSON, "w", encoding="utf-8") as f:
-        json.dump(valori, f, ensure_ascii=False, indent=1)
-    return {"impostazioni": len(valori)}
-
-
-# Preferenze generali dell'utente (pagina Preferenze, richiesta del 2026-11-12): le scelte che prima
-# stavano nel browser (localStorage) o fisse nel codice. Elenco e valori predefiniti in web/comune.js
-# (PREF_SCHEMA); qui solo i valori cambiati. Accanto a studio.py, quindi viaggia con la cartella.
-PREFERENZE_JSON = os.environ.get("SPIKELABS_PREFERENZE") or os.path.join(HERE, "preferenze.json")   # variabile solo per le prove
-_PREF_LOCK = threading.Lock()
-
-
-def preferenze_leggi():
-    return read_json(PREFERENZE_JSON, {})
-
-
-def preferenze_salva(valori, tutte=False):
-    """valori = {chiave: valore}; None = torna al predefinito. tutte = sostituisce il file."""
-    with _PREF_LOCK:
-        cur = {} if tutte else preferenze_leggi()
-        for k, v in (valori or {}).items():
-            if v is None:
-                cur.pop(k, None)
-            else:
-                cur[k] = v
-        if os.path.exists(PREFERENZE_JSON):
-            shutil.copyfile(PREFERENZE_JSON, PREFERENZE_JSON + ".bak")
-        tmp = PREFERENZE_JSON + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(cur, f, ensure_ascii=False, indent=1)
-        os.replace(tmp, PREFERENZE_JSON)
-        return {"valori": cur}
-
-
-# ------------------------------------------------- stessa squadra con nomi diversi
-# Nelle stagioni la stessa squadra può avere nomi diversi ("Aquila Bronte Volley" / "Aquila Volley Bronte"):
-# l'utente sceglie quali unire e con che nome; le analisi le contano come una squadra sola.
-ALIAS_JSON = os.path.join(HERE, "squadre-alias.json")
-
-
-def alias_leggi():
-    return read_json(ALIAS_JSON, {})
+    return {"salvato": path, "righe": n, "secondi": dt, "propagato": propagato, "versione": salvataggi.versione(path)}
 
 
 def rose_stagione(nome):
@@ -2830,75 +2715,6 @@ def rose_stagione(nome):
             r = out.setdefault(t.get("nome", ""), set())
             r.update(f"{g.get('numero')} {str(g.get('cognome', '')).strip().upper()}" for g in t.get("giocatori", []))
     return {k: sorted(v) for k, v in out.items() if k}
-
-
-def alias_salva(alias):
-    if os.path.exists(ALIAS_JSON):
-        shutil.copyfile(ALIAS_JSON, ALIAS_JSON + ".bak")
-    with open(ALIAS_JSON, "w", encoding="utf-8") as f:
-        json.dump(alias, f, ensure_ascii=False, indent=1)
-    return {"alias": len(alias)}
-
-
-# ------------------------------------------------- impostazioni dei montaggi di questo PC
-# montaggi.json accanto a studio.py: solo la sovraimpressione. I montaggi salvati stanno nella
-# cartella della stagione (vedi "analisi e montaggi salvati").
-RICERCHE_JSON = os.path.join(HERE, "montaggi.json")
-
-
-def montaggi_salva(chiave, valore):
-    """Riscrive una voce di montaggi.json (ricerche o grafica) lasciando le altre come sono."""
-    tutto = read_json(RICERCHE_JSON, {})
-    tutto[chiave] = valore
-    if os.path.exists(RICERCHE_JSON):
-        shutil.copyfile(RICERCHE_JSON, RICERCHE_JSON + ".bak")
-    with open(RICERCHE_JSON, "w", encoding="utf-8") as f:
-        json.dump(tutto, f, ensure_ascii=False, indent=1)
-
-
-# impostazioni della sovraimpressione (logo o nome, cartello iniziale, cosa mostrare sugli spezzoni)
-def grafica_leggi():
-    return read_json(RICERCHE_JSON, {}).get("grafica", {})
-
-
-def grafica_salva(g):
-    montaggi_salva("grafica", g)
-    return {"ok": True}
-
-
-# mappe di conversione salvate (come la "struttura di conversione" di DV4, manuale 12.2):
-# si tengono per riusarle col prossimo file dello stesso scoutman.
-CONVERSIONI_JSON = os.path.join(HERE, "conversioni.json")
-
-
-def mappe_leggi():
-    return read_json(CONVERSIONI_JSON, {}).get("mappe", [])
-
-
-def mappe_scrivi(mappe):
-    if os.path.exists(CONVERSIONI_JSON):
-        shutil.copyfile(CONVERSIONI_JSON, CONVERSIONI_JSON + ".bak")
-    with open(CONVERSIONI_JSON, "w", encoding="utf-8") as f:
-        json.dump({"mappe": mappe}, f, ensure_ascii=False, indent=1)
-
-
-def mappe_salva(body):
-    nome = (body.get("nome") or "").strip()
-    if not nome:
-        raise ValueError("Nome della mappa obbligatorio")
-    mappe = [m for m in mappe_leggi() if m.get("nome") != nome]
-    mappe.append({"nome": nome, "stagione": body.get("stagione", ""), "da_file": body.get("da_file", ""),
-                  "quando": time.strftime("%Y-%m-%d %H:%M"),
-                  "combinazioni": body.get("combinazioni", {}), "chiamate": body.get("chiamate", {})})
-    mappe.sort(key=lambda m: m["nome"].lower())
-    mappe_scrivi(mappe)
-    return {"ok": True, "mappe": mappe}
-
-
-def mappe_elimina(nome):
-    mappe = [m for m in mappe_leggi() if m.get("nome") != nome]
-    mappe_scrivi(mappe)
-    return {"ok": True, "mappe": mappe}
 
 
 # ------------------------------------------------------------------ video (unione e cattura)
@@ -3152,6 +2968,11 @@ class Handler(BaseHTTPRequestHandler):
         global _last_ping
         u = urllib.parse.urlparse(self.path)
         q = dict(urllib.parse.parse_qsl(u.query))
+        ok_host, motivo = self._host_ok()
+        if not ok_host:
+            self.close_connection = True
+            diario.evento("csrf-bloccato", "server", percorso=u.path, motivo=motivo)
+            return self._json({"errore": "origine non consentita"}, 403)
         try:
             if u.path in ("/", "/index.html", "/home"):
                 return self._file(os.path.join(WEB, "home.html"), "text/html; charset=utf-8")
@@ -3204,18 +3025,6 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/ping":
                 _last_ping = time.time()
                 return self._json({"ok": True})
-            if u.path == "/api/partite":
-                out = []
-                for name, info in load_partite().items():
-                    if not info.get("dvw") or not os.path.exists(info["dvw"]):
-                        continue
-                    vid, conv = web_video(name, info)
-                    out.append({"name": name, "titolo": info.get("titolo") or name, "descrizione": info.get("descrizione", ""),
-                                "files": [f for f in files_of(info) if os.path.exists(f["path"])],
-                                "video": bool(vid), "conversione": conv, "insegna": bool(info.get("alzate_vere"))})
-                return self._json(out)
-            if u.path == "/api/partita":
-                return self._json(match_payload(q.get("name"), q["path"]))
             if u.path in ("/scout", "/squadre", "/combinazioni", "/analisi"):
                 return self._file(os.path.join(WEB, u.path[1:] + ".html"), "text/html; charset=utf-8")
             if u.path == "/api/stagioni":
@@ -3228,12 +3037,19 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/scout/elenco":
                 return self._json(scout_elenco(q["stagione"]))
             if u.path == "/api/scout/apri":
+                ver = salvataggi.versione(q["path"])
                 x = dvw_scrivi.leggi(q["path"])
                 if x.get("video"):
                     x["video"] = percorsi.trova_video(x["video"])
                 v, conv = media_video(x.get("video"))
-                x.update(path=q["path"], video_ok=bool(v), video_conversione=conv)
+                x.update(path=q["path"], versione=ver, video_ok=bool(v), video_conversione=conv)
                 return self._json(x)
+            if u.path == "/api/partita/versione":
+                p = q["path"]
+                cp = corretto_path(p)
+                return self._json({"versione": versione_correzione(cp, p) if q.get("tipo") == "correzione" else salvataggi.versione(p)})
+            if u.path == "/api/partita/versioni":
+                return self._json(partita_versioni(q["path"]))
             if u.path == "/media":
                 v, _ = media_video(q.get("path", ""))
                 if not v:
@@ -3247,6 +3063,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._file(os.path.join(WEB, "preferenze.html"), "text/html; charset=utf-8")
             if u.path == "/api/preferenze":
                 return self._json({"valori": preferenze_leggi()})
+            if u.path == "/api/backup":
+                return self._json(backup.stato())
             if u.path == "/api/aggiornamenti/stato":
                 return self._json(aggiornamenti_stato(q.get("controlla") == "1"))
             if u.path == "/api/aggiornamenti/lavoro":
@@ -3389,16 +3207,27 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json({"errore": "video da convertire"}, 409)
                 return self._file(vid, "video/mp4")
             return self._json({"errore": "non trovato"}, 404)
+        except salvataggi.Conflitto as e:
+            diario.evento("salvataggio-conflitto", "server", percorso=u.path, path=os.path.basename(e.path))
+            return self._json({"errore": str(e), "conflitto": True, "versione": e.attuale}, 409)
         except Exception as e:  # noqa: BLE001
             diario.errore(self.command + " " + self.path.split("?")[0], e)
             return self._json({"errore": f"{type(e).__name__}: {e}"}, 500)
 
-    def _origine_locale_ok(self):
-        """Blocca richieste POST cross-site (CSRF da altri siti aperti nel browser) e Host esterni."""
+    def _host_ok(self):
+        """Solo il nome di questo PC: un altro nome che punta a 127.0.0.1 (DNS rebinding) leggerebbe i dati."""
         porta = self.server.server_port
         host = (self.headers.get("Host") or "").strip().lower()
         if host and host not in (f"127.0.0.1:{porta}", f"localhost:{porta}", "127.0.0.1", "localhost"):
             return False, f"Host non consentito: {host}"
+        return True, ""
+
+    def _origine_locale_ok(self):
+        """Blocca richieste POST cross-site (CSRF da altri siti aperti nel browser) e Host esterni."""
+        porta = self.server.server_port
+        ok, motivo = self._host_ok()
+        if not ok:
+            return False, motivo
         sec = (self.headers.get("Sec-Fetch-Site") or "").strip().lower()
         if sec and sec not in ("same-origin", "none"):
             return False, f"Sec-Fetch-Site non consentito: {sec}"
@@ -3453,13 +3282,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(posizioni_stime(body))
             if u.path == "/api/posizioni/salva":
                 return self._json(posizioni_salva(body))
-            if u.path == "/api/salva":
-                return self._json(save(body["name"], body["path"], body.get("changes", {}), body.get("revisione", {})))
             if u.path == "/api/converti":
                 start_conversion(body["name"], load_partite()[body["name"]])
                 return self._json({"ok": True})
-            if u.path == "/api/sincronizza":
-                return self._json(sincronizza_file(body["path"]))
             if u.path == "/api/motore/avvia":
                 return self._json(motore_avvia(body["path"], body.get("cambio_campo", "non cambiare")))
             if u.path == "/api/calibra/apri":
@@ -3593,6 +3418,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"squadre": [f["codice"] for f in fatto], "fatto": fatto})
             if u.path == "/api/scout/nuova":
                 return self._json({"path": scout_nuova(body)})
+            if u.path == "/api/partita/scarta":
+                return self._json(partita_scarta(body))
+            if u.path == "/api/partita/ripristina":
+                return self._json(partita_ripristina(body))
             if u.path == "/api/scout/salva":
                 return self._json(scout_salva(body))
             if u.path == "/api/scout/timecode-telefono":
@@ -3626,9 +3455,9 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/aggiornamenti/pubblica":
                 return self._json(aggiornamenti_pubblica(body))
             if u.path == "/api/aggiornamenti/installa":
-                return self._json(aggiornamenti_installa(ripristina=False))
+                return self._json(aggiornamenti_installa(esci_stato()["registrazione"], spegni))
             if u.path == "/api/aggiornamenti/ripristina":
-                return self._json(aggiornamenti_installa(ripristina=True))
+                return self._json(aggiornamenti_installa(esci_stato()["registrazione"], spegni, ripristina=True))
             if u.path == "/api/alias-squadre":
                 return self._json(alias_salva(body.get("alias", {})))
             if u.path == "/api/montaggio/grafica":
@@ -3655,6 +3484,11 @@ class Handler(BaseHTTPRequestHandler):
                     video.CATTURA.anteprima_ferma()
                     return self._json({"ok": True})
                 return self._json(video.CATTURA.anteprima_avvia(ffmpeg(), body.get("cfg") or {}))
+            if u.path == "/api/backup":
+                try:
+                    return self._json(backup_azione(body))
+                except (ValueError, OSError) as e:
+                    return self._json({"errore": str(e)}, 400)
             if u.path == "/api/condivisione":
                 try:
                     return self._json(cond_api(body))
@@ -3716,6 +3550,9 @@ class Handler(BaseHTTPRequestHandler):
                 start_conversion(media_key(path), {"video": path})
                 return self._json({"ok": True, "chiave": media_key(path)})
             return self._json({"errore": "non trovato"}, 404)
+        except salvataggi.Conflitto as e:
+            diario.evento("salvataggio-conflitto", "server", percorso=u.path, path=os.path.basename(e.path))
+            return self._json({"errore": str(e), "conflitto": True, "versione": e.attuale}, 409)
         except Exception as e:  # noqa: BLE001
             diario.errore(self.command + " " + self.path.split("?")[0], e)
             return self._json({"errore": f"{type(e).__name__}: {e}"}, 500)
@@ -3797,6 +3634,11 @@ def esci_stato():
             "lavori": lavori, "panchina": bool(PANCHINA.stato().get("attiva"))}
 
 
+def spegni():
+    """Arresto del server mezzo secondo dopo, così la pagina riceve la risposta."""
+    threading.Thread(target=lambda: (time.sleep(0.5), SERVER.shutdown()), daemon=True).start()
+
+
 def esci():
     """Spegne il server dopo aver risposto alla pagina (la chiusura pulita è nel finally di main)."""
     st = esci_stato()
@@ -3804,100 +3646,7 @@ def esci():
         if video.CATTURA.stato().get("chiusura"):
             raise ValueError("Salvataggio della registrazione in corso: attendere la fine prima di uscire")
         raise ValueError("Registrazione in corso o programmata: fermarla prima di uscire")
-    threading.Thread(target=lambda: (time.sleep(0.5), SERVER.shutdown()), daemon=True).start()
-    return {"ok": True}
-
-
-# ------------------------------------------------------------------ aggiornamenti (distro.py)
-_AGG_LOCK = threading.Lock()
-_AGG_LAV = {"stato": "pronto", "righe": [], "esito": None, "errore": ""}
-
-
-def _distro():
-    sp = os.path.join(os.path.dirname(HERE), "strumenti")
-    if sp not in sys.path:
-        sys.path.insert(0, sp)
-    import distro
-    return distro
-
-
-def aggiornamenti_stato(controlla=False):
-    return _distro().stato_api(controlla=controlla, inst=os.path.dirname(HERE))
-
-
-def aggiornamenti_config(body):
-    d = _distro()
-    kw = {}
-    if "tipo" in body and body["tipo"] in ("github", "cartella"):
-        kw["tipo"] = body["tipo"]
-    if "repo" in body:
-        kw["repo"] = str(body["repo"] or "").strip() or d.REPO_DEF
-    if "cartella" in body:
-        kw["cartella"] = str(body["cartella"] or "").strip()
-    if body.get("rimuovi_token"):
-        kw["token"] = ""
-    elif body.get("token"):
-        kw["token"] = str(body["token"]).strip()
-    d.salva_config(**kw)
-    return d.stato_api(controlla=False)
-
-
-def aggiornamenti_verifica():
-    return _distro().esegui_verifica()
-
-
-def aggiornamenti_lavoro():
-    with _AGG_LOCK:
-        return {"stato": _AGG_LAV["stato"], "righe": list(_AGG_LAV["righe"]),
-                "esito": _AGG_LAV["esito"], "errore": _AGG_LAV["errore"]}
-
-
-def aggiornamenti_pubblica(body):
-    d = _distro()
-    nota = str(body.get("nota") or "").strip()
-    with _AGG_LOCK:
-        if _AGG_LAV["stato"] == "in corso":
-            return {"ok": False, "errore": "Pubblicazione già in corso"}
-        _AGG_LAV.update({"stato": "in corso", "righe": ["Avvio pubblicazione…"], "esito": None, "errore": ""})
-
-    def log(msg):
-        with _AGG_LOCK:
-            _AGG_LAV["righe"].append(str(msg))
-
-    def gira():
-        try:
-            tipo, val = d.sorgente()
-            res = d.crea_github(val, nota, verifica_prima=True, log=log, completo=bool(body.get("completo"))) \
-                if tipo == "github" \
-                else d.crea_cartella(val, nota, verifica_prima=True, log=log)
-            with _AGG_LOCK:
-                _AGG_LAV["stato"] = "fatto"
-                _AGG_LAV["esito"] = res
-        except Exception as e:
-            with _AGG_LOCK:
-                _AGG_LAV["stato"] = "errore"
-                _AGG_LAV["errore"] = str(e)
-                _AGG_LAV["righe"].append("Errore: " + str(e))
-
-    threading.Thread(target=gira, daemon=True).start()
-    return {"ok": True}
-
-
-def aggiornamenti_installa(ripristina=False):
-    st = esci_stato()
-    if st["registrazione"]:
-        raise ValueError("Registrazione in corso o programmata: fermarla prima di aggiornare")
-    root = os.path.dirname(HERE)
-    distro_py = os.path.join(root, "strumenti", "distro.py")
-    pyw = os.path.join(os.path.dirname(sys.executable), "pythonw.exe")
-    if not os.path.isfile(pyw):
-        pyw = sys.executable
-    cmd = "ripristina-e-riavvia" if ripristina else "aggiorna-e-riavvia"
-    flags = (subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW) if os.name == "nt" else 0
-    subprocess.Popen([pyw, distro_py, cmd, "--installazione", root],
-                     cwd=root, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                     creationflags=flags)
-    threading.Thread(target=lambda: (time.sleep(0.5), SERVER.shutdown()), daemon=True).start()
+    spegni()
     return {"ok": True}
 
 
@@ -3949,6 +3698,8 @@ def main():
         except RuntimeError as e:
             print("condivisione in rete non avviata:", e, flush=True)
 
+    if a.port == PORT:                      # i server di prova non scrivono copie di sicurezza
+        backup.avvia(diario.evento)
     if not a.no_window:
         open_window(url)
     try:
@@ -3958,6 +3709,8 @@ def main():
             srv.server_close()
         except OSError:
             pass
+        if a.port == PORT:
+            backup.esegui(solo_se_serve=True)
         diario.scrivi({"tipo": "uscita"})
         telefono.TELEFONO.disattiva()        # il ricevitore del telefono non resta in ascolto a server spento
         PANCHINA.ferma()                     # e il tunnel della Panchina (cloudflared) non resta aperto da solo

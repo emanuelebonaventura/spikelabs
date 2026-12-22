@@ -21,9 +21,9 @@ import difflib
 import json
 import os
 import re
-import shutil
 
 import percorsi  # noqa: E402  (cartella del motore già nel path)
+import salvataggi  # noqa: E402
 
 ENC = "latin-1"
 T_VIDEO = 12
@@ -182,12 +182,8 @@ def propaga(vecchie, nuove, dest, registro=None, delta_tempi=False):
     fine = lines[idx[0]][len(lines[idx[0]].rstrip("\r\n")):] or "\r\n"
     testo = [";".join(f) + fine for f in nuova]
     out = lines[:idx[0]] + testo + lines[idx[-1] + 1:]
-    if not os.path.exists(percorsi.bak(dest)):
-        shutil.copyfile(dest, percorsi.bak(dest))
-    tmp = dest + ".tmp"
-    with open(tmp, "wb") as f:
-        f.write("".join(out).encode(ENC))
-    os.replace(tmp, dest)
+    salvataggi.conserva(dest)
+    salvataggi.scrivi_byte(dest, "".join(out).encode(ENC))
     if registro and os.path.exists(registro):
         _registro(registro, righe_d, nuova, ids, cambiate)
     return {"file": os.path.basename(dest), "modificate": len(cambiate), "tolte": len(tolte),
@@ -247,10 +243,7 @@ def _registro(path, prima, dopo, ids, cambiate):
             seg = next((n for n, a in enumerate(att) if a > k), None)
             if seg is not None:
                 reg["A"].setdefault(str(seg), {})["base"] = "c"
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(reg, f, ensure_ascii=False)
-    os.replace(tmp, path)
+    salvataggi.scrivi_byte(path, json.dumps(reg, ensure_ascii=False).encode("utf-8"))
 
 
 def dopo_salvataggio(path, vecchie, delta_tempi=False):
