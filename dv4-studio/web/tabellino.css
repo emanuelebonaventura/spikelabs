@@ -37,7 +37,7 @@ table.setset tfoot td { border-top: 1px solid var(--line); font-weight: 700; }
 table.tb { width: 100%; border-collapse: collapse; border: 1px solid var(--line); }
 table.tb th, table.tb td { padding: 0.35mm 0.9mm; text-align: center; white-space: nowrap; border: 1px solid #ffffff24; }
 table.tb thead tr.g th { font-size: 6.4pt; color: var(--accent); letter-spacing: .3px; font-weight: 700;
-  background: #9f86ff1f; border-bottom: 1px solid var(--line); text-transform: uppercase; }
+  background: color-mix(in srgb, var(--accent) 12%, transparent); border-bottom: 1px solid var(--line); text-transform: uppercase; }
 table.tb thead tr.h th { font-size: 6.4pt; color: var(--muted); font-weight: 600; background: #ffffff0a;
   border-bottom: 1.5px solid var(--line); }
 table.tb .nm { text-align: left; }

@@ -12,6 +12,7 @@ function valore(v, g) {
   if (g.file === "imp") {
     const d = _clona(IMPOSTAZIONI_DEF[v.k]), x = PF.imp[v.k];
     if (v.tipo === "campi") return { ...d, ...(x || {}) };
+    if (v.tipo === "effetti") return effettiTabella(x);
     return x === undefined ? d : x;
   }
   const d = Pref.def(v.k), x = Pref.get(v.k);
@@ -45,6 +46,7 @@ function testoValore(v, x) {
     case "testo": return x ? `«${x}»` : "vuoto";
     case "lista": return (x || []).join(", ") || "vuoto";
     case "tabella": return Object.entries(x || {}).map(([k, l]) => `${k} → ${l.join("/")}`).join(" · ");
+    case "effetti": return EFFETTI_COPPIE.map(([k, a, b]) => `${a}→${b} ` + EFFETTI_VAL.map((e) => `${e}:${x[k][e] || "·"}`).join(" ")).join(" · ");
     case "campi": return v.campi.map((c) => `${c.t} ${c.tipo === "bool" ? (x[c.s] ? "sì" : "no") : n(x[c.s]) + (c.unita ? " " + c.unita : "")}`).join(" · ");
     default: return "";
   }
@@ -65,6 +67,9 @@ function controllo(v, g, id) {
     case "tabella": return `<div class="pf-tab" data-c="${id}"><div class="pf-tab-h"><span>${esc(v.col[0])}</span><span>${esc(v.col[1])}</span><span></span></div>
       ${Object.entries(x || {}).map(([k, l]) => rigaTab(k, l.join(", "))).join("")}
       <button class="pf-tab-add">+ Riga</button></div>`;
+    case "effetti": return `<div class="pf-eff" data-c="${id}"><span class="pf-eff-h">Valutazione del primo</span>${EFFETTI_VAL.map((e) => `<span class="pf-eff-h">${e}</span>`).join("")}
+      ${EFFETTI_COPPIE.map(([k, , , t]) => `<span class="pf-eff-t">${esc(t)}</span>${EFFETTI_VAL.map((e) =>
+        `<input type="text" data-k="${k}" data-e="${esc(e)}" maxlength="6" value="${esc(x[k][e] || "")}" title="${esc(t)}: valutazioni consentite dopo ${esc(e)}">`).join("")}`).join("")}</div>`;
     case "azione": return `<button data-a="${esc(v.id)}">${esc(v.testo)}</button>`;
     default: return "";
   }
@@ -309,6 +314,13 @@ function collega() {
       tab.querySelector(".pf-tab-add").onclick = () => { tab.querySelector(".pf-tab-add").insertAdjacentHTML("beforebegin", rigaTab("", "")); lega(); tab.querySelector(".pf-tab-r:last-of-type .k").focus(); };
       lega();
     }
+    if (v.tipo === "effetti") c.querySelectorAll("input").forEach((el) => el.onchange = () => {
+      // solo valutazioni valide, senza doppioni, nell'ordine scritto (la prima è la predefinita)
+      const val = [...new Set(el.value.replace(/−/g, "-").split("").filter((ch) => EFFETTI_VAL.includes(ch)))].join("");
+      el.value = val;
+      const x = valore(v, g); x[el.dataset.k][el.dataset.e] = val;
+      imposta(v, g, x);
+    });
     if (v.tipo === "azione" && v.id === "tasti") c.querySelector("button").onclick = () => Tasti.dialogo();
   });
   $$("#contenuto [data-r]").forEach((b) => b.onclick = () => { const [, g, v] = VOCI[Number(b.dataset.r)]; ripristina(v, g); disegna(); });

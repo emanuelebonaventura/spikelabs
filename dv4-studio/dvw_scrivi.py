@@ -6,7 +6,8 @@ Sezioni come le scrive DataVolley 4 (verificate sui file dell'utente, fine riga 
 Le righe di [3SCOUT] arrivano già pronte dal motore (web/scout-engine.js): 26 campi.
 
 partita (dizionario):
-  meta:       data "29/11/2025", ora "18.00.00", annata "2025/2026", competizione, fase, giornata, commenti
+  meta:       data "29/11/2025", ora "18.00.00", annata "2025/2026", competizione, fase, giornata, tipo, numero, commenti,
+              arbitri, spettatori, incasso, citta, impianto, scoutman ([3MORE])
   squadre:    {"*": squadra, "a": squadra}  squadra = {codice, nome, allenatore, assistente, colore, giocatori:[...]}
   combinazioni, chiamate:  come in stagioni.py
   video:      percorso del video ("" se la rilevazione è senza video)
@@ -24,6 +25,11 @@ from stagioni import riga_chiamata, riga_combinazione
 ENC = "cp1252"
 WINNING = "=~~~#~~~=~~~~~~~=/~~#~~~=/~~#~~~=~~~~~~~=~~~~~~~=~~~~~~~"
 GENERATORE = ("Data Volley", "Release 4.03.22", "Professional")
+# [3MORE], prima riga: arbitri;spettatori;incasso;città;impianto;scoutman;poi in esadecimale arbitri, città, impianto, scoutman
+MORE = ("arbitri", "spettatori", "incasso", "citta", "impianto", "scoutman")
+MORE_HEX = ((6, 0), (7, 3), (8, 4), (9, 5))
+# [3MATCH], prima riga: campo di ogni dato della partita
+MATCH = (("data", 0), ("ora", 1), ("annata", 2), ("competizione", 3), ("fase", 4), ("tipo", 5), ("giornata", 6), ("numero", 7))
 
 
 def hexs(s):
@@ -96,7 +102,8 @@ def _da_zero(p):
         x = sq[t]
         L.append(f"{x.get('codice', '')};{x.get('nome', '')};{vinti[t]};{x.get('allenatore', '')};{x.get('assistente', '')};"
                  f"{x.get('colore', 16777215 if t == 'a' else 32896)};{hexs(x.get('nome'))};{hexs(x.get('allenatore'))};{hexs(x.get('assistente'))};")
-    L += ["[3MORE]", ";;;;;;" + (chr(15) + "2;") * 4, ";0;0;", "[3COMMENTS]", meta.get("commenti") or "no comments", "[3SET]"]
+    mo = [str(meta.get(k) or "") for k in MORE]
+    L += ["[3MORE]", ";".join(mo + [hexs(mo[j]) for _, j in MORE_HEX]) + ";", ";0;0;", "[3COMMENTS]", meta.get("commenti") or "no comments", "[3SET]"]
     for s in range(1, 6):
         d = info.get(s)
         if not d or not d["finale"]:
@@ -196,13 +203,31 @@ def componi(p, base=None):
         elif nome == "3MATCH":
             r = list(righe)
             m, mp = p.get("meta", {}), prima["meta"]
-            chiavi = ("data", "ora", "annata", "competizione", "fase", "giornata")
-            if r and any((m.get(k) or "") != (mp.get(k) or "") for k in chiavi):
+            # solo i dati presenti in meta e cambiati; gli altri campi restano com'erano
+            diversi = [(k, j) for k, j in MATCH if k in m and (m.get(k) or "") != (mp.get(k) or "")]
+            if r and diversi:
                 f = r[0].split(";")
                 f += [""] * (14 - len(f))
-                f[0], f[1], f[2], f[3], f[4], f[6] = (m.get(k) or "" for k in chiavi)
-                for h, j in ((12, 3), (13, 4)):            # testo anche in esadecimale, se il file lo usa
-                    if f[h].startswith(chr(15)) or not f[h]:
+                for k, j in diversi:
+                    f[j] = str(m.get(k) or "")
+                for h, j in ((12, 3), (13, 4), (14, 5)):   # testo anche in esadecimale, se il file lo usa
+                    if any(j == x for _, x in diversi) and h < len(f) and (f[h].startswith(chr(15)) or not f[h]):
+                        f[h] = hexs(f[j]) if f[j] else ""
+                r[0] = ";".join(f)
+            out[nome] = r
+        elif nome == "3MORE":
+            r = list(righe)
+            m, mp = p.get("meta", {}), prima["meta"]
+            diversi = [(k, j) for j, k in enumerate(MORE) if k in m and str(m.get(k) or "") != str(mp.get(k) or "")]
+            if diversi:
+                if not r:
+                    r = [""]
+                f = r[0].split(";")
+                f += [""] * (7 - len(f))
+                for k, j in diversi:
+                    f[j] = str(m.get(k) or "")
+                for h, j in MORE_HEX:                      # esadecimale solo se il file lo usa
+                    if h < len(f) and f[h].startswith(chr(15)):
                         f[h] = hexs(f[j])
                 r[0] = ";".join(f)
             out[nome] = r
@@ -353,6 +378,8 @@ def leggi(path):
             "competizione": m[3] if len(m) > 3 else "", "fase": m[4] if len(m) > 4 else "", "giornata": m[6] if len(m) > 6 else "",
             "tipo": m[5] if len(m) > 5 else "", "numero": m[7] if len(m) > 7 else "",
             "commenti": "\n".join(x for x in sec.get("3COMMENTS", []) if x != "no comments")}
+    mo = (sec.get("3MORE") or [""])[0].split(";")
+    meta.update({k: mo[j].strip() if len(mo) > j else "" for j, k in enumerate(MORE)})
     video = next((l.split("=", 1)[1] for l in sec.get("3VIDEO", []) if "=" in l), "")
     righe = [l.split(";")[:26] for l in sec.get("3SCOUT", []) if l.strip()]
     durate = {}

@@ -41,10 +41,16 @@ Valutazioni per fondamentale: `VALUTAZIONI` / `valutazioniDi(sk)` / `descValutaz
 ## Tabelle di stagione
 `PesiVot` (7 righe × 8 campi, indice Ind), `EffPunti`, `CodComposti`, `Efficiency`. Colori TColor 0xBBGGRR.
 
+## Dati della partita e colori
+- `[3MATCH]` prima riga: data;ora;annata;competizione;fase;tipo;giornata;numero;… (`MATCH` in `dvw_scrivi.py`); competizione, fase, tipo anche in esadecimale (campi 13-15).
+- `[3MORE]` prima riga: arbitri;spettatori;incasso;città;impianto;scoutman;poi in esadecimale arbitri, città, impianto, scoutman (`MORE`, `MORE_HEX`). Seconda riga `;0;0;`. In `leggi()` diventano `meta.arbitri/spettatori/incasso/citta/impianto/scoutman`.
+- `[3TEAMS]` campo 6: colore della squadra per partita, TColor RGB qualsiasi. Nei file di DV4 visti: spesso bianco (16777215) o nero (0); le partite nuove senza scelta avevano 32896 (verde oliva).
+- In `componi` con base: `[3MATCH]` e `[3MORE]` cambiano solo nei campi presenti in `meta` e diversi da `leggi(base)`; l'esadecimale si riscrive solo se il file lo usa. Colore cambiato → solo il campo 6.
+
 ## Scrittura (`dvw_scrivi.componi(p, base)`)
 - Con `base` (file esistente) si parte dalle sue righe e si cambia solo: righe di scout, riga del set e posizioni giocatori dei set con righe cambiate, set vinti, video, dati partita/tabelle se cambiati. Il resto resta byte per byte (`tests/compatibilita_dv4.py`: 21/21 identici tolte `LASTCHANGE-DAY/NAM`).
 - Rosa cambiata (`_rosa_cambiata`): sezione giocatori rifatta abbinando con `n0`.
-- Senza base (`_da_zero`): partita nuova come sopra. Noti non replicati: `GENERATOR-NAM`, scoutman in `[3MORE]`, `R`/`L` in `[3MATCH]`.
+- Senza base (`_da_zero`): partita nuova come sopra. Noti non replicati: `GENERATOR-NAM`, `R`/`L` in `[3MATCH]`. `[3MORE]` dai campi di `meta` (vuoti se assenti).
 - Timecode modificati da Montaggi/Revisione: si riscrive solo quel campo.
 
 ## Versioni di una partita

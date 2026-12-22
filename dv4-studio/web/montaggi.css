@@ -63,6 +63,13 @@
 canvas.anteprima { width: 100%; border-radius: var(--r-m); background: #000; }
 .vwrap { position: relative; }
 .vwrap #ov { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
+/* numero dello spezzone sopra il video a ogni cambio, barra di avanzamento dello spezzone sotto */
+.v-cambio { position: absolute; top: 12px; left: 12px; padding: 6px 14px; border-radius: 999px; background: rgba(0,0,0,.72); color: #fff; font: 600 15px system-ui, sans-serif; pointer-events: none; animation: v-cambio 1.6s ease-out forwards; }
+@keyframes v-cambio { 0%, 70% { opacity: 1; } 100% { opacity: 0; } }
+.v-pezzo { height: 5px; background: var(--line); }
+.v-pezzo i { display: block; height: 100%; width: 0; background: var(--accent); }
+.v-pezzo.fine i { background: var(--warn, #e0a030); }
+.v-resta { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .tools.tempi { gap: 6px; border-bottom: 1px solid var(--line); padding-bottom: 8px; }
 .tools.tempi button { font-size: 12px; padding: 3px 10px; }
 .tools.tempi b { font: 600 14px "Cascadia Mono", Consolas, monospace; min-width: 58px; }

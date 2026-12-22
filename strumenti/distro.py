@@ -299,12 +299,14 @@ def github_token():
     gh = shutil.which("gh")
     if gh:
         try:
-            r = subprocess.run([gh, "auth", "token"], capture_output=True, text=True, timeout=5, creationflags=NO_WINDOW)
+            # al primo avvio gh.exe può essere lento (antivirus): con il timeout non si memorizza "assente",
+            # così la richiesta dopo lo richiede invece di restare senza token
+            r = subprocess.run([gh, "auth", "token"], capture_output=True, text=True, timeout=15, creationflags=NO_WINDOW)
             if r.returncode == 0 and r.stdout.strip():
                 _GH_TOKEN_CACHE = r.stdout.strip()
                 return _GH_TOKEN_CACHE, "gh"
         except (OSError, subprocess.SubprocessError):
-            pass
+            return "", "assente"
     _GH_TOKEN_CACHE = ""
     return "", "assente"
 
@@ -319,22 +321,33 @@ def _gh_api(path, token="", method="GET", data=None, ctype="application/json", a
         body = json.dumps(data).encode("utf-8") if isinstance(data, (dict, list)) else data
         hdr["Content-Type"] = ctype
         hdr["Content-Length"] = str(len(body))
-    req = urllib.request.Request(url, data=body, headers=hdr, method=method)
     if _RAPIDO:
         timeout = min(timeout, 6)
-    try:
-        with _OPENER.open(req, timeout=timeout) as r:
-            raw = r.read()
-            return r.status, (json.loads(raw.decode("utf-8")) if accept.endswith("json") and raw else raw)
-    except urllib.error.HTTPError as e:
-        msg = e.read().decode("utf-8", "replace")[:300]
+    # la prima connessione può cadere (antivirus che ispeziona il TLS, DNS o proxy ancora freddi): si riprova.
+    # POST no: creerebbe due volte la stessa cosa.
+    tentativi = 1 if method == "POST" else (2 if _RAPIDO else 3)
+    for i in range(tentativi):
+        req = urllib.request.Request(url, data=body, headers=hdr, method=method)
         try:
-            msg = json.loads(msg).get("message", msg)
-        except ValueError:
-            pass
-        raise RuntimeError(f"GitHub HTTP {e.code}: {msg}") from e
-    except urllib.error.URLError as e:
-        raise RuntimeError(f"Connessione a GitHub non riuscita: {e.reason}") from e
+            with _OPENER.open(req, timeout=timeout) as r:
+                raw = r.read()
+                return r.status, (json.loads(raw.decode("utf-8")) if accept.endswith("json") and raw else raw)
+        except urllib.error.HTTPError as e:
+            msg = e.read().decode("utf-8", "replace")[:300]
+            try:
+                msg = json.loads(msg).get("message", msg)
+            except ValueError:
+                pass
+            if e.code in (502, 503, 504) and i + 1 < tentativi:
+                time.sleep(1.0 * (i + 1))
+                continue
+            raise RuntimeError(f"GitHub HTTP {e.code}: {msg}") from e
+        except (urllib.error.URLError, http.client.HTTPException, OSError) as e:
+            if i + 1 < tentativi:
+                time.sleep(1.0 * (i + 1))
+                continue
+            motivo = getattr(e, "reason", None) or e
+            raise RuntimeError(f"Connessione a GitHub non riuscita: {motivo}") from e
 
 
 def _gh_download_asset(repo, asset_id, token, dest_path, timeout=300, tentativi=3, prog=None):
@@ -344,7 +357,7 @@ def _gh_download_asset(repo, asset_id, token, dest_path, timeout=300, tentativi=
         hdr["Authorization"] = f"Bearer {token}"
     ultimo = None
     if _RAPIDO:
-        tentativi, timeout = 1, min(timeout, 8)
+        tentativi, timeout = 2, min(timeout, 8)
     for i in range(tentativi):
         try:
             req = urllib.request.Request(url, headers=hdr)
@@ -367,7 +380,7 @@ def _gh_download_asset(repo, asset_id, token, dest_path, timeout=300, tentativi=
             if isinstance(e, urllib.error.HTTPError) and e.code in (401, 403, 404):
                 raise RuntimeError(f"GitHub HTTP {e.code} durante il download asset") from e
             if i + 1 < tentativi:
-                time.sleep(2 * (i + 1))
+                time.sleep(1 if _RAPIDO else 2 * (i + 1))
     raise RuntimeError(f"Download da GitHub non riuscito: {ultimo}") from ultimo
 
 

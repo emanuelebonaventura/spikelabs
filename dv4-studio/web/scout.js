@@ -79,8 +79,9 @@ $("#btn-nuova").onclick = () => {
   const opt = sq.map((t) => `<option value="${esc(t.codice)}">${esc(t.nome)} (${esc(t.codice)})</option>`).join("");
   dialog(`<h2>Nuova partita</h2>
     <div class="form" style="grid-template-columns:1fr 1fr">
-      <label>Squadra di casa<select id="n-casa">${opt}</select></label>
-      <label>Squadra ospite<select id="n-osp">${opt}</select></label>
+      <label>Squadra di casa<span class="n-sq"><select id="n-casa">${opt}</select><input type="color" id="n-col-casa" title="Colore della squadra di casa"></span></label>
+      <label>Squadra ospite<span class="n-sq"><select id="n-osp">${opt}</select><input type="color" id="n-col-osp" title="Colore della squadra ospite"></span></label>
+      <p class="note n-col-nota" id="n-col-nota"></p>
       <label>Data<input type="date" id="n-data" value="${oggi.toISOString().slice(0, 10)}"></label>
       <label>Ora<input type="time" id="n-ora" value="${String(oggi.getHours()).padStart(2, "0")}:00"></label>
       <label>Annata<input type="text" id="n-annata" value="${anno}/${anno + 1}"></label>
@@ -95,6 +96,13 @@ $("#btn-nuova").onclick = () => {
   if (sq[1]) $("#n-osp").value = sq[1].codice;
   const aq = sq.find((t) => /aquila/i.test(t.nome));
   if (aq) $("#n-casa").value = aq.codice;
+  // colore: proposto quello usato l'ultima volta per la squadra nella stagione
+  const colSq = () => { $("#n-col-casa").value = coloreProposto((R.st.squadre[$("#n-casa").value] || {}).colore, "*");
+    $("#n-col-osp").value = coloreProposto((R.st.squadre[$("#n-osp").value] || {}).colore, "a"); notaColori(); };
+  const notaColori = () => { $("#n-col-nota").textContent = notaColoriSimili($("#n-col-casa").value, $("#n-col-osp").value); };
+  $("#n-casa").onchange = colSq; $("#n-osp").onchange = colSq;
+  $("#n-col-casa").oninput = notaColori; $("#n-col-osp").oninput = notaColori;
+  colSq();
   $("#n-vsc").onclick = async () => { const { path } = await api("/api/scegli", { tipo: "video" }); if (path) $("#n-video").value = path; };
   $("#n-vno").onclick = () => { $("#n-video").value = ""; };
   $("#n-ok").onclick = async () => {
@@ -104,7 +112,8 @@ $("#btn-nuova").onclick = () => {
       competizione: $("#n-comp").value.trim(), fase: $("#n-fase").value.trim(), giornata: $("#n-giornata").value.trim() };
     store.set("scout.comp", meta.competizione);
     try {
-      const { path } = await api("/api/scout/nuova", { stagione: R.nome, casa: $("#n-casa").value, ospite: $("#n-osp").value, meta, video: $("#n-video").value });
+      const colori = { "*": toTcolor($("#n-col-casa").value), a: toTcolor($("#n-col-osp").value) };
+      const { path } = await api("/api/scout/nuova", { stagione: R.nome, casa: $("#n-casa").value, ospite: $("#n-osp").value, meta, colori, video: $("#n-video").value });
       R.inApertura = true; chiudiDialog(); await apriPartita(path);
     } catch (e) { toast(e.message, true); R.inApertura = false; }
   };
@@ -131,7 +140,8 @@ async function apriPartita(path, ripresa = false) {
   $("#scelta").classList.add("hidden"); $("#rilev").classList.remove("hidden");
   // data per prima: su schermi stretti il titolo si accorcia dalla fine (nomi delle squadre), la data resta
   $("#match-title").textContent = [R.dati.meta.data, `${R.dati.squadre["*"].nome} – ${R.dati.squadre.a.nome}`].filter(Boolean).join(" · ");
-  $("#match-title").title = $("#match-title").textContent + " · " + path;
+  $("#match-title").title = $("#match-title").textContent + " · " + path + " · clic: dati della partita";
+  applicaColoriPartita(R.dati.squadre);
   // file aperto e altre versioni della partita: si salva prima di cambiare
   selettoreFile($("#file-ver"), path, async (p) => {
     if (R.dirty) await salva();
@@ -599,7 +609,7 @@ function anomalia(r) {
  * Punteggio", "Battuta non trovata!", più la congruenza del punto del manuale). Misurati sulle 13 partite vere:
  * 2 casi, tutti e due errori veri. Torna {indice di riga: motivo}. */
 function erroriSequenza(rows) {
-  const out = new Map(), prec = {};
+  const out = new Map(), prec = {}, tabEff = effettiTabella(IMP.effettiCollegati);
   let azione = [];
   const tocco = (c) => /^([*a])(\d\d|\$\$&)([SREABDF]?)(.)(.)/.exec(c);
   rows.forEach((r, i) => {
@@ -617,6 +627,11 @@ function erroriSequenza(rows) {
         const n = cs[k + 1];
         if (x.sk === "S" && !"#=".includes(x.v) && !(n && n.sk === "R" && n.t !== x.t)) out.set(x.i, "Dopo la battuta manca la ricezione dell'altra squadra");
         if (x.sk === "A" && x.v === "/" && !(n && n.sk === "B" && n.v === "#" && n.t !== x.t)) out.set(x.i, "Attacco murato: manca il muro # dell'altra squadra");
+        else if (n && n.t !== x.t && n.i === x.i + 1) {
+          const cp = EFFETTI_COPPIE.find(([, a, b]) => a === x.sk && b === n.sk);
+          if (cp && !effettoAmmesso(tabEff, cp[0], x.v, n.v) && !out.has(n.i))
+            out.set(n.i, `Effetto non consentito: ${x.sk}${x.v} seguito da ${n.sk}${n.v} (consentite: ${[...tabEff[cp[0]][x.v]].map((e) => n.sk + e).join(" ")})`);
+        }
         if (x.sk === "E" && n && n.sk === "A" && n.t === x.t && rows[n.i].code.slice(6, 8) === "PR") out.set(x.i, "Alzata prima di un PR: il PR non ha alzata");
       });
       // il punto deve andare a chi ha fatto l'ultimo codice decisivo (# di battuta, attacco o muro), o all'altra squadra se è un errore
@@ -905,7 +920,7 @@ function conferma() {
   if (R.ins) return txt ? inserisciDalQuadro(txt) : true;
   if (R.asg) { asgConferma(); return false; }
   if (!txt) return true;
-  if (comando(txt)) { pulisci(); return true; }
+  if (comando(txt)) { pulisci(); riproponiBattuta(true); return true; }
   // il numero del battitore proposto, lasciato com'è: è la battuta di chi doveva battere (senza la S
   // un numero da solo sarebbe un attacco, il fondamentale predefinito)
   if (R.attesaS && input.value === R.proposta) { input.value = R.proposta + "S"; return conferma(); }
@@ -933,6 +948,13 @@ function conferma() {
   pulisci(); render(); return true;
 }
 function pulisci() { input.value = ""; R.tokTimes = []; R.tokTv = []; R.tokOra = []; R.tokCodici = []; R.lastTokens = 0; R.attesaS = false; $("#preview").innerHTML = ""; }
+/* dopo un cambio (o un altro comando) chi batte può essere cambiato: la proposta della battuta si rifà se nel
+ * quadro c'è ancora la proposta non toccata (o niente) e l'azione non è iniziata */
+function battutaIntatta() { return !input.value.trim() || (!!R.proposta && input.value === R.proposta); }
+function riproponiBattuta(intatta) {
+  if (!intatta || !R.P || !R.P.inSet || R.P.rally.length || R.ins || R.asg) return;
+  pulisci(); prefillServe();
+}
 function prefillServe() {
   const P = R.P;
   if (!P.inSet || !P.serving) return;
@@ -1210,6 +1232,7 @@ function dialogoImpostazioni() {
       <h3>Modifica codice</h3>
       ${si("direzioniCollegate", "Direzioni collegate", "Ricezione come la battuta, muro di fronte alla partenza, difese come l'attacco.")}
       ${si("difensoreDallaZona", "Difensore dalla zona di arrivo", "Per specializzazione: libero 5-7 (il centrale se batte), schiacciatore 6-8, opposto o palleggiatore 1-9; avanti schiacciatore 4, centrale 3, opposto o palleggiatore 2. Vale anche per il muro automatico.")}
+      ${si("valutazioniCollegate", "Valutazioni collegate", "Battuta ↔ ricezione, attacco ↔ muro o difesa dell'altra squadra subito dopo: una valutazione non consentita prende quella predefinita della tabella «Effetti consentiti» (Preferenze › Rilevazione).")}
     </div></div>
     <div class="row-actions"><button id="i-def">Ripristina predefiniti</button><a class="small" href="/preferenze#rilevazione" style="align-self:center;margin-left:10px">Tutte le preferenze</a><div class="grow"></div><button class="primary" onclick="chiudiDialog()">Chiudi</button></div>`);
   $("#dlg-card").classList.add("imp-dlg");
@@ -1889,8 +1912,9 @@ function cambio(team, esce) {
     const sbagliato = pairs.find(([o, n]) => sost.has(o) && sost.get(o) !== n);
     if (sbagliato) return toast(`Il ${sbagliato[0]} è entrato per il ${sost.get(sbagliato[0])}: uscita consentita solo per il rientro del titolare`, true);
     const pall = $("#c-set-box").classList.contains("hidden") ? undefined : Number($("#c-set").value);
+    const intatta = battutaIntatta();
     try { applicaCambi(team, pairs, pall); } catch (e) { return toast(e.message, true); }
-    R.dirty = true; chiudiDialog(); render(); salva(true);
+    R.dirty = true; chiudiDialog(); render(); salva(true); riproponiBattuta(intatta);
     toast(`Cambio ${R.dati.squadre[team].nome}: ${pairs.map((p) => p.join("→")).join(", ")}${pall !== undefined ? ` · palleggiatore ${pall}` : ""}`);
   };
 }
@@ -1925,6 +1949,7 @@ function modificaCambio(i, opz = {}) {
   if (vecchio && !L.includes(vecchio[0])) $("#mc-out").insertAdjacentHTML("afterbegin", `<option value="${vecchio[0]}" selected>${vecchio[0]} ${esc(nomeG(team, vecchio[0]))} (non in campo)</option>`);
   // riga P subito dopo il cambio nel file (doppio cambio: il nuovo palleggiatore non è sempre chi entra)
   const pDopo = vecchio && rows[i + 1] && new RegExp(`^\\${team}P(\\d+)$`).exec(rows[i + 1].code);
+  const intatta = battutaIntatta();
   const updPall = () => {
     const out = Number($("#mc-out").value), inn = Number($("#mc-in").value);
     $("#mc-pall-box").classList.toggle("hidden", out !== s);
@@ -1949,7 +1974,7 @@ function modificaCambio(i, opz = {}) {
     } catch (e) { P.rows = salvaRows; return toast(e.message, true); }
     R.dirty = true; chiudiDialog();
     R.selRow = nuovo ? Math.min(at, P.rows.length - 1) : null; R.nRighe = P.rows.length;
-    render(); salva(true);
+    render(); salva(true); riproponiBattuta(intatta);
     toast(`${nuovo ? `Cambio ${nuovo[0]}→${nuovo[1]}` : "Cambio eliminato"} · set ${set}: ${esito.cambiate} righe ricalcolate`);
   };
   $("#mc-ok").onclick = () => {
@@ -2112,6 +2137,77 @@ function codiceAtleta(g) {
   const p = (s) => (s || "").normalize("NFD").replace(/[^A-Za-z]/g, "").toUpperCase().slice(0, 3);
   return p(g.cognome) && p(g.nome) ? `${p(g.cognome)}-${p(g.nome)}` : p(g.cognome);
 }
+/* avviso nella scelta dei colori: due colori troppo vicini non distinguono le squadre */
+function notaColoriSimili(hCasa, hOsp) {
+  const h = { "*": hCasa.toLowerCase(), a: hOsp.toLowerCase() };
+  const c = coloriPartita({ "*": { colore: toTcolor(h["*"]) }, a: { colore: toTcolor(h.a) } });
+  const sost = ["*", "a"].some((t) => c[t] === COLORE_DEF[t] && h[t] !== COLORE_DEF[t]);
+  return sost ? (h["*"] === "#ffffff" || h.a === "#ffffff" || h["*"] === "#000000" || h.a === "#000000"
+    ? "Bianco e nero puri sono i valori di DataVolley per «colore non scelto»: in SpikeLabs si usano i colori predefiniti. Un grigio molto chiaro o molto scuro vale come colore scelto."
+    : "Colori troppo simili: in SpikeLabs si usano i colori predefiniti di casa e ospite. Nel .dvw restano quelli scelti.") : "";
+}
+/* Dati della partita dopo la creazione: [3MATCH], [3MORE] e colori delle squadre, in tutti i file della partita */
+async function datiPartita() {
+  if (!R.P || !R.path || R.incorporato) return;
+  const m = R.dati.meta, sq = R.dati.squadre;
+  const d = /^(\d\d)\/(\d\d)\/(\d{4})$/.exec(m.data || "");
+  const ora = /^(\d\d)\.(\d\d)/.exec(m.ora || "");
+  const tipi = ["", "Interno", "Esterno"]; if (m.tipo && !tipi.includes(m.tipo)) tipi.push(m.tipo);
+  const campo = (id, t, v, extra = "") => `<label>${t}<input type="text" id="dp-${id}" value="${esc(v || "")}" ${extra}></label>`;
+  dialog(`<h2>Dati partita</h2>
+    <div class="form" style="grid-template-columns:1fr 1fr 1fr">
+      <label>Data<input type="date" id="dp-data" value="${d ? `${d[3]}-${d[2]}-${d[1]}` : ""}"></label>
+      <label>Ora<input type="time" id="dp-ora" value="${ora ? `${ora[1]}:${ora[2]}` : ""}"></label>
+      ${campo("annata", "Annata", m.annata)}
+      ${campo("competizione", "Competizione", m.competizione)}
+      ${campo("fase", "Fase", m.fase)}
+      ${campo("giornata", "Giornata", m.giornata)}
+      <label>Tipo d'incontro<select id="dp-tipo">${tipi.map((t) => `<option value="${esc(t)}" ${t === (m.tipo || "") ? "selected" : ""}>${t ? esc(t) : "—"}</option>`).join("")}</select></label>
+      ${campo("numero", "Numero dell'incontro", m.numero)}
+      ${campo("spettatori", "Spettatori", m.spettatori, 'inputmode="numeric"')}
+      ${campo("citta", "Città", m.citta)}
+      ${campo("impianto", "Impianto", m.impianto)}
+      ${campo("incasso", "Incasso", m.incasso, 'inputmode="numeric"')}
+      ${campo("arbitri", "Arbitri", m.arbitri)}
+      ${campo("scoutman", "Scoutman", m.scoutman)}
+      <span></span>
+      <label>Colore ${esc(sq["*"].nome)}<input type="color" id="dp-col-h" value="${coloreProposto(sq["*"].colore, "*")}"></label>
+      <label>Colore ${esc(sq.a.nome)}<input type="color" id="dp-col-a" value="${coloreProposto(sq.a.colore, "a")}"></label>
+    </div>
+    <p class="note" id="dp-nota"></p>
+    <p class="note">Le modifiche valgono per tutti i file della partita (scout, File corretto, file sync). Il nome del file non cambia.</p>
+    <p class="note" id="dp-err" style="color:var(--bad)"></p>
+    <div class="row-actions"><div class="grow"></div><button onclick="chiudiDialog()">Annulla</button><button class="primary" id="dp-ok">Applica</button></div>`);
+  const nota = () => { $("#dp-nota").textContent = notaColoriSimili($("#dp-col-h").value, $("#dp-col-a").value); };
+  $("#dp-col-h").oninput = nota; $("#dp-col-a").oninput = nota; nota();
+  // colore toccato solo se cambiato: un colore non scelto (bianco, nero…) resta com'è nel file
+  const col0 = { "*": $("#dp-col-h").value, a: $("#dp-col-a").value };
+  $("#dp-ok").onclick = async () => {
+    const dd = $("#dp-data").value.split("-"), oo = $("#dp-ora").value;
+    if (dd.length !== 3) { $("#dp-err").textContent = "Data richiesta"; return; }
+    const meta = { data: `${dd[2]}/${dd[1]}/${dd[0]}`, ora: oo ? oo.replace(":", ".") + ".00" : "", tipo: $("#dp-tipo").value };
+    ["annata", "competizione", "fase", "giornata", "numero", "spettatori", "citta", "impianto", "incasso", "arbitri", "scoutman"]
+      .forEach((k) => { meta[k] = $("#dp-" + k).value.trim(); });
+    if (meta.ora === (m.ora || "").slice(0, 5) + ".00" && /^\d\d\.\d\d/.test(m.ora || "")) meta.ora = m.ora;   // secondi di DV4 invariati
+    if (/[;\r\n]/.test(Object.values(meta).join(""))) { $("#dp-err").textContent = "Carattere non ammesso: ;"; return; }
+    const colori = {};
+    if ($("#dp-col-h").value !== col0["*"]) colori["*"] = toTcolor($("#dp-col-h").value);
+    if ($("#dp-col-a").value !== col0.a) colori.a = toTcolor($("#dp-col-a").value);
+    try {
+      if (R.dirty) await salva(true);
+      const esito = await api("/api/scout/dati", { path: R.path, meta, colori });
+      // la partita in memoria prende subito i valori nuovi: il prossimo salvataggio non li riporta indietro
+      Object.assign(R.dati.meta, meta);
+      Object.entries(colori).forEach(([t, c]) => { R.dati.squadre[t].colore = c; });
+      chiudiDialog();
+      applicaColoriPartita(R.dati.squadre);
+      $("#match-title").textContent = [R.dati.meta.data, `${R.dati.squadre["*"].nome} – ${R.dati.squadre.a.nome}`].filter(Boolean).join(" · ");
+      render();
+      toast(`Dati partita aggiornati · ${(esito.file || []).length} file`);
+    } catch (e) { $("#dp-err").textContent = e.message; }
+  };
+}
+$("#match-title").onclick = () => datiPartita();
 async function modificaSquadra(team) {
   const P = R.P;
   if (!P || !R.path) return;

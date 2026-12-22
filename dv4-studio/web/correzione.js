@@ -429,6 +429,7 @@ async function apri(path, ritorno = null) {
   store.set("cr.ultima", d.path); store.set("partita.attiva", d.path);
   history.replaceState(null, "", "/correzione?path=" + encodeURIComponent(d.path));
   $("#titolo").textContent = `${d.squadre["*"].nome || "?"} – ${d.squadre.a.nome || "?"}`;
+  applicaColoriPartita(d.squadre);
   const nf = (x) => esc((x || "").split(/[\\/]/).pop());
   $("#dove").innerHTML = (d.esiste ? `Aperto: <b>File corretto</b> · ${nf(d.aperto)}<br>Origine: Scout · ${nf(d.path)}`
     : `Aperto: <b>Scout</b> · ${nf(d.path)}<br>Salvataggio in: <b>File corretto</b> · ${nf(d.salva_in)} <span class="crea">(creato al primo salvataggio)</span>`)

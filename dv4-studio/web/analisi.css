@@ -85,8 +85,8 @@ table.an-tab.mini tr[data-det]:hover td { background: var(--sel); }
 .cleg { display: inline-block; width: 10px; height: 10px; border-radius: 2px; vertical-align: -1px; margin: 0 3px 0 6px; }
 .o-num { width: 56px; margin: 0 4px; }
 .o-chk { display: inline-flex; gap: 4px; align-items: center; }
-svg.campo text.cn { fill: #fff; font-size: 6.6px; font-weight: 700; text-anchor: middle; paint-order: stroke; stroke: #1a0056; stroke-width: 1.2px; pointer-events: none; }
-svg.campo text.cp { fill: #e7deff; font-size: 5px; text-anchor: middle; paint-order: stroke; stroke: #1a0056; stroke-width: 1px; pointer-events: none; }
+svg.campo text.cn { fill: #fff; font-size: 6.6px; font-weight: 700; text-anchor: middle; paint-order: stroke; stroke: var(--on-accent); stroke-width: 1.2px; pointer-events: none; }
+svg.campo text.cp { fill: var(--on-accent-cont); font-size: 5px; text-anchor: middle; paint-order: stroke; stroke: var(--on-accent); stroke-width: 1px; pointer-events: none; }
 svg.campo polygon[data-det] { cursor: pointer; }
 svg.campo polygon[data-det]:hover { stroke: #fff; stroke-width: .8; }
 /* squadre con più nomi */

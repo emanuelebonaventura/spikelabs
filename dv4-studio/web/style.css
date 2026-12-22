@@ -18,6 +18,10 @@
   --ter-cont: #553f5d;        /* tertiary container */
   --on-ter-cont: #f7d8ff;
   --sel: #3a2a6e;             /* riga / voce selezionata */
+  --sel-forte: #5b37d6;       /* riga selezionata dell'elenco codici */
+  --sel-bordo: #c4b3ff;
+  --accent-hover: #b6a3ff;
+  --terreno: #7d5bd6;         /* campo nei disegni */
   --hover: #262329;
   --ok: #7fd89a;
   --warn: #ffcf70;
@@ -27,6 +31,15 @@
   --r-s: 10px; --r-m: 16px; --r-l: 24px; --r-xl: 28px;
   --S: #cbbeff; --R: #a1a1ba; --E: #a6e3a1; --A: #ff9e80; --B: #ffd166; --D: #7ad3ef; --F: #ffb3e1; --amp: #8a8494;
 }
+/* temi (Preferenze › Generale › Tema): cambiano solo l'accento; superfici, casa/ospite e colori dei fondamentali restano */
+:root[data-tema="blu"] { --accent: #8ab4ff; --on-accent: #002e69; --accent-hover: #adc8ff; --accent-cont: #1f4fa8; --on-accent-cont: #d8e2ff;
+  --sel: #1f3560; --sel-forte: #2f5fc4; --sel-bordo: #b3c9ff; --terreno: #3f6fd0; --line: #33384a; --hover: #22252c; }
+:root[data-tema="verde"] { --accent: #5fd6a9; --on-accent: #00382a; --accent-hover: #84e5c1; --accent-cont: #0f6b51; --on-accent-cont: #b8f5dd;
+  --sel: #173f33; --sel-forte: #1d7a5c; --sel-bordo: #9fe8cc; --terreno: #2a9b76; --line: #303d38; --hover: #212826; }
+:root[data-tema="giallorosso"] { --accent: #ffc24d; --on-accent: #3d2700; --accent-hover: #ffd27f; --accent-cont: #9c2a22; --on-accent-cont: #ffdad5;
+  --sel: #4a3410; --sel-forte: #8a5a00; --sel-bordo: #ffd27f; --terreno: #c0392b; --line: #45332f; --hover: #2b2322; }
+:root[data-tema="grafite"] { --accent: #c9c5d4; --on-accent: #2a2830; --accent-hover: #e0dce8; --accent-cont: #4a4752; --on-accent-cont: #e6e1ee;
+  --sel: #39363f; --sel-forte: #5c5866; --sel-bordo: #d8d3e2; --terreno: #8a8494; --line: #3a383e; --hover: #262528; }
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; }
 body { background: var(--bg); color: var(--fg); font: 14px/1.4 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; overflow: hidden; }
@@ -35,7 +48,7 @@ button { background: var(--card); border: 1px solid var(--line); border-radius: 
 button:active { transform: scale(.97); }
 button:hover { border-color: var(--accent); background: var(--card-2); }
 button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 700; }
-button.primary:hover { background: #b6a3ff; border-color: #b6a3ff; }
+button.primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
 button.ghost { background: transparent; }
 button.icon { width: 34px; padding: 6px 0; }
 button.ok { border-color: #2f6b4a; }
@@ -191,8 +204,8 @@ table.grid td.n { width: 62px; } table.grid td.c { width: 96px; } table.grid td.
 /* campo */
 svg.campo { width: 100%; height: 100%; display: block; }
 svg.campo .fuori { fill: #161418; }
-svg.campo .terreno { fill: #7d5bd6; opacity: .22; }
-svg.campo .nostra { fill: #9f86ff; opacity: .16; }
+svg.campo .terreno { fill: var(--terreno); opacity: .22; }
+svg.campo .nostra { fill: var(--accent); opacity: .16; }
 svg.campo .rete { stroke: #f2f2f2; stroke-width: 1.2; }
 svg.campo .tre { stroke: #f2f2f2; stroke-width: .5; opacity: .7; }
 svg.campo .zl { stroke: #f2f2f2; stroke-width: .25; stroke-dasharray: 1.2 1.2; opacity: .35; }
@@ -338,7 +351,7 @@ button.primary.pericolo { background: var(--bad); border-color: var(--bad); colo
 .fs-doppi { color: var(--warn); }
 .fs-ver { white-space: nowrap; }
 .fs-v { padding: 3px 10px; font-size: 12px; margin-right: 4px; border-radius: 999px; background: transparent; border: 1px solid var(--outline, #49454f); color: var(--muted, #cac4d0); }
-.fs-v.on { background: var(--accent); border-color: var(--accent); color: #1A0056; font-weight: 600; }
+.fs-v.on { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
 .sv-dlg-p { height: 70vh; display: flex; flex-direction: column; }
 
 /* file aperto e versioni della partita (selettoreFile) */
@@ -359,6 +372,10 @@ button.primary.pericolo { background: var(--bad); border-color: var(--bad); colo
   .top label select { max-width: 130px; }
 }
 /* titolo della partita nella barra in alto: una riga, si accorcia per primo */
+#match-title { cursor: pointer; } #match-title:hover { color: var(--fg); text-decoration: underline; }
+.n-sq { display: flex; gap: 8px; align-items: center; } .n-sq select { flex: 1; min-width: 0; }
+.n-col-nota { grid-column: 1 / -1; margin: 0; color: var(--warn); }
+input[type="color"] { width: 44px; height: 32px; padding: 2px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); cursor: pointer; }
 .top-partita { flex: 0 1 auto; min-width: 40px; max-width: 360px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* telefono come telecamera: pannello di abbinamento (comune.js, pannelloTelefono) */

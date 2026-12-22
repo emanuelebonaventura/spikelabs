@@ -26,7 +26,7 @@
 .board .parz i { font-style: normal; font-size: 10px; margin-right: 6px; }
 .board .parz b { font-weight: 600; } .board .parz b.v { color: var(--fg); font-weight: 800; }
 
-.court { position: relative; height: 250px; background: #9f86ff1f; border: 2px solid #cbbeff88; border-radius: 8px; display: grid; grid-template-columns: 1fr 1fr; }
+.court { position: relative; height: 250px; background: color-mix(in srgb, var(--accent) 12%, transparent); border: 2px solid color-mix(in srgb, var(--accent) 55%, transparent); border-radius: 8px; display: grid; grid-template-columns: 1fr 1fr; }
 .court::after { content: ""; position: absolute; left: 50%; top: -6px; bottom: -6px; width: 3px; background: #eee; transform: translateX(-50%); }
 .court .half { position: relative; }
 .court .half .line3 { position: absolute; top: 0; bottom: 0; width: 1px; background: #ddd8; }
@@ -115,7 +115,7 @@
 .ins-bar code { font: 600 13px "Cascadia Mono", Consolas, monospace; background: rgba(0,0,0,.25); padding: 2px 8px; border-radius: 8px; }
 .ins-bar kbd { font: 600 11px "Cascadia Mono", Consolas, monospace; border: 1px solid rgba(231,222,255,.5); border-radius: 6px; padding: 1px 6px; }
 .ins-bar button { margin-left: auto; }
-#input.ins { border-color: #9F86FF; box-shadow: 0 0 0 3px rgba(159,134,255,.25); }
+#input.ins { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 25%, transparent); }
 /* assegnazione rapida dei giocatori 00: stessa barra, su tre righe */
 .asg { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 7px; }
 .asg-r { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
@@ -126,13 +126,13 @@
 .ins-bar .asg-dur + #asg-x { margin-left: 0; }
 .asg-sq { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; }
 .ins-bar .asg-sq button { margin: 0; padding: 2px 10px; border-radius: 10px; font-size: 12px; background: rgba(0,0,0,.25); color: inherit; border: 1px solid transparent; }
-.ins-bar .asg-sq button.on { border-color: #fff; background: #5b37d6; color: #fff; font-weight: 600; }
+.ins-bar .asg-sq button.on { border-color: #fff; background: var(--sel-forte); color: #fff; font-weight: 600; }
 .asg-cambio { font-size: 12px; padding: 2px 8px; border-radius: 8px; background: #ffb870; color: #1c1b1d; font-weight: 600; }
 .asg-g { display: flex; flex-wrap: wrap; gap: 5px; }
 .asg-c { display: inline-flex; align-items: baseline; gap: 5px; margin: 0 !important; padding: 3px 10px; border-radius: 10px; font-size: 12px; background: rgba(0,0,0,.25); color: inherit; border: 1px solid transparent; }
 .asg-c i { font-style: normal; font-size: 10px; opacity: .65; }
 .asg-c b { font: 700 14px "Cascadia Mono", Consolas, monospace; }
-.asg-c.on { border-color: #fff; background: #5b37d6; color: #fff; }
+.asg-c.on { border-color: #fff; background: var(--sel-forte); color: #fff; }
 .preview { min-height: 28px; display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
 .preview .ch { font: 13px Consolas, monospace; background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 2px 7px; }
 .preview .ch.warn { border-color: var(--warn); }
@@ -180,7 +180,7 @@
 .codes .r.cart .cartx { font: 12px "Segoe UI", sans-serif; display: flex; align-items: center; gap: 7px; color: #ece3d4; }
 .cart-ico { display: inline-block; width: 10px; height: 14px; border-radius: 2px; flex: none; }
 .cart-ico.giallo { background: #ffd54a; } .cart-ico.rosso { background: #ff5b5b; }
-.cart-ico.fallo { background: transparent; border: 2px solid #9f86ff; width: 14px; }
+.cart-ico.fallo { background: transparent; border: 2px solid var(--accent); width: 14px; }
 .cart-ico.esp { background: linear-gradient(90deg, #ffd54a 50%, #ff5b5b 50%); width: 14px; }
 .cart-ico.squ { background: linear-gradient(90deg, #ffd54a 42%, transparent 42% 58%, #ff5b5b 58%); width: 16px; }
 .cart-tipi { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin: 8px 0 10px; }
@@ -336,8 +336,8 @@
 /* la riga portata in vista non finisce sotto l'intestazione fissa; selezione più marcata; lampeggio dopo un salto */
 .codes .r[data-i] { scroll-margin-top: 34px; scroll-margin-bottom: 12px; }
 /* selezione ben visibile (l'utente 2026-10-18: "l'evidenziazione non si vede, il colore è troppo tenue"):
- * fondo viola pieno, barra chiara a sinistra, bordo, testo chiaro anche nelle colonne attenuate */
-.codes .r.sel { background: #5b37d6 !important; box-shadow: inset 6px 0 0 #e7deff, 0 0 0 2px #c4b3ff inset !important;
+ * fondo pieno del colore del tema, barra chiara a sinistra, bordo, testo chiaro anche nelle colonne attenuate */
+.codes .r.sel { background: var(--sel-forte) !important; box-shadow: inset 6px 0 0 var(--on-accent-cont), 0 0 0 2px var(--sel-bordo) inset !important;
   outline: none; color: #fff; position: relative; z-index: 1; }
 .codes .r.sel .cod, .codes .r.sel .nom, .codes .r.sel .t, .codes .r.sel .zon, .codes .r.sel .zon u, .codes .r.sel .cmb,
 .codes .r.sel .cmb i, .codes .r.sel .est, .codes .r.sel .fas, .codes .r.sel .rot, #codes .r.sel.err .cod, #codes .r.sel.z00 .cod { color: #fff !important; }

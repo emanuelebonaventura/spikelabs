@@ -1564,7 +1564,7 @@ function modifica(i) {
     row.f[4] = has ? st.coords[0] || "" : ""; row.f[5] = has ? (st.coords[1] || "-1-1") : ""; row.f[6] = has ? st.coords[2] || "" : "";
     row.f[12] = $m("time").value === "" ? "" : String(Math.round(Number($m("time").value)));
     row.f[11] = row.f[12] === "" ? "" : "1";
-    const collegati = direzioniCollegate(i, nc);
+    const collegati = [...valutazioniCollegate(i), ...direzioniCollegate(i, nc)];
     if (st.tv !== undefined && row.f[12] === String(Math.floor(st.tv))) collegati.push(...tempiRighe(i, st.tv).slice(1));
     R.dirty = true; chiudiDialog(); render(); selectRow(i, false, false); salva(true);   // il video resta dov'è
     if (collegati.length) toast("Aggiornati anche: " + collegati.join(" · "));
@@ -1581,6 +1581,30 @@ function modifica(i) {
  * Si fa a ogni salvataggio, anche con Invio senza aver cambiato niente (richiesta dell'utente: serve per
  * riallineare i collegati); muro e difese solo se l'attacco ha una direzione, così un attacco senza zone non
  * cancella quelle scritte a mano sulla difesa. Torna l'elenco dei codici toccati. */
+/* Valutazioni collegate (tabella «Effetti consentiti», IMP.effettiCollegati): battuta → ricezione, attacco → muro,
+ * attacco → difesa dell'altra squadra nella riga subito dopo. Se la coppia non è consentita cambia l'altro codice:
+ * modificato il primo, il secondo prende la valutazione predefinita (primo carattere della cella); modificato il
+ * secondo, il primo prende la prima valutazione la cui cella contiene quella del secondo. Coppia già consentita
+ * o cella vuota: nessuna modifica. Torna l'elenco dei codici toccati. */
+function valutazioniCollegate(i) {
+  if (!IMP.valutazioniCollegate) return [];
+  const rows = R.P.rows, tab = effettiTabella(IMP.effettiCollegati), fatti = [];
+  const metti = (r, ev) => {
+    const x = ScoutEngine.parseNormalized(r.code);
+    if (!ev || x.eval === ev) return;
+    x.eval = ev;
+    r.code = r.f[0] = ScoutEngine.toString(x);
+    fatti.push(r.code.slice(0, 6));
+  };
+  const ev = (r) => r.code[5];
+  for (const dir of [1, -1]) {
+    const k = effettiCoppia(rows, i, dir);
+    if (!k || effettoAmmesso(tab, k.coppia, ev(rows[k.p]), ev(rows[k.s]))) continue;
+    if (dir > 0) metti(rows[k.s], tab[k.coppia][ev(rows[k.p])][0]);
+    else metti(rows[k.p], EFFETTI_VAL.find((e) => (tab[k.coppia][e] || "").includes(ev(rows[k.s]))));
+  }
+  return fatti;
+}
 const MURO_DI_FRONTE = { 4: "2", 3: "3", 2: "4", 7: "2", 8: "3", 9: "4" };
 // regola vecchia (fino al 2026-10-12): il difensore era chi stava in quel posto della rotazione. Serve solo
 // a riconoscere le difese assegnate dal programma con quella regola, per correggerle

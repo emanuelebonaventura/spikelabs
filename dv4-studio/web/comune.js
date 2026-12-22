@@ -224,12 +224,48 @@ const IMPOSTAZIONI_DEF = {
   f12Collegati: true, f12Prossimo: false, posizionaVideo: true, secondiPrima: 0, direzioniCollegate: true, difensoreDallaZona: true,
   insTempo: "selezionato", ritardo: { S: 0, A: 0, F: 0 }, tempiDerivati: true, f12Successivi: true, f12Altra: 4, f12Stessa: 4.5,
   f12Seconda: 3, arrivoDaRicevitore: true, baseCentro: true, colpoDef: "H", muroDef: "2", f12Tutti: false,
+  valutazioniCollegate: true,
+  /* effetti consentiti fra codici collegati: per ogni valutazione del primo (battuta, attacco) le valutazioni
+   * ammesse del secondo (ricezione, muro, difesa dell'altra squadra subito dopo); il primo carattere è quello
+   * che si scrive quando il secondo non è ammesso, "" = nessun vincolo. Base: tabella «Codici composti» di DV4,
+   * più le coppie che negli scout delle stagioni arrivano almeno al 7% della casella (78 .dvw, 21.834 coppie):
+   * A! → B− 31%, A− → B! 11%, A+ → B/ 28%, A+ → D# 26%, A+ → D/ 13% */
+  effettiCollegati: {
+    SR: { "#": "=", "+": "-", "!": "!", "-": "#+", "/": "/", "=": "" },
+    AB: { "#": "=+-", "+": "-/", "!": "!-", "-": "+!", "/": "#", "=": "" },
+    AD: { "#": "=", "+": "-#/", "!": "", "-": "+#", "/": "", "=": "" },
+  },
 };
+const EFFETTI_COPPIE = [["SR", "S", "R", "Battuta → Ricezione"], ["AB", "A", "B", "Attacco → Muro"], ["AD", "A", "D", "Attacco → Difesa"]];
+const EFFETTI_VAL = ["#", "+", "!", "-", "/", "="];
+/* tabella degli effetti con le righe mancanti prese dai predefiniti */
+function effettiTabella(x) {
+  const d = IMPOSTAZIONI_DEF.effettiCollegati, o = {};
+  for (const [k] of EFFETTI_COPPIE) o[k] = { ...d[k], ...((x || {})[k] || {}) };
+  return o;
+}
+/* coppia di codici collegati per la riga i (codici normalizzati, squadre diverse, uno subito dopo l'altro):
+ * {coppia, p: indice del primo, s: indice del secondo} oppure null */
+function effettiCoppia(rows, i, dir) {
+  const sk = (r) => (r && /^[*a]\d\d[SREABDF]/.test(r.code) ? r.code[3] : null);
+  const p = dir > 0 ? i : i - 1, s = dir > 0 ? i + 1 : i;
+  const a = sk(rows[p]), b = sk(rows[s]);
+  if (!a || !b || rows[p].code[0] === rows[s].code[0]) return null;
+  const k = EFFETTI_COPPIE.find(([, x, y]) => x === a && y === b);
+  return k ? { coppia: k[0], p, s } : null;
+}
+/* il secondo è ammesso dopo il primo? (cella vuota = nessun vincolo) */
+function effettoAmmesso(tab, coppia, v1, v2) { const c = (tab[coppia] || {})[v1] || ""; return !c || c.includes(v2); }
+const TEMI = [["viola", "Viola"], ["blu", "Blu"], ["verde", "Verde"], ["giallorosso", "Giallorosso"], ["grafite", "Grafite"]];
 const PREF_SCHEMA = [
   { id: "generale", t: "Generale", gruppi: [
     { t: "Squadra", voci: [
       { k: "mia.squadra", tipo: "testo", def: "Aquila", t: "Squadra di riferimento",
         nota: "Nome o codice (es. Aquila, AQ26). Squadra proposta all'apertura in Posizioni quando gioca." },
+    ] },
+    { t: "Aspetto", voci: [
+      { k: "ui.tema", tipo: "scelta", def: "viola", voci: TEMI, t: "Tema",
+        nota: "Colore d'accento di tutte le pagine. Superfici, colori di casa/ospite e dei fondamentali restano invariati." },
     ] },
   ] },
   { id: "rilevazione", t: "Rilevazione", gruppi: [
@@ -285,6 +321,10 @@ const PREF_SCHEMA = [
     { t: "Modifica codice", file: "imp", voci: [
       { k: "direzioniCollegate", tipo: "bool", t: "Direzioni collegate", nota: "Ricezione come la battuta, muro di fronte alla partenza, difese come l'attacco." },
       { k: "difensoreDallaZona", tipo: "bool", t: "Difensore dalla zona di arrivo", nota: "Per specializzazione; vale anche per il muro automatico." },
+      { k: "valutazioniCollegate", tipo: "bool", t: "Valutazioni collegate",
+        nota: "Modificando battuta, ricezione, attacco, muro o difesa, il codice collegato dell'altra squadra con una valutazione non consentita dalla tabella prende quella predefinita." },
+      { k: "effettiCollegati", tipo: "effetti", t: "Effetti consentiti",
+        nota: "Per ogni valutazione del primo codice, valutazioni consentite del secondo; la prima è la predefinita, cella vuota = nessun vincolo. Le coppie fuori tabella compaiono come avviso nell'elenco codici, senza blocchi." },
     ] },
     { t: "Tasti", voci: [
       { tipo: "azione", id: "tasti", t: "Layout dei tasti", nota: "Funzioni e caratteri del codice associati ai tasti.", testo: "Modifica layout…" },
@@ -391,8 +431,8 @@ const store = {
 /* Pref.get: valore della preferenza (predefinito dall'elenco) */
 const Pref = {
   get(k) { return store.get(k, _clona((PREF_VOCI[k] || {}).def)); },
-  set(k, v) { store.set(k, v); },
-  reset(k) { if (!PREF) return; delete PREF[k]; _prefCoda[k] = null; clearTimeout(_prefInvia.t); _prefInvia.t = setTimeout(_prefFlush, 400); },
+  set(k, v) { store.set(k, v); if (k === "ui.tema") applicaTema(); },
+  reset(k) { if (!PREF) return; delete PREF[k]; _prefCoda[k] = null; clearTimeout(_prefInvia.t); _prefInvia.t = setTimeout(_prefFlush, 400); if (k === "ui.tema") applicaTema(); },
   def(k) { return _clona((PREF_VOCI[k] || {}).def); },
   /* squadra di riferimento (Generale): nome che contiene il testo o codice che comincia così */
   eMia(nome, codice) {
@@ -401,6 +441,13 @@ const Pref = {
     return String(nome || "").toLowerCase().includes(q) || String(codice || "").toLowerCase().startsWith(q);
   },
 };
+/* tema scelto in Preferenze › Generale: attributo data-tema su <html> (variabili in style.css) */
+function applicaTema() {
+  const t = Pref.get("ui.tema");
+  if (t && t !== "viola" && TEMI.some((x) => x[0] === t)) document.documentElement.dataset.tema = t;
+  else delete document.documentElement.dataset.tema;
+}
+applicaTema();
 setInterval(() => fetch("/api/ping").catch(() => {}), 20000);
 fetch("/api/ping").catch(() => {});
 
@@ -418,6 +465,34 @@ function tcolorHex(v) {
   v = Number(v) || 0;
   const h = (x) => x.toString(16).padStart(2, "0");
   return "#" + h(v & 255) + h((v >> 8) & 255) + h((v >> 16) & 255);
+}
+/* colori delle squadre della partita ([3TEAMS] campo 6, TColor). Non scelti: assente, nero, bianco, verde oliva
+ * (32896, predefinito delle partite nuove); al loro posto i colori del tema per casa e ospite. */
+const COLORE_DEF = { "*": "#ffb870", a: "#8ad7ff" };
+const COLORI_NON_SCELTI = [0, 32896, 16777215];
+function coloreProposto(tc, team) {
+  return tc === null || tc === undefined || COLORI_NON_SCELTI.includes(Number(tc)) ? COLORE_DEF[team] : tcolorHex(tc);
+}
+/* colore leggibile sul fondo scuro: scuro → schiarito verso il bianco fino a luminanza 0.25 (i chiari vanno bene così);
+ * due colori troppo vicini (distanza RGB < 80) → predefiniti tutti e due */
+function coloriPartita(squadre) {
+  const lum = (c) => c.map((x) => { x /= 255; return x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4; })
+    .reduce((s, x, i) => s + x * [0.2126, 0.7152, 0.0722][i], 0);
+  const uno = (t) => {
+    const tc = squadre && squadre[t] ? squadre[t].colore : null;
+    if (tc === null || tc === undefined || COLORI_NON_SCELTI.includes(Number(tc))) return null;
+    let c = [tc & 255, (tc >> 8) & 255, (tc >> 16) & 255];
+    for (let k = 0; k < 10 && lum(c) < 0.25; k++) c = c.map((x) => Math.round(x + (255 - x) * 0.15));
+    return c;
+  };
+  let h = uno("*"), a = uno("a");
+  if (h && a && Math.hypot(h[0] - a[0], h[1] - a[1], h[2] - a[2]) < 80) h = a = null;
+  const css = (c, t) => (c ? `rgb(${c.join(",")})` : COLORE_DEF[t]);
+  return { "*": css(h, "*"), a: css(a, "a") };
+}
+function applicaColoriPartita(squadre) {
+  const c = coloriPartita(squadre), st = document.documentElement.style;
+  st.setProperty("--home", c["*"]); st.setProperty("--away", c.a);
 }
 
 /* ---------------------------------------------------------------- campo nelle coordinate di DV4

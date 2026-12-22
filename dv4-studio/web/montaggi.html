@@ -170,12 +170,14 @@
   <!-- video e elenco -->
   <section class="center">
     <div class="video-box" id="video-box">
-      <div class="vwrap"><video id="video" preload="auto" controls></video><canvas id="ov" width="1280" height="720"></canvas></div>
+      <div class="vwrap"><video id="video" preload="auto" controls></video><canvas id="ov" width="1280" height="720"></canvas><div id="v-cambio" class="v-cambio hidden"></div></div>
+      <div class="v-pezzo" id="v-pezzo" title="Avanzamento dello spezzone corrente"><i id="v-pezzo-bar"></i></div>
       <div class="vbar">
         <button id="b-play" class="primary">▶ Riproduci il montaggio</button>
         <button id="b-prev" title="Spezzone precedente">◀</button>
         <button id="b-next" title="Spezzone successivo">▶</button>
         <span class="small" id="v-stato">—</span>
+        <span class="small v-resta" id="v-resta"></span>
         <div class="grow"></div>
         <span class="small" id="v-msg"></span>
       </div>

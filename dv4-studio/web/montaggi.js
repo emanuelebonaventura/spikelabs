@@ -925,7 +925,9 @@ function vai(i, riproduci = false) {
   if (!c) return;
   const d = M.dati[c.a.path];
   if (!d || !d.video_url) { toast("Video della partita non disponibile su questo PC", true); return; }
-  M.i = i; M.riproduce = riproduci;
+  // con il video già in corsa (clic su una riga, ◀ ▶) si continua a riprodurre dal nuovo spezzone
+  riproduci = riproduci || (!video.paused && !G.inCartello);
+  M.i = i; M.riproduce = riproduci; M.dentro = false;
   const cambia = M.videoOra !== c.a.path;
   if (cambia) {
     M.videoOra = c.a.path;
@@ -935,33 +937,61 @@ function vai(i, riproduci = false) {
     video.currentTime = c.inizio;
     if (riproduci) video.play().catch(() => {});
   }
-  $("#v-stato").textContent = `spezzone ${i + 1} di ${M.clip.length} · ${etichetta(c.a, true)}`;
-  disegna(); mostraTempoEvento(); disegnaSopra();
+  const [pos, tot] = posizione(i);
+  $("#v-stato").textContent = `spezzone ${pos} di ${tot} · ${etichetta(c.a, true)}`;
+  disegna(); mostraTempoEvento(); disegnaSopra(); avanzamento();
+  // la riga in corso resta visibile nell'elenco, e sul video compare il numero dello spezzone che inizia
+  const riga = $(`#elenco .riga[data-i="${i}"]`);
+  if (riga) riga.scrollIntoView({ block: "nearest" });
+  const el = $("#v-cambio");
+  el.textContent = `${pos} / ${tot}`;
+  el.classList.remove("hidden"); el.style.animation = "none"; void el.offsetWidth; el.style.animation = "";
 }
-/* Play dai controlli del video (o barra spaziatrice) dentro lo spezzone corrente = riproduzione del montaggio: si ferma
- * alla fine dello spezzone e passa al successivo. Fuori dallo spezzone il video scorre libero. */
-video.addEventListener("play", () => {
-  const c = M.clip[M.i];
-  if (G.inCartello || !c || M.videoOra !== c.a.path) return;
-  M.riproduce = video.currentTime >= c.inizio - 0.5 && video.currentTime < c.fine;
-});
-video.addEventListener("pause", () => { M.riproduce = false; });
+/* posizione dello spezzone i fra quelli spuntati (1…n); uno non spuntato conta come se lo fosse */
+function posizione(i) {
+  const sel = M.clip.map((_, k) => k).filter((k) => M.sel.has(k) || k === i);
+  return [sel.indexOf(i) + 1, M.sel.size + (M.sel.has(i) ? 0 : 1)];
+}
+/* barra sotto il video: quanto dello spezzone corrente è passato, e quanti secondi mancano al successivo */
+function avanzamento() {
+  const c = M.clip[M.i], bar = $("#v-pezzo-bar"), resta = $("#v-resta");
+  if (!c || M.videoOra !== c.a.path || G.inCartello) { bar.style.width = "0"; resta.textContent = ""; $("#v-pezzo").classList.remove("fine"); return; }
+  const t = video.currentTime, dur = Math.max(0.1, c.fine - c.inizio);
+  const f = Math.min(1, Math.max(0, (t - c.inizio) / dur));
+  bar.style.width = `${(f * 100).toFixed(1)}%`;
+  const r = c.fine - t;
+  const dentro = t >= c.inizio - 0.5 && t < c.fine;
+  resta.textContent = !dentro ? "fuori dallo spezzone" : `${Math.ceil(r)} s alla fine`;
+  $("#v-pezzo").classList.toggle("fine", dentro && r <= 3);
+}
+/* Passaggio automatico: con il video in corsa, comunque sia partito (Riproduci il montaggio, play dei controlli o
+ * barra spaziatrice, clic su una riga, ◀ ▶), quando il tempo supera la fine dello spezzone corrente si va al
+ * successivo spuntato. Vale se il video è arrivato alla fine scorrendo dall'interno dello spezzone (`M.dentro`):
+ * se lo si porta a mano fuori dallo spezzone scorre libero. */
 video.addEventListener("timeupdate", () => {
-  if (!M.riproduce || M.i < 0 || video.paused) return;
+  avanzamento();
+  if (M.i < 0 || video.paused || video.seeking || G.inCartello) return;
   const c = M.clip[M.i];
-  if (!c || video.currentTime < c.fine) return;
+  if (!c || M.videoOra !== c.a.path) return;
+  const t = video.currentTime;
+  if (t >= c.inizio - 0.5 && t < c.fine) { M.dentro = true; return; }
+  const passato = M.dentro && t >= c.fine && t < c.fine + 2;
+  M.dentro = false;
+  if (!passato) return;
   const dopo = M.clip.findIndex((_, i) => i > M.i && M.sel.has(i));
   if (dopo < 0) { video.pause(); M.riproduce = false; $("#v-stato").textContent = "fine del montaggio"; return; }
   const nx = M.clip[dopo];
   if (cartelliBlocchi() && nx.b !== c.b) return suCartello(nx, nx.b, () => vai(dopo, true));
   vai(dopo, true);
 });
+video.addEventListener("seeking", () => { if (!video.paused) M.dentro = false; });
 /* Cartello fermo per i suoi secondi sopra il video, poi `poi`. b = null il cartello iniziale, se no quello del blocco b. */
 async function suCartello(c, b, poi) {
   video.pause(); M.riproduce = false;
   clearTimeout(G.timer);
   await fotogramma(c);
   G.inCartello = true;
+  avanzamento();
   disegnaCartello($("#ov"), video, b == null ? null : clipDelBlocco(b), b);
   $("#v-stato").textContent = b == null ? "cartello iniziale" : `cartello del blocco ${b + 1} · ${nomeDi(b)}`;
   G.timer = setTimeout(() => { G.inCartello = false; poi(); }, (G.cfg.durata || 4) * 1000);
@@ -976,8 +1006,8 @@ $("#b-play").onclick = async () => {
   if (!G.cfg.cartello) return blocco();
   suCartello(c, null, blocco);
 };
-$("#b-prev").onclick = () => { const p = [...M.sel].sort((a, b) => a - b).filter((i) => i < M.i).pop(); if (p !== undefined) vai(p, M.riproduce); };
-$("#b-next").onclick = () => { const p = [...M.sel].sort((a, b) => a - b).find((i) => i > M.i); if (p !== undefined) vai(p, M.riproduce); };
+$("#b-prev").onclick = () => { const p = [...M.sel].sort((a, b) => a - b).filter((i) => i < M.i).pop(); if (p !== undefined) vai(p); };
+$("#b-next").onclick = () => { const p = [...M.sel].sort((a, b) => a - b).find((i) => i > M.i); if (p !== undefined) vai(p); };
 $("#b-tutti").onclick = () => { M.sel = new Set(M.clip.map((_, i) => i)); disegna(); };
 $("#b-nessuno").onclick = () => { M.sel = new Set(); disegna(); };
 $("#btn-help").onclick = () => $("#help").classList.toggle("hidden");

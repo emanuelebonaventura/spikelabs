@@ -1863,8 +1863,20 @@ def scout_elenco(nome):
 
 def scout_nuova(body):
     st = stagioni.carica(body["stagione"])
-    casa, osp = st["squadre"][body["casa"]], st["squadre"][body["ospite"]]
+    casa, osp = dict(st["squadre"][body["casa"]]), dict(st["squadre"][body["ospite"]])
     meta = body.get("meta", {})
+    # colore scelto nella creazione: va nel .dvw ([3TEAMS] campo 6) e resta come proposta per la squadra nella stagione
+    colori = body.get("colori") or {}
+    cambiati = False
+    for t, sq in (("*", casa), ("a", osp)):
+        c = colori.get(t)
+        if isinstance(c, int) and 0 <= c <= 0xFFFFFF:
+            sq["colore"] = c
+            if st["squadre"][sq["codice"]].get("colore") != c:
+                st["squadre"][sq["codice"]]["colore"] = c
+                cambiati = True
+    if cambiati:
+        stagioni.salva(st)
     data = (meta.get("data") or "").replace("/", "-")
     nome = f"&{data} {casa['codice']} vs {osp['codice']}.dvw"
     path = posto_partita(os.path.join(stagioni.path_of(st["nome"]), "scout"), nome)
@@ -1872,6 +1884,33 @@ def scout_nuova(body):
                "video": body.get("video", ""), "righe": [], "autore": casa.get("nome", "")}
     dvw_scrivi.scrivi(path, partita)
     return path
+
+
+DATI_PARTITA = ("data", "ora", "annata", "competizione", "fase", "giornata", "tipo", "numero",
+                "arbitri", "spettatori", "incasso", "citta", "impianto", "scoutman")
+
+
+def scout_dati(body):
+    """Dati della partita ([3MATCH], [3MORE]) e colori delle squadre ([3TEAMS] campo 6) modificati dopo la
+    creazione: si scrivono nel file aperto e negli altri file della stessa partita (scout, corretto, sync),
+    solo le righe cambiate."""
+    path = body["path"]
+    meta = {k: str(v if v is not None else "").strip() for k, v in (body.get("meta") or {}).items() if k in DATI_PARTITA}
+    if "data" in meta and not re.match(r"^\d\d/\d\d/\d{4}$", meta["data"]):
+        raise ValueError("Data non valida: gg/mm/aaaa")
+    if "ora" in meta and meta["ora"] and not re.match(r"^\d\d\.\d\d\.\d\d$", meta["ora"]):
+        raise ValueError("Ora non valida: hh.mm.ss")
+    colori = {t: c for t, c in (body.get("colori") or {}).items() if t in ("*", "a") and isinstance(c, int) and 0 <= c <= 0xFFFFFF}
+    file = squadra_partita.collegati(path)
+    if os.path.normcase(path) not in map(os.path.normcase, file):
+        file.insert(0, path)
+    for dest in file:
+        with _salva_lock_di(dest):
+            p = dvw_scrivi.leggi(dest)
+            p["meta"] = {**p["meta"], **meta}
+            p["squadre"] = {t: (dict(x, colore=colori[t]) if t in colori else x) for t, x in p["squadre"].items()}
+            squadra_partita._scrivi(dest, p)
+    return {"file": [os.path.basename(x) for x in file]}
 
 
 _salva_attivi = {}
@@ -3558,6 +3597,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(scout_salva(body))
             if u.path == "/api/scout/timecode-telefono":
                 return self._json(timecode_telefono(body))
+            if u.path == "/api/scout/dati":
+                try:
+                    return self._json(scout_dati(body))
+                except ValueError as e:
+                    return self._json({"errore": str(e)}, 400)
             if u.path == "/api/scout/squadra":
                 try:
                     return self._json(scout_squadra(body))
