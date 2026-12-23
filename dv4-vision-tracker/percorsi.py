@@ -287,3 +287,14 @@ def cartella_utente(dvw, scout):
         d = os.path.dirname(d)
     rel = os.path.relpath(d, os.path.abspath(scout))
     return "" if rel in (".", "") else rel
+
+
+def sostituisci(tmp, path):
+    """os.replace con qualche tentativo: su Windows fallisce se antivirus o un'altra lettura tengono aperto il file."""
+    for k in range(6):
+        try:
+            return os.replace(tmp, path)
+        except PermissionError:
+            if k == 5:
+                raise
+            time.sleep(0.05 * (k + 1))

@@ -59,7 +59,7 @@ Valutazioni per fondamentale: `VALUTAZIONI` / `valutazioniDi(sk)` / `descValutaz
 - `lock(path)`: un lucchetto per partita (scout, corretto e sync insieme), preso da ogni scrittura: Rilevazione, Post-scout, Montaggi, dati partita, squadra, conversione, importazioni.
 - `versione(*path)`: impronta del contenuto, data dalle API di apertura e di salvataggio. La pagina la rimanda; `controlla()` la confronta sotto il lucchetto e, se il file è cambiato, solleva `Conflitto` (409) senza scrivere. `sovrascrivi: true` = scelta "Mantieni questa pagina". Nel Post-scout l'impronta comprende il registro.
 - Pagina: `Conflitto` in `comune.js` (striscia in alto, non blocca). `sorveglia()` controlla al ritorno sulla finestra (GET `/api/partita/versione`, `tipo=correzione` per il Post-scout). "Ricarica dal file" con modifiche in sospeso le conserva prima con `/api/partita/scarta`. Finché la striscia è aperta i salvataggi restano sospesi.
-- `scrivi_byte()`: file temporaneo, fsync, sostituzione.
+- `scrivi_byte()`: file temporaneo, fsync, sostituzione. La sostituzione passa sempre da `percorsi.sostituisci()` (anche in `dvw.py`, `save()`): su Windows fallisce se un'altra lettura o l'antivirus tengono aperto il file, quindi ritenta per circa 0,75 s.
 - `conserva()`: prima scrittura = `.bak` in `.spikelabs/` (originale, mai riscritto); poi `.spikelabs/versioni/<nome>.dvw.<data-ora>[.motivo].bak`, con il registro del Post-scout. Una ogni 10 minuti; sempre per conflitti, ripristini, conversioni e importazioni. Restano le ultime 20 e l'ultima di ogni giorno per 30 giorni. Il sync ha solo il `.bak`.
 - Ripristino: Partite → ⋯ → Versioni precedenti (GET `/api/partita/versioni`, POST `/api/partita/ripristina`); prima conserva la versione attuale.
 

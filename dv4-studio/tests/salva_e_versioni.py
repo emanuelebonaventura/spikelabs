@@ -3,6 +3,7 @@
     sostituita resta fra le precedenti; stesso controllo per Post-scout (file corretto + registro) e Montaggi;
   - versioni: prima copia .bak mai riscritta, una ogni 10 minuti, ultime 20 più una al giorno, ripristino;
   - salvataggi insieme di scout, corretto e montaggio: nessuna modifica persa;
+  - file tenuto aperto per un momento da un'altra lettura: il salvataggio ritenta e riesce;
   - caratteri fuori da cp1252: lettera più vicina, byte non definiti invariati, "?" jolly solo in Camera0=;
   - Host estraneo rifiutato anche in lettura.
 """
@@ -133,6 +134,23 @@ def test_montaggi():
     assert st == 409 and leggi(p) == prima, "timecode scritto sulla riga sbagliata"
     st, r = chiama("/api/montaggio/sposta", {"path": p, "secondi": 2})
     assert st == 200 and r["righe"] == len(s["righe"]), r
+
+
+def test_file_in_lettura():
+    """Un'altra pagina (o l'antivirus) tiene aperto il file per un momento: ogni salvataggio aspetta e riesce."""
+    p = partita()
+
+    def con_file_aperto(perc, body):
+        f = open(p, "rb")  # noqa: SIM115
+        threading.Timer(0.25, f.close).start()
+        st, r = chiama(perc, body)
+        assert st == 200, (perc, st, r)
+    _, m = chiama("/api/montaggio?path=" + q(p))
+    con_file_aperto("/api/montaggio/tempo", {"path": p, "versione": m["versione"], "changes": {m["azioni"][0]["riga"]: 7}})
+    _, x = chiama("/api/scout/apri?path=" + q(p))
+    x["righe"][1][12] = "8"
+    con_file_aperto("/api/scout/salva", {"path": p, "partita": x, "versione": x["versione"]})
+    assert [r[12] for r in dvw_scrivi.leggi(p)["righe"][:2]] == ["7", "8"]
 
 
 def test_insieme():
@@ -270,6 +288,7 @@ if __name__ == "__main__":
         test_due_pagine()
         test_correzione()
         test_montaggi()
+        test_file_in_lettura()
         n = test_insieme()
         test_versioni()
         test_caratteri()

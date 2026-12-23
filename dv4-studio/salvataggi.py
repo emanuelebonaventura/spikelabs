@@ -65,15 +65,7 @@ def controlla(body, attuale, path):
         raise Conflitto(path, attuale)
 
 
-def sostituisci(tmp, path):
-    """os.replace con qualche tentativo: su Windows fallisce se antivirus o un'altra lettura tengono aperto il file."""
-    for k in range(6):
-        try:
-            return os.replace(tmp, path)
-        except PermissionError:
-            if k == 5:
-                raise
-            time.sleep(0.05 * (k + 1))
+sostituisci = percorsi.sostituisci
 
 
 def scrivi_byte(path, dati):

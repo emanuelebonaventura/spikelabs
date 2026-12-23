@@ -167,13 +167,14 @@ class Match:
 
     def save(self, path):
         import os, tempfile
+        import percorsi
         d = os.path.dirname(os.path.abspath(path))
         os.makedirs(d, exist_ok=True)
         fd, tmp = tempfile.mkstemp(prefix=".dvw_", suffix=".tmp", dir=d)
         try:
             with os.fdopen(fd, "wb") as f:
                 f.write("".join(self.lines).encode(ENC))
-            os.replace(tmp, path)
+            percorsi.sostituisci(tmp, path)
         except Exception:
             if os.path.exists(tmp):
                 try:
