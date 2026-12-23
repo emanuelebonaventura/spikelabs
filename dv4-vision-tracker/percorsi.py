@@ -86,9 +86,10 @@ def _costruisci():
     _indice.update(t=time.time(), mappa=mappa)
 
 
-def trova_video(path):
-    """Il video su questo PC: il percorso scritto se esiste, se no lo stesso nome di file nelle cartelle dei video
-    (l'indice si rifà al massimo ogni 20 s quando un nome non si trova). Se non c'è, il percorso com'era."""
+def trova_video(path, accanto=None):
+    """Il video su questo PC: il percorso scritto se esiste, se no lo stesso nome di file nella cartella `accanto`
+    (quella della partita) e poi nelle cartelle dei video (l'indice si rifà al massimo ogni 20 s quando un nome non
+    si trova). Se non c'è, il percorso com'era."""
     if not path:
         return path
     if os.path.exists(path):
@@ -96,6 +97,13 @@ def trova_video(path):
     nome = os.path.basename(path.replace("\\", "/")).lower()
     if not nome:
         return path
+    if accanto:
+        v = os.path.join(accanto, os.path.basename(path.replace("\\", "/")))
+        if os.path.isfile(v):
+            return v
+        v = _jolly_in(accanto, nome) if "?" in nome else None
+        if v:
+            return v
     if "?" in nome:
         v = _con_jolly(path, nome)
         if v:
@@ -108,18 +116,30 @@ def trova_video(path):
     return v if v and os.path.exists(v) else path
 
 
+def _schema_jolly(nome):
+    return "".join("[" + c + "]" if c in "[]*" else c for c in nome)
+
+
+def _jolly_in(cartella, nome):
+    """Il primo file della cartella che corrisponde al nome con '?' (nome in minuscolo), o None."""
+    import fnmatch
+    try:
+        for f in os.listdir(cartella):
+            if fnmatch.fnmatchcase(f.lower(), _schema_jolly(nome)):
+                return os.path.join(cartella, f)
+    except OSError:
+        pass
+    return None
+
+
 def _con_jolly(path, nome):
     """Il .dvw è in cp1252: i caratteri che non ci stanno (es. '⧸' dei video scaricati da YouTube, 2026-11-09)
     diventano '?'. Qui '?' vale un carattere qualsiasi: prima nella cartella scritta, poi nelle cartelle dei video."""
     import fnmatch
-    schema = "".join("[" + c + "]" if c in "[]*" else c for c in nome)
-    cartella = os.path.dirname(path.replace("/", "\\"))
-    try:
-        for f in os.listdir(cartella):
-            if fnmatch.fnmatchcase(f.lower(), schema):
-                return os.path.join(cartella, f)
-    except OSError:
-        pass
+    schema = _schema_jolly(nome)
+    v = _jolly_in(os.path.dirname(path.replace("/", "\\")), nome)
+    if v:
+        return v
     with _lock:
         if time.time() - _indice["t"] > 20:
             _costruisci()

@@ -1,7 +1,8 @@
 "use strict";
 /* Sovraimpressione dei montaggi, disegnata su canvas con i colori di SpikeLabs (style.css :root).
  * La stessa funzione serve per l'anteprima sopra al video e per l'esportazione: la pagina manda
- * i PNG a ffmpeg, che li mette sopra agli spezzoni. Il disegno è pensato per 1280x720. */
+ * i PNG a ffmpeg, che li mette sopra agli spezzoni. Il disegno è pensato per 1280x720: per una risoluzione maggiore
+ * il chiamante ingrandisce il contesto (setTransform) e passa sempre W = 1280, H = 720. */
 const Grafica = (() => {
   const C = {
     primary: "#9F86FF", onPrimary: "#1A0056", pc: "#4B21BD", onPc: "#E7DEFF", sec: "#45455A", onSec: "#E2E0FB",
@@ -12,7 +13,9 @@ const Grafica = (() => {
 
   function font(ctx, peso, px) { ctx.font = `${peso} ${px}px ${FONT}`; }
   function rr(ctx, x, y, w, h, r) { ctx.beginPath(); ctx.roundRect(x, y, w, h, r); }
-  function ombra(ctx, on) { ctx.shadowColor = on ? "rgba(0,0,0,0.45)" : "transparent"; ctx.shadowBlur = on ? 14 : 0; ctx.shadowOffsetY = on ? 3 : 0; }
+  // ombre e sfocature sono in pixel del canvas: la trasformazione non le ingrandisce
+  const scala = (ctx) => ctx.getTransform().a;
+  function ombra(ctx, on) { const k = scala(ctx); ctx.shadowColor = on ? "rgba(0,0,0,0.45)" : "transparent"; ctx.shadowBlur = on ? 14 * k : 0; ctx.shadowOffsetY = on ? 3 * k : 0; }
   // accorcia un testo con … finché sta nella larghezza
   function taglia(ctx, t, max) {
     t = String(t || "");
@@ -125,7 +128,7 @@ const Grafica = (() => {
     if (fotogramma) {
       const r = Math.max(W / (fotogramma.videoWidth || fotogramma.width), H / (fotogramma.videoHeight || fotogramma.height));
       const fw = (fotogramma.videoWidth || fotogramma.width) * r, fh = (fotogramma.videoHeight || fotogramma.height) * r;
-      ctx.filter = "blur(14px) brightness(0.55) saturate(0.8)";
+      ctx.filter = `blur(${14 * scala(ctx)}px) brightness(0.55) saturate(0.8)`;
       ctx.drawImage(fotogramma, (W - fw) / 2 - 20, (H - fh) / 2 - 20, fw + 40, fh + 40);
       ctx.filter = "none";
     }

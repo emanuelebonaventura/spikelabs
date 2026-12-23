@@ -12,7 +12,8 @@ const M = {
   scelte: new Set(),    // path delle partite scelte
   dati: {},             // path → risposta di /api/montaggio
   azioni: [],           // azioni delle partite scelte, già arricchite
-  clip: [], sel: new Set(), i: -1, riproduce: false, job: null, videoOra: null,
+  clip: [], sel: new Set(), i: -1, job: null,       // i = spezzone nel lettore (-1 = nessuno o cartello)
+  tolti: new Set(),     // chiavi degli spezzoni tolti a mano: restano tolti quando cambiano filtri e tagli
 };
 const video = $("#video");
 
@@ -64,7 +65,7 @@ function suaPartita(p) { return p.casa === F.squadra || p.ospite === F.squadra; 
 function elencoPartite() {
   // contano i file scelti con video in cui gioca la squadra (gli "avversari" sono i suoi avversari)
   const lista = M.partite.filter(suaPartita);
-  const senzaVideo = M.files.filter((f) => M.fsel.has(f.path) && !conVideo(f)).length;
+  const senzaVideo = M.files.filter((f) => M.fsel.has(f.path) && !f.con_tempo).length;   // video non disponibili: avvisoVideo()
   const fuori = M.partite.length - lista.length;
   M.scelte = new Set(lista.map((p) => p.path));
   $("#n-partite").textContent = `(${lista.length})`;
@@ -75,7 +76,7 @@ function elencoPartite() {
       <span class="ps" data-p="${esc(p.path)}"></span></label>`).join("") ||
     `<div class="empty">Nessun file selezionato con video e timecode${fuori ? " per questa squadra" : ""}.</div>`;
   const note = [];
-  if (senzaVideo) note.push(`${senzaVideo === 1 ? "1 file selezionato è" : senzaVideo + " file selezionati sono"} senza video o timecode`);
+  if (senzaVideo) note.push(`${senzaVideo === 1 ? "1 file selezionato è" : senzaVideo + " file selezionati sono"} senza timecode`);
   if (fuori) note.push(`${fuori === 1 ? "1 file non contiene" : fuori + " file non contengono"} ${esc(F.squadra)}`);
   const nd = FileStagione.doppi(lista, M.scelte);
   $("#p-nota").innerHTML = (note.length ? note.join(" · ") + "." : "") +
@@ -131,7 +132,30 @@ async function carica() {
   chipSetPartite();
   chips();
   calcola();
+  avvisoVideo();
 }
+/* Video che non si possono montare (file spostato, eliminato o da convertire), controllati sul disco in questo momento:
+ * l'elenco dei file è quello letto all'apertura della pagina. */
+const videoMancanti = async (paths) => (paths.length ? (await api("/api/montaggio/video", { paths })).mancanti : []);
+function righeMancanti(L) {
+  return L.map((x) => {
+    const f = M.files.find((y) => y.path === x.path);
+    const chi = f ? `${f.data || ""} ${f.casa} – ${f.ospite}`.trim() : x.file;
+    const perche = x.da_convertire ? "Video da convertire in MP4" : x.video ? "Video non trovato" : "Video non collegato";
+    return `<div class="vm"><b>${esc(chi)}</b><div>${esc(x.file)}</div><div>${perche}${x.video ? `: ${esc(x.video)}` : ""}</div></div>`;
+  }).join("");
+}
+/* avviso sotto l'elenco delle partite, già all'apertura del montaggio (anche per i file esclusi perché senza video) */
+async function avvisoVideo() {
+  const paths = M.files.filter((f) => M.fsel.has(f.path) && f.con_tempo && suaPartita(f) && (M.scelte.has(f.path) || !conVideo(f))).map((f) => f.path);
+  const giro = avvisoVideo.giro = (avvisoVideo.giro || 0) + 1;
+  let L = [];
+  try { L = await videoMancanti(paths); } catch { /* server non raggiungibile: lo dice l'esportazione */ }
+  if (giro !== avvisoVideo.giro) return;
+  $("#p-video").classList.toggle("hidden", !L.length);
+  $("#p-video").innerHTML = L.length ? righeMancanti(L) : "";
+}
+const erroreVideo = (L) => scelta("Esportazione non possibile", `${L.length === 1 ? "Il video di una partita non è disponibile" : `I video di ${L.length} partite non sono disponibili`} su questo PC. Ripristinare il file nel percorso indicato o nella cartella della partita, oppure escludere la partita dal montaggio.${righeMancanti(L)}`, [], "Chiudi");
 /* azioni dei file in M.scelte (lette dal server una volta) in M.azioni, con i tocchi di ogni scambio */
 async function caricaAzioni() {
   const paths = [...M.scelte];
@@ -432,10 +456,9 @@ function calcola() {
     M.B[c.b].n++;
   }
   disegnaBlocchi();
-  M.sel = new Set(M.clip.map((_, i) => i));
-  M.i = -1;
+  M.sel = new Set(M.clip.map((_, i) => i).filter((i) => !M.tolti.has(chiaveClip(M.clip[i]))));
   opzioniDinamiche();
-  disegna(); mostraTempoEvento(); disegnaSopra();
+  disegna();                       // il lettore resta sullo spezzone corrente, se c'è ancora
   aggiornaBarra();
   if (!$("#scheda-grafica").classList.contains("hidden")) anteprimaCartello();
 }
@@ -538,7 +561,7 @@ const perdere = () => Salvati.conferma("Modifiche non salvate", "Il montaggio ap
 async function menu() {
   if (sporca() && !(await perdere())) return;
   CUR.id = null; CUR.base = null;
-  video.pause(); M.riproduce = false;
+  lettore.azzera();
   $("#lavoro").classList.add("hidden"); $("#menu").classList.remove("hidden");
   $("#titolo").textContent = "";
   $("#sv-stagione").textContent = M.stagione || "—";
@@ -583,6 +606,7 @@ function resetRicerca() {
   F.regole = { regole: [], modo: "e" };
   Object.assign(F, { da: "colpo", a: "colpo", pre: MODI.colpo.pre, post: MODI.colpo.post, ordine: "crono" });
   M.B = [{ nome: "", cfg: null }]; M.bAtt = 0; M.unione = "seq";
+  M.tolti = new Set();
 }
 function campiRicerca() {
   $("#f-squadra").value = F.squadra;
@@ -735,11 +759,12 @@ $("#sv-ruoli").onclick = async () => {
     <h3 class="ru-h">Partite</h3><p class="small">Clic su un set per escluderlo da quella partita (barrato = escluso). Vale per tutti i video e anche nella schermata del montaggio.</p><div id="ru-partite" class="ru-partite"></div>
     <h3 class="ru-h">Montaggi di ogni ruolo</h3><div id="ru-ruoli"></div>
     <h3 class="ru-h">Giocatori</h3><div id="ru-gioc" class="ru-gioc"></div>
-    <div class="ru-riga"><label class="small grow">Cartella di destinazione <input type="text" id="ru-cart" readonly placeholder="Nessuna cartella selezionata"></label><button id="ru-scegli">Scegli…</button></div>
+    <div class="ru-riga"><label class="small grow">Cartella di destinazione <input type="text" id="ru-cart" readonly placeholder="Nessuna cartella selezionata"></label><button id="ru-scegli">Scegli…</button><label class="small" title="720p = file più leggero, 1080p = qualità migliore">Risoluzione <select id="ru-altezza"></select></label></div>
     <div id="ru-esito" class="small"></div>
     <div class="row-actions"><div class="grow"></div><button id="ru-chiudi">Chiudi</button><button id="ru-salva">Salva impostazioni</button><button class="primary" id="ru-via">Crea i montaggi</button></div>`);
   $("#dlg-card").style.maxWidth = "min(980px, calc(100vw - 24px))";
   $("#ru-cart").value = R.cartella || "";
+  menuRisoluzione($("#ru-altezza"));
   const esito = (html) => { const el = $("#ru-esito"); if (el) el.innerHTML = html; };   // la finestra può essere chiusa
   const ruoloDi = (g) => R.ruoli[g.k] || g.ruoloFile;
   const daFare = (g) => (R.montaggi[ruoloDi(g)] || []).map((id) => montaggi.find((v) => v.id === id)).filter(Boolean);
@@ -824,9 +849,14 @@ $("#sv-ruoli").onclick = async () => {
       for (const v of daFare(g)) lista.push({ g, v });
     }
     if (!lista.length) return toast("Nessun video da creare: assegnare i montaggi ai ruoli e spuntare i giocatori", true);
+    try {
+      const manca = await videoMancanti([...M.scelte]);
+      if (manca.length) { esito(`<div class="fs-doppi">Creazione non avviata, video non disponibili su questo PC:</div>${righeMancanti(manca)}`); return toast("Creazione non avviata: video non disponibili", true); }
+    } catch { /* controllo non eseguito: gli errori compaiono alla fine, per ogni video */ }
     if (!(await salvaR())) return;
     inCorso = true;
-    ["ru-via", "ru-salva", "ru-sq", "ru-scegli"].forEach((id) => $("#" + id).disabled = true);
+    lettore.azzera();
+    ["ru-via", "ru-salva", "ru-sq", "ru-scegli", "ru-altezza"].forEach((id) => $("#" + id).disabled = true);
     const fatti = [], vuoti = [], errori = [];
     const sel = [...M.scelte];
     try {
@@ -849,8 +879,7 @@ $("#sv-ruoli").onclick = async () => {
       }
     } finally {
       inCorso = false;
-      video.pause(); M.riproduce = false;
-      ["ru-via", "ru-salva", "ru-sq", "ru-scegli"].forEach((id) => { const el = $("#" + id); if (el) el.disabled = false; });
+      ["ru-via", "ru-salva", "ru-sq", "ru-scegli", "ru-altezza"].forEach((id) => { const el = $("#" + id); if (el) el.disabled = false; });
     }
     esito(`<b>${fatti.length} video creati</b> in ${esc(R.cartella)}` +
       (vuoti.length ? `<div>Senza azioni, non creati: ${esc(vuoti.join(", "))}</div>` : "") +
@@ -906,9 +935,17 @@ function disegna() {
   });
   $$("#elenco input").forEach((el) => el.onchange = () => {
     const i = Number(el.dataset.c);
-    el.checked ? M.sel.add(i) : M.sel.delete(i);
-    disegna();
+    spunta([i], el.checked);
   });
+  lettore.aggiorna(pezziMontaggio());
+}
+const chiaveClip = (c) => `${c.a.path}|${c.a.riga}|${c.b}`;
+function spunta(indici, si) {
+  for (const i of indici) {
+    si ? M.sel.add(i) : M.sel.delete(i);
+    si ? M.tolti.delete(chiaveClip(M.clip[i])) : M.tolti.add(chiaveClip(M.clip[i]));
+  }
+  disegna();
 }
 function fmtT(t) { const m = Math.floor(t / 60), s = Math.floor(t % 60); return `${m}:${String(s).padStart(2, "0")}`; }
 function motivoVuoto() {
@@ -920,96 +957,170 @@ function motivoVuoto() {
 }
 
 // ------------------------------------------------------------------ anteprima del montaggio
-function vai(i, riproduci = false) {
-  const c = M.clip[i];
-  if (!c) return;
-  const d = M.dati[c.a.path];
-  if (!d || !d.video_url) { toast("Video della partita non disponibile su questo PC", true); return; }
-  // con il video già in corsa (clic su una riga, ◀ ▶) si continua a riprodurre dal nuovo spezzone
-  riproduci = riproduci || (!video.paused && !G.inCartello);
-  M.i = i; M.riproduce = riproduci; M.dentro = false;
-  const cambia = M.videoOra !== c.a.path;
-  if (cambia) {
-    M.videoOra = c.a.path;
-    video.src = d.video_url;
-    video.addEventListener("loadedmetadata", () => { video.currentTime = c.inizio; if (riproduci) video.play().catch(() => {}); }, { once: true });
-  } else {
-    video.currentTime = c.inizio;
-    if (riproduci) video.play().catch(() => {});
-  }
-  const [pos, tot] = posizione(i);
-  $("#v-stato").textContent = `spezzone ${pos} di ${tot} · ${etichetta(c.a, true)}`;
-  disegna(); mostraTempoEvento(); disegnaSopra(); avanzamento();
-  // la riga in corso resta visibile nell'elenco, e sul video compare il numero dello spezzone che inizia
-  const riga = $(`#elenco .riga[data-i="${i}"]`);
-  if (riga) riga.scrollIntoView({ block: "nearest" });
-  const el = $("#v-cambio");
-  el.textContent = `${pos} / ${tot}`;
-  el.classList.remove("hidden"); el.style.animation = "none"; void el.offsetWidth; el.style.animation = "";
+/* Il video lo muove solo `lettore` (lettore.js); qui la sequenza dei pezzi, la barra e i comandi. */
+const lettore = new LettoreMontaggio(video, { onStato: () => statoLettore(), onTempo: () => tempoLettore(), onErrore: (m) => toast(m, true) });
+/* la sequenza com'è nell'esportazione: cartello iniziale, cartello di ogni blocco, spezzoni. Gli spezzoni non spuntati
+ * ci sono (si possono guardare) ma fuori dal montaggio */
+function pezziMontaggio() {
+  const P = [], durata = Math.max(1, G.cfg.durata || 4), blocchi = cartelliBlocchi();
+  let prima = null;
+  M.clip.forEach((c, i) => {
+    const url = (M.dati[c.a.path] || {}).video_url || "", dentro = M.sel.has(i);
+    if (dentro) {
+      const cart = (b) => P.push({ tipo: "cartello", chiave: `cartello ${b}`, b, url, fondo: c.inizio + 1, durata, dentro: true });
+      if (!prima && G.cfg.cartello) cart(null);
+      if (blocchi && (!prima || prima.b !== c.b)) cart(c.b);
+      prima = c;
+    }
+    P.push({ tipo: "clip", chiave: chiaveClip(c), i, url, inizio: c.inizio, fine: c.fine, durata: c.fine - c.inizio, dentro });
+  });
+  return P;
 }
+const pezzoDi = (i) => lettore.pezzi.findIndex((p) => p.i === i);
+/* clic su una riga: se il video era in corsa continua da lì, se era fermo resta fermo */
+function vai(i) { lettore.vai(pezzoDi(i)); }
 /* posizione dello spezzone i fra quelli spuntati (1…n); uno non spuntato conta come se lo fosse */
 function posizione(i) {
   const sel = M.clip.map((_, k) => k).filter((k) => M.sel.has(k) || k === i);
   return [sel.indexOf(i) + 1, M.sel.size + (M.sel.has(i) ? 0 : 1)];
 }
-/* barra sotto il video: quanto dello spezzone corrente è passato, e quanti secondi mancano al successivo */
-function avanzamento() {
-  const c = M.clip[M.i], bar = $("#v-pezzo-bar"), resta = $("#v-resta");
-  if (!c || M.videoOra !== c.a.path || G.inCartello) { bar.style.width = "0"; resta.textContent = ""; $("#v-pezzo").classList.remove("fine"); return; }
-  const t = video.currentTime, dur = Math.max(0.1, c.fine - c.inizio);
-  const f = Math.min(1, Math.max(0, (t - c.inizio) / dur));
-  bar.style.width = `${(f * 100).toFixed(1)}%`;
-  const r = c.fine - t;
-  const dentro = t >= c.inizio - 0.5 && t < c.fine;
-  resta.textContent = !dentro ? "fuori dallo spezzone" : `${Math.ceil(r)} s alla fine`;
-  $("#v-pezzo").classList.toggle("fine", dentro && r <= 3);
+const testo = (el, t) => { if (el.textContent !== t) el.textContent = t; };
+/* cambiato qualcosa: pezzo, riproduzione o pausa, partita intera, sequenza */
+function statoLettore() {
+  const L = lettore, p = L.pezzo, partita = L.modo === "partita";
+  const c = p && p.tipo === "clip" ? M.clip[p.i] : null;
+  M.i = c ? p.i : -1;
+  testo($("#b-play"), L.corsa ? "⏸ Pausa" : L.pezzo && !L.finito ? "▶ Riprendi" : "▶ Riproduci il montaggio");
+  testo($("#b-partita"), partita ? "↩ Torna allo spezzone" : "Partita intera");
+  $("#b-partita").disabled = !p; $("#b-partita").classList.toggle("on", partita);
+  $("#b-inizio").disabled = $("#b-prev").disabled = $("#b-next").disabled = !M.sel.size;
+  $("#video-box").classList.toggle("partita", partita);
+  let st = "—";
+  if (L.errore) st = L.errore;
+  else if (L.finito) st = "fine del montaggio";
+  else if (p && p.tipo === "cartello") st = p.b == null ? "cartello iniziale" : `cartello del blocco ${p.b + 1} · ${nomeDi(p.b)}`;
+  else if (c) { const [n, tot] = posizione(p.i); st = `${partita ? "partita intera · dallo " : ""}spezzone ${n} di ${tot} · ${etichetta(c.a, true)}`; }
+  testo($("#v-stato"), st); $("#v-stato").classList.toggle("err", !!L.errore);
+  if (p !== statoLettore.p && (p && p.chiave) !== (statoLettore.p && statoLettore.p.chiave)) pezzoCambiato(c, p);
+  statoLettore.p = p;
+  segnaRiga();
+  if (L.pronto || !p || partita) disegnaSopra();         // prima dell'arrivo resta la grafica di prima, insieme alla sua immagine
+  mostraTempoEvento(); disegnaBarra(); tempoLettore();
 }
-/* Passaggio automatico: con il video in corsa, comunque sia partito (Riproduci il montaggio, play dei controlli o
- * barra spaziatrice, clic su una riga, ◀ ▶), quando il tempo supera la fine dello spezzone corrente si va al
- * successivo spuntato. Vale se il video è arrivato alla fine scorrendo dall'interno dello spezzone (`M.dentro`):
- * se lo si porta a mano fuori dallo spezzone scorre libero. */
-video.addEventListener("timeupdate", () => {
-  avanzamento();
-  if (M.i < 0 || video.paused || video.seeking || G.inCartello) return;
-  const c = M.clip[M.i];
-  if (!c || M.videoOra !== c.a.path) return;
-  const t = video.currentTime;
-  if (t >= c.inizio - 0.5 && t < c.fine) { M.dentro = true; return; }
-  const passato = M.dentro && t >= c.fine && t < c.fine + 2;
-  M.dentro = false;
-  if (!passato) return;
-  const dopo = M.clip.findIndex((_, i) => i > M.i && M.sel.has(i));
-  if (dopo < 0) { video.pause(); M.riproduce = false; $("#v-stato").textContent = "fine del montaggio"; return; }
-  const nx = M.clip[dopo];
-  if (cartelliBlocchi() && nx.b !== c.b) return suCartello(nx, nx.b, () => vai(dopo, true));
-  vai(dopo, true);
-});
-video.addEventListener("seeking", () => { if (!video.paused) M.dentro = false; });
-/* Cartello fermo per i suoi secondi sopra il video, poi `poi`. b = null il cartello iniziale, se no quello del blocco b. */
-async function suCartello(c, b, poi) {
-  video.pause(); M.riproduce = false;
-  clearTimeout(G.timer);
-  await fotogramma(c);
-  G.inCartello = true;
-  avanzamento();
-  disegnaCartello($("#ov"), video, b == null ? null : clipDelBlocco(b), b);
-  $("#v-stato").textContent = b == null ? "cartello iniziale" : `cartello del blocco ${b + 1} · ${nomeDi(b)}`;
-  G.timer = setTimeout(() => { G.inCartello = false; poi(); }, (G.cfg.durata || 4) * 1000);
+/* spezzone nuovo: il numero compare sul video e l'elenco scorre fino alla sua riga */
+function pezzoCambiato(c, p) {
+  const el = $("#v-cambio");
+  el.classList.toggle("hidden", !c);
+  if (!c) return;
+  el.textContent = posizione(p.i).join(" / ");
+  el.style.animation = "none"; void el.offsetWidth; el.style.animation = "";
+  const riga = $(`#elenco .riga[data-i="${p.i}"]`);
+  if (riga) riga.scrollIntoView({ block: "nearest" });
 }
-/* il montaggio parte dal cartello (se acceso), poi quello del primo blocco, poi il primo spezzone */
-$("#b-play").onclick = async () => {
-  const primo = M.clip.findIndex((_, i) => M.sel.has(i));
-  if (primo < 0) return toast("Nessuno spezzone da riprodurre", true);
-  clearTimeout(G.timer);
-  const c = M.clip[primo];
-  const blocco = () => (cartelliBlocchi() ? suCartello(c, c.b, () => vai(primo, true)) : vai(primo, true));
-  if (!G.cfg.cartello) return blocco();
-  suCartello(c, null, blocco);
-};
-$("#b-prev").onclick = () => { const p = [...M.sel].sort((a, b) => a - b).filter((i) => i < M.i).pop(); if (p !== undefined) vai(p); };
-$("#b-next").onclick = () => { const p = [...M.sel].sort((a, b) => a - b).find((i) => i > M.i); if (p !== undefined) vai(p); };
-$("#b-tutti").onclick = () => { M.sel = new Set(M.clip.map((_, i) => i)); disegna(); };
-$("#b-nessuno").onclick = () => { M.sel = new Set(); disegna(); };
+function segnaRiga() {
+  $$("#elenco .riga.cur").forEach((el) => { if (Number(el.dataset.i) !== M.i) el.classList.remove("cur"); });
+  const r = M.i >= 0 && $(`#elenco .riga[data-i="${M.i}"]`);
+  if (r) r.classList.add("cur");
+}
+/* a ogni fotogramma: punto sulla barra, tempo passato e secondi alla fine dello spezzone */
+function tempoLettore() {
+  const L = lettore, partita = L.modo === "partita";
+  const t = partita ? (L.meta ? L.meta.t : video.currentTime) : L.tempo(), tot = partita ? video.duration || 0 : L.totale;
+  const f = tot ? Math.min(1, t / tot) : 0;
+  $("#v-fatto").style.width = $("#v-punto").style.left = `${(f * 100).toFixed(2)}%`;
+  $("#v-punto").classList.toggle("hidden", !L.pezzo);
+  testo($("#v-tempo"), `${fmtT(t)} / ${fmtT(tot)}`);
+  const p = L.pezzo, resta = p && !partita && !L.finito && p.tipo === "clip" ? Math.ceil(p.durata - L.nelPezzo()) : 0;
+  testo($("#v-resta"), resta > 0 ? `${resta} s alla fine` : "");
+  const ln = $("#v-linea");
+  ln.setAttribute("aria-valuemax", Math.round(tot)); ln.setAttribute("aria-valuenow", Math.round(t)); ln.setAttribute("aria-valuetext", $("#v-tempo").textContent);
+}
+/* La barra: una tacca per spezzone, larga quanto dura, con uno stacco più largo al cambio di partita; in partita intera
+ * il video completo con segnati i suoi spezzoni. */
+function disegnaBarra() {
+  const ln = $("#v-linea"), cv = $("#v-tacche"), W = ln.clientWidth, H = ln.clientHeight, dpr = window.devicePixelRatio || 1;
+  if (!W) return;
+  if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
+  const ctx = cv.getContext("2d"), css = getComputedStyle(document.documentElement), col = (n) => css.getPropertyValue(n).trim();
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, W, H);
+  const L = lettore, tacca = (x, w, c) => { ctx.fillStyle = c; ctx.fillRect(x, 0, Math.max(1, w), H); };
+  if (L.modo === "partita") {
+    const d = video.duration || 0;
+    tacca(0, W, col("--card-2"));
+    if (d) L.pezzi.forEach((p, k) => { if (p.tipo === "clip" && p.url === L.pezzo.url && (p.dentro || k === L.k)) tacca(p.inizio / d * W, p.durata / d * W, col(k === L.k ? "--accent" : "--sel-forte")); });
+    return;
+  }
+  if (!L.totale) return tacca(0, W, col("--card-2"));
+  const px = W / L.totale, stretto = L.pezzi.filter((p) => p.dentro).length * 4 > W;
+  let url = null;
+  L.pezzi.forEach((p, k) => {
+    if (!p.dentro) return;
+    const x = L.inizi[k] * px, g = url !== null && url !== p.url ? 3 : stretto || !k ? 0 : 1;
+    url = p.url;
+    tacca(x + g, p.durata * px - g, col(k === L.k ? "--sel-bordo" : p.tipo === "cartello" ? "--ter-cont" : "--sec-cont"));
+  });
+}
+{
+  const ln = $("#v-linea"), tip = $("#v-tip");
+  const tDi = (e) => { const r = ln.getBoundingClientRect(); return Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * (lettore.modo === "partita" ? video.duration || 0 : lettore.totale); };
+  const mostraTip = (e) => {
+    const t = tDi(e), L = lettore;
+    let s = fmtT(t);
+    if (L.modo !== "partita") {
+      const k = L.pezzi.findIndex((p, j) => p.dentro && t < L.inizi[j] + p.durata), p = L.pezzi[k];
+      if (p) s += p.tipo === "cartello" ? ` · cartello${p.b == null ? " iniziale" : ` · ${nomeDi(p.b)}`}` : ` · ${posizione(p.i)[0]} · ${etichetta(M.clip[p.i].a, true)}`;
+    }
+    tip.textContent = s; tip.classList.toggle("hidden", !lettore.pezzi.length);
+    const r = ln.getBoundingClientRect(), w = tip.offsetWidth;
+    tip.style.left = `${Math.max(0, Math.min(r.width - w, e.clientX - r.left - w / 2))}px`;
+  };
+  let tiene = false, ultimo = 0;
+  ln.onpointerdown = (e) => { if (e.button) return; e.preventDefault(); tiene = true; ln.setPointerCapture(e.pointerId); ultimo = performance.now(); lettore.cerca(tDi(e)); };
+  // trascinando: un salto ogni 120 ms, poi quello esatto al rilascio
+  ln.onpointermove = (e) => { mostraTip(e); if (tiene && performance.now() - ultimo > 120) { ultimo = performance.now(); lettore.cerca(tDi(e)); } };
+  ln.onpointerup = (e) => { if (tiene) { tiene = false; lettore.cerca(tDi(e)); } };
+  ln.onpointercancel = () => { tiene = false; };
+  ln.onpointerleave = () => tip.classList.add("hidden");
+  new ResizeObserver(() => disegnaBarra()).observe(ln);
+
+  const parti = (ok) => { if (!ok) toast("Nessuno spezzone da riprodurre", true); };
+  const comandi = {
+    "b-play": () => parti(lettore.alterna()), "b-inizio": () => parti(lettore.daCapo()),
+    "b-prev": () => lettore.precedente(), "b-next": () => lettore.prossimo(),
+    "b-partita": () => (lettore.modo === "partita" ? lettore.ricomincia() : lettore.partita()),
+    "b-schermo": () => { document.fullscreenElement ? document.exitFullscreen() : $("#video-box").requestFullscreen().catch(() => {}); },
+  };
+  for (const [id, fn] of Object.entries(comandi)) {
+    $("#" + id).onclick = fn;
+    $("#" + id).onmousedown = (e) => e.preventDefault();      // il fuoco resta alla pagina: lo spazio è sempre play / pausa
+  }
+  video.onclick = comandi["b-play"];
+  video.ondblclick = comandi["b-schermo"];
+  document.addEventListener("fullscreenchange", () => { $("#b-schermo").title = document.fullscreenElement ? "Esci da schermo intero (Esc)" : "Schermo intero (F)"; });
+
+  // volume (l'MP4 esportato è senza audio)
+  const vol = store.get("mont.volume", { v: 1, muto: false });
+  const metti = () => { video.volume = vol.v; video.muted = vol.muto; $("#v-volume").value = vol.muto ? 0 : vol.v; testo($("#b-muto"), vol.muto || !vol.v ? "🔇" : "🔊"); };
+  $("#b-muto").onclick = () => { vol.muto = !vol.muto; if (!vol.muto && !vol.v) vol.v = 1; metti(); store.set("mont.volume", vol); };
+  $("#b-muto").onmousedown = (e) => e.preventDefault();
+  $("#v-volume").oninput = (e) => { vol.v = Number(e.target.value); vol.muto = !vol.v; metti(); store.set("mont.volume", vol); };
+  metti();
+
+  // spazio = play / pausa, ← → = spezzone (5 s in partita intera), F = schermo intero
+  document.addEventListener("keydown", (e) => {
+    if (e.defaultPrevented || e.ctrlKey || e.altKey || e.metaKey || $("#lavoro").classList.contains("hidden")) return;
+    if (e.target.closest("input:not([type=checkbox]), select, textarea, button, [contenteditable]") || $$(".modal").some((m) => !m.classList.contains("hidden"))) return;
+    const partita = lettore.modo === "partita", salta = (s) => lettore.cerca((lettore.meta ? lettore.meta.t : video.currentTime) + s);
+    const fn = { " ": comandi["b-play"], ArrowLeft: partita ? () => salta(-5) : comandi["b-prev"], ArrowRight: partita ? () => salta(5) : comandi["b-next"],
+      f: comandi["b-schermo"], F: comandi["b-schermo"] }[e.key];
+    if (!fn) return;
+    e.preventDefault();
+    if (e.repeat && !(partita && e.key.startsWith("Arrow"))) return;
+    fn();
+  });
+}
+$("#b-tutti").onclick = () => spunta(M.clip.map((_, i) => i), true);
+$("#b-nessuno").onclick = () => spunta(M.clip.map((_, i) => i), false);
 $("#btn-help").onclick = () => $("#help").classList.toggle("hidden");
 
 // ------------------------------------------------------------------ correggere i tempi
@@ -1021,7 +1132,8 @@ function clipOra() { return M.clip[M.i]; }
 function mostraTempoEvento() {
   const c = clipOra();
   $("#t-ev").textContent = c ? fmtT(c.a.t) : "—";
-  ["t-meno", "t-piu", "t-qui"].forEach((id) => $("#" + id).disabled = !c);
+  ["t-meno", "t-piu"].forEach((id) => $("#" + id).disabled = !c);
+  $("#t-qui").disabled = !c || !lettore.pronto;           // solo con il video arrivato nel punto chiesto
   $("#t-tutti").disabled = !c;
 }
 async function cambiaTempo(nuovo) {
@@ -1058,19 +1170,19 @@ function rimappa(vecchio, nuovo) {
   const p = M.partite.find((x) => x.path === vecchio);
   if (p) p.path = nuovo;
   for (const a of M.dati[nuovo].azioni) a.path = nuovo;
-  if (M.videoOra === vecchio) M.videoOra = nuovo;
+  const k = (x) => (x.startsWith(vecchio + "|") ? nuovo + x.slice(vecchio.length) : x);
+  M.tolti = new Set([...M.tolti].map(k));
+  lettore.rinomina(k);
 }
 function aggiornaAzione(a, t) {
   if (a.t_azione === a.t) a.t_azione = t;
   if (a.t_fine === a.t) a.t_fine = t;
   a.t = t;
-  const c = M.clip.find((x) => x.a === a);
-  if (c) Object.assign(c, tempi(a));
-
-  disegna(); mostraTempoEvento();
-  if (c && R0()) video.currentTime = c.inizio;
+  // tutti gli spezzoni dello scambio: i tagli "tocco precedente", "fine azione"… dipendono anche dagli altri tocchi
+  for (const c of M.clip) if (c.a === a || (a._sc && c.a._sc === a._sc)) Object.assign(c, conCfg(cfgDi(c.b), () => tempi(c.a)));
+  disegna();
+  if (clipOra() && clipOra().a === a) lettore.ricomincia();       // si rivede lo spezzone con il timecode nuovo
 }
-function R0() { return M.i >= 0 && M.clip[M.i] && M.videoOra === M.clip[M.i].a.path; }
 $("#t-meno").onclick = () => { const c = clipOra(); if (c) cambiaTempo(c.a.t - 1); };
 $("#t-piu").onclick = () => { const c = clipOra(); if (c) cambiaTempo(c.a.t + 1); };
 $("#t-qui").onclick = () => cambiaTempo(Math.floor(video.currentTime));
@@ -1091,6 +1203,7 @@ $("#t-tutti").onclick = async () => {
     }
     rimappa(vecchio, r.salvato);
     calcola();
+    if (clipOra() && clipOra().a.path === r.salvato) lettore.ricomincia();
     const pr = testoPropagato(r.propagato);
     toast(`Spostati ${r.righe} timecode di ${dt > 0 ? "+" : ""}${dt} s in ${nomeFile(r.salvato)}${pr.testo}`, pr.errore);
   } catch (e) { if (!(await rileggi(e, c.a.path))) toast("Operazione non riuscita: " + e.message, true); }
@@ -1113,6 +1226,11 @@ function nomeEsportazione(clip) {
 $("#b-esporta").onclick = async () => {
   const clip = M.clip.filter((_, i) => M.sel.has(i));
   if (!clip.length) return toast("Nessuno spezzone selezionato", true);
+  try {
+    const manca = await videoMancanti([...new Set(clip.map((c) => c.a.path))]);
+    avvisoVideo();
+    if (manca.length) return void erroreVideo(manca);
+  } catch { /* controllo non eseguito: l'esportazione parte e un eventuale errore del server si vede nella finestra */ }
   const nome = `${nomeEsportazione(clip)}.mp4`.replace(/[\\/:*?"<>|]/g, "-");
   const { path: out } = await api("/api/scegli", { tipo: "salva-video", iniziale: nome });
   if (!out) return;
@@ -1124,22 +1242,42 @@ $("#b-esporta").onclick = async () => {
     $("#prog").classList.remove("hidden");
     $("#prog-msg").textContent = `montaggio di ${r.spezzoni} spezzoni da ${r.video} video…`;
     poll(r.chiave, nomeFile(out));
-  } catch (e) { toast(e.message, true); }
+  } catch (e) {
+    $("#prog").classList.add("hidden");
+    scelta("Esportazione non riuscita", esc(e.message), [], "Chiudi");
+  }
 };
+/* Risoluzione dei video esportati (720 o 1080), ricordata con la grafica: menu accanto a Esporta e in Montaggi per ruolo. */
+const altezzaVideo = () => (Number(G.cfg.altezza) === 1080 ? 1080 : 720);
+const RISOLUZIONI = `<option value="720">720p</option><option value="1080">1080p</option>`;
+function menuRisoluzione(el) {
+  el.innerHTML = RISOLUZIONI; el.value = altezzaVideo();
+  el.onchange = () => { G.cfg.altezza = Number(el.value); $("#x-altezza").value = el.value; salvaGrafica(); };
+}
 /* Grafica degli spezzoni (stesso disegno dell'anteprima, come PNG) e avvio dell'esportazione sul server.
  * Usa lo stato della pagina (blocchi, nome del montaggio, squadra, giocatori) per cartelli e didascalie. */
 async function esportaClip(clip, out) {
+  const sfondo = document.createElement("video");          // sfondo dei cartelli: mai il video dell'anteprima
+  sfondo.muted = true; sfondo.preload = "auto";
+  try { return await api("/api/montaggio/esporta", await datiEsportazione(clip, out, sfondo)); }
+  finally { sfondo.removeAttribute("src"); sfondo.load(); }
+}
+async function datiEsportazione(clip, out, sfondo) {
   const lista = [];
-  const cv = document.createElement("canvas"); cv.width = 1280; cv.height = 720;
+  // la grafica si disegna in coordinate 1280x720, ingrandite di k alla risoluzione scelta
+  const altezza = altezzaVideo(), k = altezza / 720;
+  const cv = document.createElement("canvas"); cv.width = 1280 * k; cv.height = altezza;
   const striscia = document.createElement("canvas");
   for (const c of clip) {
     const x = { path: c.a.path, inizio: c.inizio, fine: c.fine };
-    const ctx = cv.getContext("2d"); ctx.clearRect(0, 0, 1280, 720);
+    const ctx = cv.getContext("2d"); ctx.setTransform(k, 0, 0, k, 0, 0); ctx.clearRect(0, 0, 1280, 720);
     const b = graficaSpezzone(ctx, 1280, 720, c);
     if (b) {
-      striscia.width = 1280; striscia.height = b.h;
-      striscia.getContext("2d").drawImage(cv, 0, b.y, 1280, b.h, 0, 0, 1280, b.h);
-      Object.assign(x, { png: striscia.toDataURL("image/png"), y: b.y });
+      // y pari: nel video 4:2:0 il colore ha metà delle righe
+      const y = Math.floor(b.y * k / 2) * 2, h = Math.min(altezza, Math.ceil((b.y + b.h) * k)) - y;
+      striscia.width = cv.width; striscia.height = h;
+      striscia.getContext("2d").drawImage(cv, 0, y, cv.width, h, 0, 0, cv.width, h);
+      Object.assign(x, { png: striscia.toDataURL("image/png"), y });
     }
     lista.push(x);
   }
@@ -1147,19 +1285,18 @@ async function esportaClip(clip, out) {
   if (cartelliBlocchi()) {
     for (let i = clip.length - 1; i >= 0; i--) {
       if (i > 0 && clip[i].b === clip[i - 1].b) continue;
-      await fotogramma(clip[i]);
-      disegnaCartello(cv, video, clipDelBlocco(clip[i].b), clip[i].b);
+      await fotogramma(sfondo, clip[i]);
+      disegnaCartello(cv, sfondo, clipDelBlocco(clip[i].b), clip[i].b);
       lista.splice(i, 0, { cartello: cv.toDataURL("image/png"), durata: G.cfg.durata || 4 });
     }
   }
   let cartello = null;
   if (G.cfg.cartello) {
-    await fotogramma(clip[0]);
-    disegnaCartello(cv, video, clip);
+    await fotogramma(sfondo, clip[0]);
+    disegnaCartello(cv, sfondo, clip);
     cartello = { png: cv.toDataURL("image/png"), durata: G.cfg.durata || 4 };
-    disegnaSopra();
   }
-  return api("/api/montaggio/esporta", { out, clip: lista, cartello });
+  return { out, clip: lista, cartello, altezza };
 }
 /* fine di un'esportazione: {stato: "fatto" | "errore", messaggio}; avanza(pct, msg) durante il lavoro */
 function attendiLavoro(chiave, avanza) {
@@ -1198,9 +1335,9 @@ async function poll(chiave, file) {
 /* Impostazioni in montaggi.json (voce "grafica"), disegno in grafica.js. */
 const G = {
   cfg: { logo: "", nome: "SpikeLabs", cartello: true, cartBlocchi: true, durata: 4, titolo: "", etichetta: "Analisi video",
-    ov: true, pos: "alto", tabellone: true, giocatore: true, marchio: true,
+    altezza: 720, ov: true, pos: "alto", tabellone: true, giocatore: true, marchio: true,
     did: true, didBlocco: true, didFase: true, didAttacco: true, didRic: true, didRot: true, didSet: false, didPartita: false },
-  logo: null, timer: null, inCartello: false, salva: null,
+  logo: null, salva: null,
 };
 const PLURALE = { S: "Battute", R: "Ricezioni", E: "Alzate", A: "Attacchi", B: "Muri", D: "Difese", F: "Free ball" };
 const VAL = { "#": "#", "+": "+", "!": "!", "-": "−", "/": "/", "=": "=" };
@@ -1288,30 +1425,42 @@ function infoCartello(clip, b = null) {
 
 function disegnaCartello(canvas, sfondo, clip, b = null) {
   const ctx = canvas.getContext("2d");
-  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  const k = canvas.height / 720;                     // disegno in 1280x720, ingrandito alla misura del canvas
+  ctx.setTransform(k, 0, 0, k, 0, 0); ctx.clearRect(0, 0, 1280, 720);
   const ok = sfondo && sfondo.readyState >= 2 && sfondo.videoWidth;
-  Grafica.cartello(ctx, canvas.width, canvas.height, infoCartello(clip, b), G.cfg, G.logo, ok ? sfondo : null);
+  Grafica.cartello(ctx, 1280, 720, infoCartello(clip, b), G.cfg, G.logo, ok ? sfondo : null);
 }
-// la sovraimpressione dello spezzone in corso, sopra al video
+// la grafica del pezzo in corso sopra al video: sovraimpressione dello spezzone o cartello; niente in partita intera
 function disegnaSopra() {
-  if (G.inCartello) return;
-  const cv = $("#ov"), ctx = cv.getContext("2d");
+  const cv = $("#ov"), ctx = cv.getContext("2d"), p = lettore.pezzo;
   ctx.clearRect(0, 0, cv.width, cv.height);
-  const c = M.clip[M.i];
-  if (c) graficaSpezzone(ctx, cv.width, cv.height, c);
+  if (!p || lettore.modo === "partita") return;
+  if (p.tipo === "cartello") disegnaCartello(cv, lettore.pronto ? video : null, p.b == null ? M.clip.filter((_, i) => M.sel.has(i)) : clipDelBlocco(p.b), p.b);
+  else graficaSpezzone(ctx, cv.width, cv.height, M.clip[p.i]);
 }
 function anteprimaCartello() { disegnaCartello($("#g-anteprima"), video); }
-// porta il video al primo spezzone (fermo) per avere il fotogramma di sfondo del cartello
-async function fotogramma(c) {
-  if (!c) return;
-  const d = M.dati[c.a.path];
-  if (!d || !d.video_url) return;
-  if (M.videoOra !== c.a.path) {
-    M.videoOra = c.a.path; video.src = d.video_url;
-    await new Promise((r) => { video.addEventListener("loadedmetadata", r, { once: true }); setTimeout(r, 4000); });
-  }
-  video.currentTime = c.inizio + 1;
-  await new Promise((r) => { video.addEventListener("seeked", r, { once: true }); setTimeout(r, 3000); });
+// porta il video `v` (dell'esportazione) un secondo dentro lo spezzone, per lo sfondo del cartello
+async function fotogramma(v, c) {
+  const url = (M.dati[c.a.path] || {}).video_url;
+  if (!url) return;
+  const attesa = (ev, ms) => new Promise((r) => { v.addEventListener(ev, r, { once: true }); setTimeout(r, ms); });
+  if (v.dataset.url !== url) { v.dataset.url = url; const m = attesa("loadedmetadata", 4000); v.src = url; await m; }
+  const s = attesa("seeked", 3000);
+  v.currentTime = c.inizio + 1;
+  await s;
+  await attendiDisegnabile(v);
+}
+/* "seeked" arriva anche prima che il fotogramma sia disponibile al canvas (il disegno resta vuoto): attesa, 2 s al massimo */
+async function attendiDisegnabile(v) {
+  for (let i = 0; i < 100 && !disegnabile(v); i++) await new Promise((r) => setTimeout(r, 20));
+}
+/* il fotogramma del video si può disegnare: un pixel di prova esce opaco */
+function disegnabile(v) {
+  if (v.readyState < 2) return false;
+  const c = disegnabile.c = disegnabile.c || Object.assign(document.createElement("canvas"), { width: 1, height: 1 });
+  const x = c.getContext("2d", { willReadFrequently: true });
+  x.clearRect(0, 0, 1, 1); x.drawImage(v, 0, 0, 1, 1);
+  return x.getImageData(0, 0, 1, 1).data[3] === 255;
 }
 
 async function caricaLogo() {
@@ -1324,7 +1473,7 @@ async function caricaLogo() {
   $("#g-logo-box").innerHTML = G.logo ? `<img src="${G.logo.src}" alt="logo">` : `<span class="small">nessun logo</span>`;
   ridisegnaGrafica();
 }
-function ridisegnaGrafica() { disegnaSopra(); anteprimaCartello(); }
+function ridisegnaGrafica() { lettore.aggiorna(pezziMontaggio()); disegnaSopra(); anteprimaCartello(); }      // i cartelli sono pezzi della sequenza
 function campiGrafica() {
   const g = G.cfg;
   $("#g-nome").value = g.nome === "SpikeLabs" ? "" : g.nome;
@@ -1332,6 +1481,7 @@ function campiGrafica() {
   $("#g-ov").checked = g.ov; $("#g-pos").value = g.pos;
   $("#g-tabellone").checked = g.tabellone; $("#g-giocatore").checked = g.giocatore; $("#g-marchio").checked = g.marchio;
   for (const k of DID_K) $("#g-" + k).checked = !!g[k];
+  menuRisoluzione($("#x-altezza"));
 }
 const DID_K = ["did", "didBlocco", "didFase", "didAttacco", "didRic", "didRot", "didSet", "didPartita"];
 function salvaGrafica() {
@@ -1364,9 +1514,13 @@ $$(".schede button").forEach((b) => b.onclick = () => {
   $("#scheda-grafica").classList.toggle("hidden", b.dataset.scheda !== "grafica");
   if (b.dataset.scheda === "grafica") anteprimaCartello();
 });
-video.addEventListener("seeked", () => { if (!$("#scheda-grafica").classList.contains("hidden")) anteprimaCartello(); });
-// se l'utente tocca il video durante il cartello, il cartello sparisce
-video.addEventListener("play", () => { if (G.inCartello) { clearTimeout(G.timer); G.inCartello = false; disegnaSopra(); } });
+video.addEventListener("seeked", async () => {
+  if (!disegnabile(video)) {                              // primo fotogramma di un video appena aperto: il cartello è uscito senza sfondo
+    await attendiDisegnabile(video);
+    if (lettore.pronto && lettore.inCartello) disegnaSopra();
+  }
+  if (!$("#scheda-grafica").classList.contains("hidden")) anteprimaCartello();
+});
 
 disegnaRegole();
 graficaCarica();

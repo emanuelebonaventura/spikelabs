@@ -116,9 +116,25 @@ def azioni(m, nomi):
     return out
 
 
-W, H = 1280, 720
-NORMALIZZA = f"scale={W}:{H}:force_original_aspect_ratio=decrease,pad={W}:{H}:(ow-iw)/2:(oh-ih)/2,setsar=1"
-X264 = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-pix_fmt", "yuv420p", "-r", "25", "-vsync", "cfr"]
+# altezza scelta nella pagina: larghezza, preset e crf di x264. Su tre spezzoni delle partite 1080p (VMAF rispetto
+# all'originale): 720p = 83 a 1,4 Mbit/s; 1080p = 96 a 6,8 Mbit/s, circa il triplo del tempo
+FORMATI = {720: (1280, "veryfast", "22"), 1080: (1920, "fast", "20")}
+
+
+def adatta(w, h):
+    """Filtro ffmpeg che porta un video a w x h con bande nere dove serve (anche per `video.unisci`).
+    dar = proporzioni con cui il video si vede: con i pixel non quadrati (1440x1080 per il 16:9) la misura non basta."""
+    return (f"scale=w='2*round(min({w},{h}*dar)/2)':h='2*round(min({h},{w}/dar)/2)',"
+            f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1")
+
+
+def formato(altezza):
+    """(larghezza, altezza, filtro che porta un video a quella misura, opzioni di x264)."""
+    h = int(altezza or 720)
+    if h not in FORMATI:
+        raise ValueError(f"Risoluzione non prevista: {altezza}")
+    w, preset, crf = FORMATI[h]
+    return w, h, adatta(w, h), ["-c:v", "libx264", "-preset", preset, "-crf", crf, "-pix_fmt", "yuv420p", "-r", "25", "-vsync", "cfr"]
 
 
 def _png(dati, path):
@@ -138,22 +154,20 @@ def _esegui(cmd, cosa):
         raise RuntimeError(f"{cosa}: {r.stderr.strip()[-200:]}")
 
 
-def esporta(ffmpeg, clip, out, cartello=None, aggiorna=None):
+def esporta(ffmpeg, clip, out, cartello=None, aggiorna=None, altezza=720):
     """Taglia gli spezzoni e li attacca. clip: [{sorgente, inizio, fine, png, y}] in secondi.
 
     La grafica la disegna la pagina (stesso tema di SpikeLabs) e arriva già pronta come PNG:
-    - png / y: la sovraimpressione di quello spezzone, una striscia larga 1280 da mettere ad altezza y;
-    - cartello: {png, durata} il cartello iniziale, 1280x720, diventa un pezzo fermo con dissolvenza;
+    - png / y: la sovraimpressione di quello spezzone, una striscia larga quanto il filmato da mettere ad altezza y;
+    - cartello: {png, durata} il cartello iniziale, a tutto schermo, diventa un pezzo fermo con dissolvenza;
     - una voce {cartello: png, durata} dentro clip è un cartello fermo in quel punto (inizio di un blocco).
-    Con la grafica o con più video tutti i pezzi vengono portati a 1280x720, 25 fps, se no il
-    concat non li attacca.
+    Tutti i pezzi vengono portati alla risoluzione scelta (altezza 720 o 1080, vedi FORMATI) e a 25 fps:
+    con misure diverse il concat non li attacca. La grafica arriva già disegnata a quella risoluzione.
     """
+    W, H, norma, x264 = formato(altezza)
     cartella = os.path.dirname(out) or "."
     tmp = os.path.join(cartella, ".spikelabs-montaggio")
     os.makedirs(tmp, exist_ok=True)
-    fermi = [c for c in clip if c.get("cartello")]
-    normalizza = (len({c["sorgente"] for c in clip if not c.get("cartello")}) > 1 or bool(cartello) or bool(fermi)
-                  or any(c.get("png") for c in clip))
     pezzi, file_tmp = [], []
 
     def fermo(png, durata, nome):
@@ -163,7 +177,7 @@ def esporta(ffmpeg, clip, out, cartello=None, aggiorna=None):
         p = os.path.join(tmp, nome + ".mp4")
         _esegui([ffmpeg, "-hide_banner", "-y", "-loop", "1", "-framerate", "25", "-t", f"{dur:.2f}", "-i", img,
                  "-vf", f"scale={W}:{H},setsar=1,fade=t=in:st=0:d=0.4,fade=t=out:st={dur - 0.5:.2f}:d=0.5",
-                 *X264, p], "cartello")
+                 *x264, p], "cartello")
         pezzi.append(p)
 
     try:
@@ -184,10 +198,10 @@ def esporta(ffmpeg, clip, out, cartello=None, aggiorna=None):
                 img = _png(c["png"], os.path.join(tmp, f"{i:04d}.png"))
                 file_tmp.append(img)
                 y = int(c.get("y") or 0)
-                cmd += ["-i", img, "-filter_complex", f"[0:v]{NORMALIZZA}[v];[v][1:v]overlay=0:{y}[o]", "-map", "[o]"]
+                cmd += ["-i", img, "-filter_complex", f"[0:v]{norma}[v];[v][1:v]overlay=0:{y}[o]", "-map", "[o]"]
             else:
-                cmd += ["-map", "0:v:0"] + (["-vf", NORMALIZZA] if normalizza else [])
-            cmd += ["-an", *X264, p]
+                cmd += ["-map", "0:v:0", "-vf", norma]
+            cmd += ["-an", *x264, p]
             _esegui(cmd, f"spezzone {i + 1}")
             if not os.path.exists(p):
                 raise RuntimeError(f"spezzone {i + 1}: file non creato")
@@ -218,9 +232,10 @@ def esporta(ffmpeg, clip, out, cartello=None, aggiorna=None):
 _FILA = threading.Lock()   # un'esportazione alla volta: due insieme hanno fatto cadere il server (29/10)
 
 
-def avvia(jobs, lock, chiave, ffmpeg, clip, out, cartello=None):
+def avvia(jobs, lock, chiave, ffmpeg, clip, out, cartello=None, altezza=720):
     """Fa il montaggio in un thread, aggiornando jobs[chiave] (come le conversioni video).
     Le esportazioni vanno in fila: le altre restano "in coda" finché quella in corso non finisce."""
+    formato(altezza)                                # risoluzione non prevista: errore subito, non a lavoro avviato
     with lock:
         jobs[chiave] = {"tipo": "montaggio", "stato": "in corso", "avanzamento": 0,
                         "messaggio": "in coda: attesa dell'esportazione in corso…" if _FILA.locked() else "avvio…"}
@@ -233,7 +248,7 @@ def avvia(jobs, lock, chiave, ffmpeg, clip, out, cartello=None):
         try:
             with _FILA:
                 agg(0, "avvio…")
-                esporta(ffmpeg, clip, out, cartello, agg)
+                esporta(ffmpeg, clip, out, cartello, agg, altezza)
             with lock:
                 jobs[chiave].update(stato="fatto", avanzamento=100, messaggio=out)
         except Exception as e:                      # noqa: BLE001

@@ -236,6 +236,28 @@ def test_caratteri():
     assert b"Cogn\x81\x8d\x8f\x90\x9d;" in leggi(p), "byte non definiti in cp1252 persi"
 
 
+def test_video_accanto():
+    """Video spostato: si trova con lo stesso nome nella cartella della partita; se manca, il controllo prima
+    dell'esportazione dei montaggi dice quale file e quale percorso."""
+    p = partita()
+    x = dvw_scrivi.leggi(p)
+    scritto = "Z:\\non\\esiste\\gara di prova.mp4"
+    x["video"] = scritto
+    chiama("/api/scout/salva", {"path": p, "partita": x})
+    prima = leggi(p)
+    st, r = chiama("/api/montaggio/video", {"paths": [p, p]})
+    assert st == 200 and r["mancanti"] == [{"path": p, "file": os.path.basename(p), "da_convertire": False, "video": scritto}], r
+    accanto = os.path.join(os.path.dirname(p), "gara di prova.mp4")
+    with open(accanto, "wb") as f:
+        f.write(b"x")
+    assert studio.dvw_video(p) == accanto and studio.dvw_video_scritto(p) == scritto
+    assert studio.info_dvw(p)["video_ok"]
+    _, r = chiama("/api/montaggio/video", {"paths": [p]})
+    assert r["mancanti"][0]["da_convertire"], r                        # trovato, ma non è un video riproducibile
+    assert studio.percorsi.trova_video("Z:\\x\\gara ?i prova.mp4", os.path.dirname(p)) == accanto
+    assert leggi(p) == prima, "la ricerca del video non scrive nel .dvw"
+
+
 def test_host():
     for perc in ("/api/preferenze", "/", "/api/stagioni"):
         assert chiama(perc, host="sito-estraneo.example")[0] == 403, perc
@@ -251,6 +273,7 @@ if __name__ == "__main__":
         n = test_insieme()
         test_versioni()
         test_caratteri()
+        test_video_accanto()
         test_host()
         print(f"OK  salva_e_versioni (conflitti fra pagine, versioni, 45 modifiche insieme con {n} conflitti e nessuna persa, caratteri, Host)")
     finally:

@@ -4,7 +4,7 @@ ffmpeg = quello di `imageio-ffmpeg` (build GPL con `libsrt`, `srt`/`rtmp`/`udp`/
 
 ## `video.py`
 ### Unione (`/video`, `/api/video/info|piano|unisci`)
-Parti identiche e nessuna modifica → concat demuxer `-c copy`; altrimenti filtro `concat` con scale+pad, cadenza uniformata dopo l'unione. Report: durata attesa/vera, scarto in fotogrammi, inizio di ogni parte.
+Parti identiche e nessuna modifica → concat demuxer `-c copy`; altrimenti filtro `concat` con scale+pad secondo le proporzioni con cui il video si vede (`montaggio.adatta`, lo stesso dell'export dei montaggi; test `tests/montaggio_video.py`), cadenza uniformata dopo l'unione. Report: durata attesa/vera, scarto in fotogrammi, inizio di ogni parte.
 
 ### Cattura (`Cattura`, istanza `CATTURA`, `/api/video/cattura`)
 - Sorgenti: DirectShow (`-list_devices`, `-list_options`, `opzioni()` segna `predefinita` 1080p30 MJPEG), `gdigrab` ("Schermo di questo PC"), `__telefono__`. `_ingresso(cfg)` costruisce gli argomenti.

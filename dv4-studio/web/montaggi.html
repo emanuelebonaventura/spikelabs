@@ -103,6 +103,7 @@
     <div class="box">
       <div class="tools-min"><button id="p-cambia" title="Selezione di altri file della stagione">Cambia i file…</button><button id="p-tutte">Tutte</button><button id="p-nessuna">Nessuna</button></div>
       <div class="small p-nota" id="p-nota"></div>
+      <div class="p-video hidden" id="p-video" role="alert"></div>
       <div id="partite" class="partite"></div>
     </div>
 
@@ -170,16 +171,22 @@
   <!-- video e elenco -->
   <section class="center">
     <div class="video-box" id="video-box">
-      <div class="vwrap"><video id="video" preload="auto" controls></video><canvas id="ov" width="1280" height="720"></canvas><div id="v-cambio" class="v-cambio hidden"></div></div>
-      <div class="v-pezzo" id="v-pezzo" title="Avanzamento dello spezzone corrente"><i id="v-pezzo-bar"></i></div>
+      <div class="vwrap"><video id="video" preload="auto" disablepictureinpicture></video><canvas id="ov" width="1280" height="720"></canvas><div id="v-cambio" class="v-cambio hidden"></div></div>
+      <div class="v-linea" id="v-linea" role="slider" aria-label="Posizione nel montaggio" aria-valuemin="0"><canvas id="v-tacche"></canvas><i id="v-fatto"></i><b id="v-punto" class="hidden"></b><span id="v-tip" class="v-tip hidden"></span></div>
       <div class="vbar">
-        <button id="b-play" class="primary">▶ Riproduci il montaggio</button>
-        <button id="b-prev" title="Spezzone precedente">◀</button>
-        <button id="b-next" title="Spezzone successivo">▶</button>
-        <span class="small" id="v-stato">—</span>
+        <button id="b-play" class="primary" title="Riproduzione / pausa (Spazio)">▶ Riproduci il montaggio</button>
+        <button id="b-inizio" title="Dall'inizio del montaggio">⏮</button>
+        <button id="b-prev" title="Spezzone precedente (←)">◀</button>
+        <button id="b-next" title="Spezzone successivo (→)">▶</button>
+        <span class="v-tempo" id="v-tempo">0:00 / 0:00</span>
+        <span class="small v-stato" id="v-stato">—</span>
         <span class="small v-resta" id="v-resta"></span>
         <div class="grow"></div>
         <span class="small" id="v-msg"></span>
+        <button id="b-partita" title="Video completo della partita, senza passaggio automatico: per cercare un timecode" disabled>Partita intera</button>
+        <button id="b-muto" class="ghost icon" title="Audio (l'MP4 esportato è senza audio)">🔊</button>
+        <input type="range" id="v-volume" min="0" max="1" step="0.05" value="1" aria-label="Volume">
+        <button id="b-schermo" class="ghost icon" title="Schermo intero (F)">⛶</button>
       </div>
     </div>
     <div class="tools tempi">
@@ -187,7 +194,7 @@
       <b id="t-ev">—</b>
       <button id="t-meno" title="Un secondo prima (salvato nel .dvw)">−1 s</button>
       <button id="t-piu" title="Un secondo dopo (salvato nel .dvw)">+1 s</button>
-      <button id="t-qui" title="Assegna il timecode attuale del video">⏱ Timecode attuale</button>
+      <button id="t-qui" title="Assegna all'azione il timecode attuale del video (Partita intera: per cercarlo fuori dallo spezzone)">⏱ Timecode attuale</button>
       <div class="grow"></div>
       <button id="t-tutti" title="Sposta dello stesso valore tutti i timecode della partita">↔ Sposta tutta la partita…</button>
     </div>
@@ -195,6 +202,7 @@
       <b id="n-clip">0 spezzoni</b><span class="small" id="durata"></span>
       <div class="grow"></div>
       <button id="b-tutti">Seleziona tutto</button><button id="b-nessuno">Nessuno</button>
+      <label class="small" title="Risoluzione del video esportato: 720p = file più leggero, 1080p = qualità migliore">Risoluzione <select id="x-altezza"></select></label>
       <button id="b-esporta" class="primary">⬇ Esporta MP4…</button>
     </div>
     <div class="prog hidden" id="prog"><div class="bar"><i id="prog-bar"></i></div><span class="small" id="prog-msg"></span></div>
@@ -219,9 +227,10 @@
     <tr><td><b>I tempi</b></td><td>ricezione con il timecode della battuta; muro e difesa con quello dell'attacco; alzata un secondo prima dell'attacco. "Tocco successivo" salta quindi i tocchi con lo stesso timecode. Spezzoni identici prodotti da più azioni (ad esempio "dalla battuta al punto") compaiono una volta sola.</td></tr>
     <tr><td><b>Partite</b></td><td>selezionate nella schermata iniziale: file .dvw della stagione attiva, una riga per partita, con la versione da usare (Scout o File corretto). Selezione condivisa con l'Analisi; nel montaggio entrano solo i file con video e timecode.</td></tr>
     <tr><td><b>Montaggi salvati</b></td><td>modelli della stagione (file <code>montaggi.json</code> nella cartella della stagione): ricerca, taglio dello spezzone e ordine. Si applicano ai file selezionati.</td></tr>
-    <tr><td><b>Riproduci</b></td><td>anteprima del montaggio, uno spezzone dopo l'altro, con cambio automatico del video fra partite. Nessun file creato.</td></tr>
+    <tr><td><b>Riproduci</b></td><td>anteprima del montaggio, uno spezzone dopo l'altro, con cambio automatico del video fra partite. Nessun file creato. La barra è il montaggio: una tacca per spezzone, clic o trascinamento per spostarsi. <b>Spazio</b> riproduzione / pausa · <b>← →</b> spezzone precedente / successivo · <b>F</b> schermo intero.</td></tr>
+    <tr><td><b>Partita intera</b></td><td>video completo della partita dello spezzone corrente, senza passaggio automatico, per cercare il timecode corretto e assegnarlo con <b>Timecode attuale</b> (← → = 5 s). <b>Torna allo spezzone</b> riprende il montaggio.</td></tr>
     <tr><td><b>Sovraimpressione</b></td><td>scheda dedicata: logo (o un nome scritto), cartello iniziale con titolo, giocatori, filtri e partite, e sopra ogni spezzone tabellone + numero e nome del giocatore + descrizione dell'azione (per l'attacco il nome della combinazione, per l'alzata quello della chiamata) con la valutazione.</td></tr>
-    <tr><td><b>Esporta MP4</b></td><td>taglio degli spezzoni con ffmpeg e unione in un unico file (senza audio). Con più partite i video vengono uniformati a 1280×720.</td></tr>
+    <tr><td><b>Esporta MP4</b></td><td>taglio degli spezzoni con ffmpeg e unione in un unico file (senza audio). Risoluzione a scelta: 720p (file più leggero) o 1080p (qualità migliore, file circa 5 volte più grande e tempo circa triplo).</td></tr>
   </table>
   <div class="row-actions"><div class="grow"></div><button class="primary" onclick="$('#help').classList.add('hidden')">Chiudi</button></div>
 </div></div>
@@ -231,6 +240,7 @@
 <script src="/web/grafica.js"></script>
 <script src="/web/tasti.js"></script>
 <script src="/web/regole.js"></script>
+<script src="/web/lettore.js"></script>
 <script src="/web/montaggi.js"></script>
 </body>
 </html>

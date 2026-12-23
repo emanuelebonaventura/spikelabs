@@ -5,7 +5,8 @@ Riferimenti: manuale DV4 in `dv4-studio/Doc/` (testo e figure con `pypdf`, poppl
 ## File
 - CR LF (ma alcuni file di colleghi sono LF: `componi` conserva il fine riga del file di partenza), cp1252. Testi esadecimali = `chr(15)+"2"+hex`.
 - Caratteri fuori cp1252 (`testo_dvw.py`, gestore errori `"dvw"`): lettera più vicina (`ł` → `l`), `?` solo se non esiste; i byte cp1252 non definiti si conservano. `/api/scout/squadra` restituisce `adattati`, la pagina li segnala (`testoAdattati`).
-- Nei percorsi (`Camera0=`) diventano sempre `?`: `percorsi.trova_video` tratta `?` come jolly (`_con_jolly`).
+- Nei percorsi (`Camera0=`) diventano sempre `?`: `percorsi.trova_video` tratta `?` come jolly (`_con_jolly`, `_jolly_in`).
+- Video su questo PC: `dvw_video(path)` = percorso scritto, poi stesso nome nella cartella della partita (`cartella_partita`), poi nelle `cartelle_video`; la ricerca non scrive nel `.dvw`. `dvw_video_scritto(path)` = `Camera0=` com'è scritto.
 - Sezioni principali: `[3MATCH]`, `[3TEAMS]`, `[3MORE]`, `[3SET]`, giocatori casa/ospite, `[3ATTACKCOMBINATION]`, `[3SETTERCALL]`, `[3VIDEO]` (`Camera0=<percorso assoluto>`), `[3SCOUT]`.
 - Giocatori: campo 12 `L`/`C`; campi 3-7 posizione di partenza per set o `*` se entrato (libero `*` solo nei set in cui ha toccato palla); ruolo 1 libero, 2 schiacciatore, 3 opposto, 4 centrale, 5 palleggiatore; vuoto invece di 0.
 - `[3MATCH]` nuova partita come DV4 4.03.22: campo 5 tipo, 7 numero, seconda riga con data in giorni dal 30/12/1899 e `52515`. Parziali del 5° set a 5/10/12.

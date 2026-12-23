@@ -335,18 +335,30 @@ def tracker_name(path):
     return None
 
 
-def dvw_video(path):
-    """Il video scritto nel .dvw ([3VIDEO] Camera0=...)."""
+def cartella_partita(path):
+    """La cartella della partita di un .dvw (per i file in .spikelabs, quella che la contiene)."""
+    d = os.path.dirname(os.path.abspath(path))
+    return os.path.dirname(d) if os.path.basename(d).lower() == ".spikelabs" else d
+
+
+def dvw_video_scritto(path):
+    """Il percorso del video com'è scritto nel .dvw ([3VIDEO] Camera0=...), senza cercarlo."""
     try:
         with open(path, encoding="cp1252", errors="replace") as f:
             txt = f.read().split("[3SCOUT]")[0]
         sec = txt.split("[3VIDEO]")[1] if "[3VIDEO]" in txt else ""
         for l in sec.splitlines():
             if "=" in l:
-                return percorsi.trova_video(l.split("=", 1)[1].strip())
+                return l.split("=", 1)[1].strip()
     except OSError:
         pass
     return ""
+
+
+def dvw_video(path):
+    """Il video del .dvw su questo PC: percorso scritto, poi stesso nome nella cartella della partita e nelle cartelle
+    dei video. Se non si trova, il percorso scritto."""
+    return percorsi.trova_video(dvw_video_scritto(path), cartella_partita(path))
 
 
 def video_for(path):
@@ -1222,7 +1234,7 @@ def cond_importa(body):
                 for f in x["files"]:
                     d = condivisione.rel_sicuro(radice, f["rel"])
                     if d and d.lower().endswith(".dvw") and os.path.isfile(d) and \
-                            os.path.normcase(dvw_video(d) or "") != os.path.normcase(v):
+                            os.path.normcase(dvw_video_scritto(d)) != os.path.normcase(v):
                         mt = os.path.getmtime(d)
                         collega_video(d, v, bak=False)     # il file è appena arrivato: niente copia
                         os.utime(d, (mt, mt))
@@ -1439,7 +1451,7 @@ def info_dvw(path):
     Quello che sta nel .dvw viene da _info_dvw_file (cache); video, sync, corretto e tracker si guardano ogni volta."""
     x = dict(_info_dvw_file(path))
     x["parziali"] = list(x["parziali"])
-    vp = percorsi.trova_video(x.pop("camera"))
+    vp = percorsi.trova_video(x.pop("camera"), cartella_partita(path))
     sp = sync_path(path)
     rev = read_json(side_files(sp)[1], {}) if os.path.exists(sp) else {}
     stime = read_json(side_files(sp)[0], {}).get("righe", {}) if os.path.exists(sp) else {}
@@ -2499,8 +2511,19 @@ def montaggio_sorgente(path):
     return media_video(dvw_video(path))
 
 
+def montaggio_video_mancanti(body):
+    """Dei file in `paths`, quelli il cui video non si può montare: controllo della pagina prima dell'esportazione."""
+    out = []
+    for p in dict.fromkeys(body.get("paths") or []):
+        src, conv = montaggio_sorgente(p)
+        if not src:
+            out.append({"path": p, "file": os.path.basename(p), "da_convertire": conv,
+                        "video": video_for(p)["file"] or ""})
+    return {"mancanti": out}
+
+
 def montaggio_esporta(body):
-    """clip: [{path, inizio, fine, testo}] — anche di partite diverse (montaggio su più video)."""
+    """clip: [{path, inizio, fine, testo}] — anche di partite diverse (montaggio su più video); altezza: 720 o 1080."""
     clip = body.get("clip", [])
     if not clip:
         raise ValueError("Nessuno spezzone da montare")
@@ -2520,7 +2543,7 @@ def montaggio_esporta(body):
         raise ValueError("; ".join(f"{n}: {m}" for n, m in fuori))
     out = body["out"]
     chiave = "montaggio:" + os.path.normcase(os.path.abspath(out))     # percorso intero: stessi nomi in cartelle diverse
-    montaggio.avvia(_jobs, _lock, chiave, ffmpeg(), clip, out, body.get("cartello"))
+    montaggio.avvia(_jobs, _lock, chiave, ffmpeg(), clip, out, body.get("cartello"), body.get("altezza") or 720)
     return {"chiave": chiave, "out": out, "spezzoni": sum(1 for c in clip if not c.get("cartello")),
             "video": len(set(sorgenti.values()))}
 
@@ -3046,7 +3069,7 @@ class Handler(BaseHTTPRequestHandler):
                 ver = salvataggi.versione(q["path"])
                 x = dvw_scrivi.leggi(q["path"])
                 if x.get("video"):
-                    x["video"] = percorsi.trova_video(x["video"])
+                    x["video"] = percorsi.trova_video(x["video"], cartella_partita(q["path"]))
                 v, conv = media_video(x.get("video"))
                 x.update(path=q["path"], versione=ver, video_ok=bool(v), video_conversione=conv)
                 return self._json(x)
@@ -3442,6 +3465,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json(scout_squadra(body))
                 except ValueError as e:
                     return self._json({"errore": str(e)}, 400)
+            if u.path == "/api/montaggio/video":
+                return self._json(montaggio_video_mancanti(body))
             if u.path == "/api/montaggio/esporta":
                 return self._json(montaggio_esporta(body))
             if u.path == "/api/montaggio/sposta":

@@ -4,7 +4,7 @@ Il motore sta in `../dv4-vision-tracker` (doc propria in quel `CLAUDE.md`). Qui 
 
 ## Partite del motore
 - `dv4-vision-tracker/dati/partite.json`: una voce per partita. Chiave `sl_<file>_<hash>` per le partite delle stagioni (`motore_nome(path, crea)` / `tracker_name` / `tracker_per_file`), voci di addestramento con chiave libera. Campi: `dvw` (file della stagione o `dati/addestramento/<chiave>/`), `video`, `calibrazione` (relativa, `dati/calibrazioni/<video>.calibration.json`), `cambio_campo` (`null` regolamentare: ogni set e a 8 nel 5°; `false` nessuno/amichevole), `battute` (`null` automatico, `false` da scout, `true` ricerca nel video), `addestramento`, `dvw_verita`, `squadre_verita`, `scambi_verita`, `alzate_vere`.
-- Percorsi risolti da `percorsi.risolvi(info)`: `trova_video` (percorso, poi stesso nome nelle `cartelle_video` di `pc.json`, indice ogni 20 s), `trova_calibrazione`, `relativo()`. Scrivere sempre relativo. Modifiche a `partite.json` con `.bak`.
+- Percorsi risolti da `percorsi.risolvi(info)`: `trova_video(path, accanto=None)` (percorso, poi stesso nome nella cartella `accanto` se indicata, poi nelle `cartelle_video` di `pc.json`, indice ogni 20 s), `trova_calibrazione`, `relativo()`. Scrivere sempre relativo. Modifiche a `partite.json` con `.bak`.
 - Il .dvw non si riscrive per un video spostato: il video si ritrova per nome.
 
 ## Stato e passi

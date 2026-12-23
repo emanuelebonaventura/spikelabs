@@ -11,9 +11,10 @@
 
 .mont .center { display: flex; flex-direction: column; min-width: 0; min-height: 0; padding: 12px; gap: 10px; }
 .mont .video-box { background: #000; border-radius: var(--r-l); overflow: hidden; flex: 0 0 auto; }
-.mont .video-box video { width: 100%; max-height: 52vh; display: block; }
-.mont .vbar { display: flex; align-items: center; gap: 8px; padding: 6px 10px; background: var(--card); }
+.mont .video-box video { width: 100%; height: 100%; object-fit: contain; display: block; cursor: pointer; }
+.mont .vbar { display: flex; align-items: center; gap: 8px; padding: 8px 10px; background: var(--card); }
 .mont .tools { display: flex; align-items: center; gap: 8px; }
+.mont .tools button, .mont .tools label { white-space: nowrap; }
 .prog { display: flex; align-items: center; gap: 10px; }
 .prog .bar { flex: 1; height: 6px; background: var(--card); border-radius: 6px; overflow: hidden; }
 .prog .bar i { display: block; height: 100%; width: 0; background: var(--accent); }
@@ -61,19 +62,36 @@
 .logo-box { height: 64px; border: 1px dashed var(--line); border-radius: var(--r-m); display: grid; place-items: center; overflow: hidden; }
 .logo-box img { max-width: 100%; max-height: 100%; }
 canvas.anteprima { width: 100%; border-radius: var(--r-m); background: #000; }
-.vwrap { position: relative; }
+.vwrap { position: relative; width: 100%; aspect-ratio: 16 / 9; max-height: min(52vh, calc(100vh - 430px)); min-height: 180px; }     /* misura fissa: nessun salto al cambio di video; resta posto per l'elenco */
 .vwrap #ov { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
-/* numero dello spezzone sopra il video a ogni cambio, barra di avanzamento dello spezzone sotto */
+/* numero dello spezzone sopra il video a ogni cambio, barra del montaggio sotto */
 .v-cambio { position: absolute; top: 12px; left: 12px; padding: 6px 14px; border-radius: 999px; background: rgba(0,0,0,.72); color: #fff; font: 600 15px system-ui, sans-serif; pointer-events: none; animation: v-cambio 1.6s ease-out forwards; }
 @keyframes v-cambio { 0%, 70% { opacity: 1; } 100% { opacity: 0; } }
-.v-pezzo { height: 5px; background: var(--line); }
-.v-pezzo i { display: block; height: 100%; width: 0; background: var(--accent); }
-.v-pezzo.fine i { background: var(--warn, #e0a030); }
-.v-resta { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.v-linea { position: relative; height: 16px; background: var(--card); cursor: pointer; touch-action: none; user-select: none; }
+.v-linea canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.v-linea i { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: var(--accent); opacity: .5; pointer-events: none; }
+.v-linea b { position: absolute; top: -2px; bottom: -2px; width: 4px; margin-left: -2px; border-radius: 2px; background: var(--fg); pointer-events: none; }
+.v-tip { position: absolute; bottom: 22px; padding: 4px 10px; border-radius: 10px; background: rgba(0,0,0,.82); color: #fff; font-size: 12px; white-space: nowrap; pointer-events: none; }
+.v-tempo { font: 600 13px "Cascadia Mono", Consolas, monospace; white-space: nowrap; }
+.v-stato { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block; }
+.v-stato.err { color: var(--bad); }
+.mont .vbar button { flex: none; }
+.mont .vbar input[type=range] { width: 80px; flex: none; accent-color: var(--accent); }
+#b-partita.on { background: var(--warn); color: #2a1d00; border-color: transparent; }
+.video-box.partita .v-linea { box-shadow: inset 0 0 0 1px var(--warn); }
+.video-box:fullscreen { display: flex; flex-direction: column; border-radius: 0; }
+.video-box:fullscreen .vwrap { flex: 1; min-height: 0; aspect-ratio: auto; max-height: none; }
+.v-resta { font-variant-numeric: tabular-nums; white-space: nowrap; flex: none; }
 .tools.tempi { gap: 6px; border-bottom: 1px solid var(--line); padding-bottom: 8px; }
 .tools.tempi button { font-size: 12px; padding: 3px 10px; }
 .tools.tempi b { font: 600 14px "Cascadia Mono", Consolas, monospace; min-width: 58px; }
 .p-nota { display: block; }
+/* video non disponibili: avviso sotto le partite, finestra d'errore, montaggi per ruolo */
+.p-video { border: 1px solid var(--bad); border-radius: 12px; padding: 8px 10px; margin: 6px 0; }
+.p-video.hidden { display: none; }
+.vm { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; margin-top: 8px; }
+.p-video .vm:first-child { margin-top: 0; }
+.vm b { color: var(--bad); }
 
 /* blocchi del montaggio */
 #blocchi { display: flex; flex-direction: column; gap: 6px; margin-bottom: 8px; }

@@ -26,6 +26,7 @@ import subprocess
 import threading
 import time
 
+import montaggio
 import telefono
 
 NO_WINDOW = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
@@ -236,8 +237,7 @@ def unisci(ff, parti, out, altezza=0, fps="originale", qualita=20, aggiorna=None
                 cmd += ["-i", p["path"]]
             cat = ""
             for i in range(len(parti)):
-                cat += (f"[{i}:v]scale={w}:{h}:force_original_aspect_ratio=decrease,"
-                        f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1[v{i}];")
+                cat += f"[{i}:v]{montaggio.adatta(w, h)}[v{i}];"
             # la cadenza si uniforma DOPO aver attaccato le parti: così si arrotonda una
             # volta sola e la durata totale resta quella della somma delle parti
             cat += "".join(f"[v{i}]" for i in range(len(parti))) + f"concat=n={len(parti)}:v=1:a=0[vc];"
