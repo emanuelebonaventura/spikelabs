@@ -12,11 +12,14 @@ Il file della bozza si riscrive solo se dopo la creazione nessuno lo ha modifica
 import json
 import os
 import re
+import threading
 
 import dvw_scrivi
 import percorsi
 
 VUOTO = {"ris": [0, 0], "batte": None, "form": {"*": [0] * 6, "a": [0] * 6}, "pal": {"*": 0, "a": 0}, "punti": [], "eventi": []}
+
+_lock = threading.Lock()
 
 
 def _file(path, crea=False):
@@ -32,11 +35,12 @@ def leggi(path):
 
 
 def salva(path, **campi):
-    d = {**leggi(path), **campi}
-    p = _file(path, crea=True)
-    with open(p + ".tmp", "w", encoding="utf-8") as f:
-        json.dump(d, f, ensure_ascii=False)
-    os.replace(p + ".tmp", p)
+    with _lock:                                              # salvataggio automatico e ricostruzione possono scrivere insieme
+        d = {**leggi(path), **campi}
+        p = _file(path, crea=True)
+        with open(p + ".tmp", "w", encoding="utf-8") as f:
+            json.dump(d, f, ensure_ascii=False)
+        percorsi.sostituisci(p + ".tmp", p)
     return d
 
 

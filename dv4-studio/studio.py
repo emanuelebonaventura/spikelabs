@@ -634,7 +634,7 @@ def bozza_crea(path, dati):
 
     def motore(*args):
         p = subprocess.Popen(sistema.basso([VENV_PY, "-u", os.path.join(TRACKER, "bozza.py"), *args]), cwd=TRACKER,
-                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="ignore",
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="ignore",
                              creationflags=SOTTOFONDO, env={**os.environ, "PYTHONIOENCODING": "utf-8"})
         ultima = ""
         for riga in p.stdout:

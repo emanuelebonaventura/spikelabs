@@ -92,4 +92,28 @@ with tempfile.TemporaryDirectory(prefix="sl_bozza_") as d:
     b = studio.bozza_scrivi(piena, RIGHE)["file"]
     assert b != a and open(a, "rb").read() == sua, "bozza modificata riscritta"
     assert open(piena, "rb").read() == prima, "scout di partenza modificato"
+# ---- come su Windows: la sostituzione fallisce mentre un'altra lettura tiene aperto il file; salvataggi insieme, nessun campo perso
+from concurrent.futures import ThreadPoolExecutor  # noqa: E402
+vero, giri = os.replace, []
+
+
+def occupato(a, b):
+    giri.append(b)
+    if len(giri) % 3:
+        raise PermissionError(13, "file in uso", b)
+    return vero(a, b)
+
+
+with tempfile.TemporaryDirectory(prefix="sl_bozza_") as d:
+    f = os.path.join(d, "scout", "x", "&x.dvw")
+    os.makedirs(os.path.dirname(f))
+    os.replace = occupato
+    try:
+        bp.salva(f, file="destinazione", versione="1")
+        with ThreadPoolExecutor(8) as ex:
+            list(ex.map(lambda i: bp.salva(f, dati={"set": [], "n": i}), range(24)))
+    finally:
+        os.replace = vero
+    x = bp.leggi(f)
+    assert x["file"] == "destinazione" and x["versione"] == "1" and "n" in x["dati"], x
 print("OK bozza_server.py")

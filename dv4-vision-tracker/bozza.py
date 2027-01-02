@@ -19,6 +19,7 @@ import sys
 os.environ.setdefault("OMP_NUM_THREADS", "2")
 import numpy as np
 
+import percorsi
 from battute import candidati
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -328,7 +329,7 @@ def prepara(name, log=print):
     ca = candidati_attacco(sc)
     tmp = percorso(name) + ".tmp.npz"
     np.savez_compressed(tmp, sc=sc, t=T, e=e, ca=ca, Ga=G[:, ca])
-    os.replace(tmp, percorso(name))
+    percorsi.sostituisci(tmp, percorso(name))
     log("avanzamento 100", flush=True)
 
 
@@ -404,7 +405,7 @@ def main():
         r = {"errore": str(err)}
     with open(uscita + ".tmp", "w", encoding="utf-8") as f:
         json.dump(r, f)
-    os.replace(uscita + ".tmp", uscita)
+    percorsi.sostituisci(uscita + ".tmp", uscita)                      # SpikeLabs può starlo leggendo
 
 
 if __name__ == "__main__":
