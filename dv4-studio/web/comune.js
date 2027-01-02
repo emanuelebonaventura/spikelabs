@@ -1210,7 +1210,7 @@ const Salvati = {
  * scelto dall'utente) è il lavoro sullo scout dopo averlo rilevato: correzione e tempi (la Revisione video è unita qui), analisi video. */
 const MENU = [
   { t: "Partite", voci: [["/", "Partite della stagione", "elenco, file, video, analisi video"]] },
-  { t: "Rilevazione", voci: [["/scout", "Rilevazione", "codici dal vivo o con il video"], ["/video", "Video", "unione delle parti, registrazione dal vivo"]] },
+  { t: "Rilevazione", voci: [["/scout", "Rilevazione", "codici dal vivo o con il video"], ["/bozza", "Scout automatico", "scout ricostruito dal video: battute, punteggio, attacchi"], ["/video", "Video", "unione delle parti, registrazione dal vivo"]] },
   { t: "Post-scout", voci: [["/correzione", "Correzione e tempi", "combinazioni, basi, arrivi, colpo e tempi in una passata, col video"],
     ["/motore", "Analisi video e modello", "calibrazione, analisi, sincronizzazione, partite di addestramento e modello"]] },
   { t: "Analizza", voci: [["/analisi", "Analisi", "fogli e statistiche salvati"], ["/montaggi", "Montaggi", "spezzoni filtrati in un filmato"], ["/posizioni", "Posizioni", "ricezione e difesa dal video, azione per azione"], ["/tabellino", "Tabellino", "foglio della partita"]] },

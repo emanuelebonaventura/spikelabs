@@ -2,7 +2,7 @@
   1. HTTP/1.1 Keep-Alive + raffica concorrente (verifica coda socket e stabilità server)
   2. Tutte le API GET principali (200 OK + JSON valido) e gestione 404 pulita
   3. Tutti gli asset locali (<script>/<link>) referenziati dalle pagine HTML
-  4. Apertura reale di tutte le 12 pagine in Chrome headless (via CDP): zero eccezioni JS,
+  4. Apertura reale di tutte le 13 pagine in Chrome headless (via CDP): zero eccezioni JS,
      zero risorse /web/* fallite, zero errori HTTP 5xx, DOM renderizzato.
 
 Usa sempre porte effimere (0): non tocca mai un'istanza attiva su 8765 o 8780.
@@ -57,6 +57,7 @@ PAGES = [
     "/analisi",
     "/montaggi",
     "/correzione",
+    "/bozza",
     "/motore",
     "/squadre",
     "/combinazioni",

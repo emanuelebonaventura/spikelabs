@@ -26,6 +26,7 @@ App di scout pallavolo compatibile con i `.dvw` di DataVolley 4: partite per sta
 | [formato-dvw.md](docs/formato-dvw.md) | campi della riga, codice, zone/coordinate, righe automatiche, scrittura, versioni scout/corretto/sync, propagazione, riordino |
 | [rilevazione.md](docs/rilevazione.md) | `/scout`: motore, quadro, timecode, F12/allineamenti, elenco codici, modifica, cambi, cartellini, assegnazione 00, video e diretta |
 | [post-scout.md](docs/post-scout.md) | `/correzione`: registro, passi, proposte, timecode A/B, basi |
+| [bozza.md](docs/bozza.md) | `/bozza` Scout automatico: scout ricostruito dal video, dati inseriti, righe scritte, file di destinazione |
 | [motore-video.md](docs/motore-video.md) | analisi video, sincronizzazione, `partite.json`, calibrazione, pagina `/motore`, Posizioni |
 | [stagioni-partite.md](docs/stagioni-partite.md) | stagioni, squadre, `.sq`, combinazioni, conversione, alias, schermata Partite, condivisione fra PC |
 | [analisi-montaggi.md](docs/analisi-montaggi.md) | Analisi, Foglio Gara, Montaggi (blocchi, grafica, export), Tabellino |

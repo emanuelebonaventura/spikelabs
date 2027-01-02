@@ -16,7 +16,8 @@ Analisi video (giocatori, palla, movimento), calibrazione del campo, modello Lig
 | [architettura.md](docs/architettura.md) | moduli, `partite.json`, cartelle dei dati, convenzioni dei tempi, ambiente GPU, regole tecniche |
 | [calibrazione-analisi-video.md](docs/calibrazione-analisi-video.md) | calibrazione per linee, analisi in un passaggio, persone/palla/segnali/tracce, limiti |
 | [modello-sincronizzazione.md](docs/modello-sincronizzazione.md) | feature, `place`, lati, passaggi nascosti, battute, `sincronizza`, sicurezza, prestazioni |
-| [ricerca.md](docs/ricerca.md) | esperimenti già fatti (negativi e positivi), fase B, script di misura |
+| [bozza.md](docs/bozza.md) | `bozza.py` (Scout automatico): battute, punteggio e attacchi dal solo video, modelli `bozza_*`, limiti |
+| [ricerca.md](docs/ricerca.md) | esperimenti già fatti (negativi e positivi), misure della bozza dal video, script di misura |
 
 Storico completo delle note precedenti (non caricarlo se non serve): `docs/archivio/CLAUDE-storico-2026-12-06.md`.
 

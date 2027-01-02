@@ -1,0 +1,74 @@
+/* Scout automatico */
+.bz { display: flex; height: calc(100vh - 56px - 64px); }
+.bz-vista { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px; padding: 10px 14px; overflow-y: auto; }
+.bz-video { position: relative; flex: 1 1 0; min-height: 220px; background: #000; border-radius: var(--r-m); overflow: hidden; }
+.bz-video video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.bz-msg { position: absolute; inset: 0; display: grid; place-items: center; padding: 20px; text-align: center; color: var(--muted); background: #000; }
+.bz-tempo { display: flex; align-items: center; gap: 6px; }
+.bz-tempo button { padding: 4px 10px; font-size: 12px; }
+.bz-tempo button.icon { padding: 4px 0; }
+.bz-tempo input[type=range] { flex: 1; min-width: 60px; accent-color: var(--accent); }
+.bz-tlbl { font-variant-numeric: tabular-nums; font-weight: 600; min-width: 62px; text-align: right; }
+.bz-riq { background: var(--panel); border: 1px solid var(--line-soft); border-radius: var(--r-m); padding: 12px 14px; }
+.bz-segna { display: flex; flex-wrap: wrap; align-items: end; gap: 10px 14px; }
+.bz-segna label { display: grid; gap: 3px; font-size: 12px; color: var(--muted); }
+.bz-segna input { width: 68px; font-size: 18px; font-weight: 700; text-align: center; }
+.bz-segna .small { display: block; flex-basis: 100%; }
+
+.bz-side { width: 470px; flex: none; overflow-y: auto; padding: 12px 16px 24px; background: var(--panel); border-left: 1px solid var(--line-soft); }
+.bz-side h2 { margin: 0; font-size: 18px; }
+.bz-side h3 { margin: 18px 0 6px; font-size: 14px; font-weight: 600; display: flex; align-items: center; gap: 8px; }
+.bz-side h3 button { margin-left: auto; padding: 3px 10px; font-size: 12px; font-weight: 400; }
+.bz-side p.small { display: block; margin: 2px 0 8px; }
+#viste { margin-top: 6px; }
+.bz-set { width: 100%; border-collapse: collapse; font-size: 13px; }
+.bz-set th { text-align: left; font-size: 12px; font-weight: 600; color: var(--muted); padding: 4px 6px; }
+.bz-set td { padding: 3px 6px; border-top: 1px solid var(--line-soft); }
+.bz-set tr[data-s] { cursor: pointer; }
+.bz-set tr.on td { background: var(--sel); }
+.bz-set input { width: 54px; text-align: center; padding: 4px; }
+.bz-ok { color: var(--ok); }
+.bz-no { color: var(--warn); }
+.bz-r { display: flex; align-items: center; gap: 8px; padding: 5px 0; font-size: 13px; }
+.bz-r .grow { min-width: 0; }
+.bz-r button { padding: 3px 10px; font-size: 12px; }
+.bz-r .t { font-variant-numeric: tabular-nums; color: var(--muted); }
+.bz-r a { color: var(--accent); }
+.bz-form { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.bz-form > div { border: 1px solid var(--line); border-radius: var(--r-m); padding: 10px; }
+.bz-form .pos { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; margin: 6px 0; }
+.bz-form .pos input { width: 100%; text-align: center; font-weight: 700; padding: 6px 2px; }
+.bz-form .pos input.pall { border: 2px solid var(--accent); }
+.bz-form label { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); }
+.bz-form label input { width: 54px; text-align: center; }
+.bz-form .rosa { font-size: 11.5px; color: var(--muted); line-height: 1.5; margin-top: 6px; }
+.bz-form .rosa b { color: var(--fg); }
+.bz-ev { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 13px; }
+.bz-ev input { width: 66px; text-align: center; padding: 4px; font-size: 12px; }
+.bz-ev select { padding: 4px 6px; font-size: 12px; }
+.bz-ev button { padding: 4px 12px; font-size: 12px; }
+
+.bz-sc { border-top: 1px solid var(--line-soft); padding: 5px 4px; font-size: 13px; display: grid; grid-template-columns: 52px 58px 1fr; gap: 6px; align-items: start; }
+.bz-sc .p { font-weight: 600; font-variant-numeric: tabular-nums; }
+.bz-sc .t { font-variant-numeric: tabular-nums; color: var(--muted); }
+.bz-sc.dubbio .p { color: var(--warn); }
+.bz-sc .p, .bz-sc .t { cursor: pointer; }
+.bz-cod { display: flex; flex-wrap: wrap; gap: 4px; }
+.bz-cod button { padding: 1px 8px; font-size: 12px; border-radius: 8px; font-weight: 600; }
+.bz-cod button.h { color: var(--home); } .bz-cod button.a { color: var(--away); }
+.bz-cod button.bat { background: transparent; }
+.bz-cod button.att { border-style: dashed; }
+.bz-cod button.fatto { border-style: solid; border-color: var(--ok); }
+.bz-cod button.via { text-decoration: line-through; opacity: .5; }
+.bz-cod button.on { background: var(--accent); color: var(--on-accent); }
+.bz-att { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.bz-att button { padding: 5px 11px; font-size: 13px; }
+.bz-att input { width: 62px; font-size: 18px; font-weight: 700; text-align: center; }
+.bz-att .cand { display: flex; gap: 6px; }
+.bz-att .small { display: block; flex-basis: 100%; }
+
+.bz-piede { height: 64px; display: flex; align-items: center; gap: 14px; padding: 0 18px; background: var(--panel-2); border-top: 1px solid var(--line-soft); font-size: 13px; }
+.bz-piede .bar { width: 180px; flex: none; }
+.bz-piede .txt { min-width: 0; }
+.bz-piede .txt div { color: var(--muted); font-size: 12px; }
+@media (max-width: 1100px) { .bz-side { width: 400px; } }

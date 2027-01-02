@@ -19,6 +19,7 @@ Pipeline Python che, dato un `.dvw` scoutizzato e il suo video, trova nel video 
 | `rete_azioni.py` | reti temporali dei tempi degli attacchi, sommate a LightGBM; uso in numpy, addestramento con torch |
 | `battute.py` | rilevatore e riallineamento delle battute |
 | `palla_alta.py` | palla alta o veloce di ogni attacco, per la combinazione proposta dal Post-scout |
+| `bozza.py` | bozza di scout dal solo video: battute, punteggio, attacchi con la squadra (vedi bozza.md) |
 | `sincronizza.py` | addestramento e sincronizzazione (`addestra`, `sincronizza`) |
 | `pannello.py` | stato dei passi (`step_status`), lancio staccato (`launch`, `launch_unificato`), `STEPS`, `VENV_PY` |
 | `tocchi.py` | dataset `dati/tocchi.csv`, una riga per tocco |

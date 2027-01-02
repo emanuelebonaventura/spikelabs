@@ -60,6 +60,7 @@ import salvataggi  # noqa: E402
 import testo_dvw  # noqa: E402
 import propaga  # noqa: E402
 import squadra_partita  # noqa: E402
+import bozza_partita  # noqa: E402
 import montaggio  # noqa: E402
 import stagioni  # noqa: E402
 import converti  # noqa: E402
@@ -579,6 +580,136 @@ def motore_stato(path):
             "corretto": corretto_path(base) if os.path.exists(corretto_path(base)) else None,
             "modello": modello_stato(),
             "nel_motore": bool(info) and os.path.normcase(os.path.abspath(info["dvw"])) == os.path.normcase(os.path.abspath(base))}
+
+
+# ------------------------------------------------------------------ scout automatico dal video (pagina /bozza)
+def _bozza_file(name, ext):
+    return os.path.join(TRACKER, "dati", f"bozza_{name}.{ext}")
+
+
+def bozza_stato(path):
+    """Analisi del video, lavoro in corso e ultima ricostruzione (motore, bozza.py)."""
+    st = motore_stato(path)
+    name = st["chiave"]
+    with _lock:
+        lavoro = dict(_jobs.get(f"bozza {name}") or {}) or None
+    return {"motore": {k: st[k] for k in ("video_ok", "calibrazione", "passi", "analizzata", "cambio_campo")}, "lavoro": lavoro,
+            "risultato": read_json(_bozza_file(name, "json"), None) if name else None}
+
+
+def bozza_dati(path):
+    p = dvw_scrivi.leggi(path)
+    d = bozza_partita.leggi(path)
+    info = read_json(os.path.join(TRACKER, "modelli", "bozza_info.json"), {})
+    return {"path": path, "meta": p["meta"], "squadre": p["squadre"], "combinazioni": p["combinazioni"], "chiamate": p["chiamate"],
+            "video": video_for(path), "scout": bool(p["righe"]), "proposta": bozza_partita.proposta(p["righe"]),
+            "dati": d.get("dati"), "file": d.get("file") if d.get("file") and os.path.exists(d["file"]) else None,
+            "ruoli": info.get("ruoli") or {}, **bozza_stato(path)}
+
+
+def bozza_crea(path, dati):
+    """Lavoro in sottofondo: passi dell'analisi che mancano, caratteristiche della partita (una volta), ricostruzione."""
+    import pannello
+    bozza_partita.controlla(dati)
+    st = motore_stato(path)
+    if not st["video_ok"]:
+        raise ValueError("Video non collegato alla partita")
+    if not st["calibrazione"]["fatta"]:
+        raise ValueError("Calibrazione del campo richiesta")
+    if not os.path.exists(os.path.join(TRACKER, "modelli", "bozza_info.json")):
+        raise ValueError("Modelli dello scout automatico non installati: aggiornare SpikeLabs")
+    bozza_partita.salva(path, dati=dati)
+    name = motore_nome(path, crea=True)
+    chiave = f"bozza {name}"
+    with _lock:
+        gia = (_jobs.get(chiave) or {}).get("stato") == "in corso"
+        if not gia:
+            _jobs[chiave] = {"tipo": "bozza", "stato": "in corso", "avanzamento": 0, "messaggio": "Avvio…"}
+    if gia:
+        raise ValueError("Ricostruzione già in corso")
+
+    def segna(**campi):
+        with _lock:
+            _jobs[chiave].update(campi)
+
+    def motore(*args):
+        p = subprocess.Popen(sistema.basso([VENV_PY, "-u", os.path.join(TRACKER, "bozza.py"), *args]), cwd=TRACKER,
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="ignore",
+                             creationflags=SOTTOFONDO, env={**os.environ, "PYTHONIOENCODING": "utf-8"})
+        ultima = ""
+        for riga in p.stdout:
+            ultima = riga.strip() or ultima
+            m = re.match(r"avanzamento (\d+)", ultima)
+            if m:
+                segna(avanzamento=int(m.group(1)))
+        if p.wait():
+            raise RuntimeError(ultima or "motore interrotto")
+
+    def run():
+        try:
+            if not st["analizzata"]:
+                motore_avvia(path)
+                while True:
+                    info = load_partite()[name]
+                    passi = [pannello.step_status(k, name, info) for k, _ in PASSI]
+                    if any(p[0] in ("errore", "dafare", "bloccato") for p in passi):
+                        raise RuntimeError("analisi del video interrotta")
+                    if all(p[0] == "fatto" for p in passi):
+                        break
+                    segna(avanzamento=round(min(p[1] for p in passi)), messaggio="Analisi del video")
+                    time.sleep(3)
+            segna(avanzamento=0, messaggio="Ricerca di battute e attacchi in tutto il video")
+            motore("prepara", name)
+            segna(avanzamento=100, messaggio="Ricostruzione della partita")
+            with open(_bozza_file(name, "in.json"), "w", encoding="utf-8") as f:
+                json.dump({**dati, "cambio": load_partite()[name].get("cambio_campo"), "prima": dati["set"][0].get("batte")}, f)
+            motore("crea", name, _bozza_file(name, "in.json"), _bozza_file(name, "json"))
+            segna(stato="fatto", messaggio="")
+        except Exception as e:  # noqa: BLE001
+            segna(stato="errore", messaggio=str(e))
+    threading.Thread(target=run, daemon=True).start()
+    return bozza_stato(path)
+
+
+def _bozza_motore(path, dest):
+    """La bozza in un file suo usa l'analisi del video già fatta per la partita di partenza."""
+    import pannello
+    da, a = motore_nome(path), motore_nome(dest, crea=True)
+    if not da or da == a:
+        return
+    info = load_partite()[da]
+    _imposta_partita(a, calibrazione=info.get("calibrazione"), cambio_campo=info.get("cambio_campo"))
+    for k, _ in PASSI:
+        x, y = (os.path.join(pannello.HERE, "dati", f"{k}_{n}.npz") for n in (da, a))
+        if os.path.exists(x) and not os.path.exists(y):
+            try:
+                os.link(x, y)
+            except OSError:
+                shutil.copy2(x, y)
+
+
+def bozza_scrivi(path, righe):
+    """Scrive la bozza. Dove: nel file della bozza già creata, se dopo nessuno l'ha modificato; nella partita stessa, se è
+    vuota; se no in una partita nuova "<nome> - automatico". Uno scout con codici non si tocca mai."""
+    d = bozza_partita.leggi(path)
+    dest = d.get("file")
+    if not (dest and os.path.exists(dest) and salvataggi.versione(dest) == d.get("versione")):
+        dest = path if bozza_partita.vuota(path) else None
+    if not dest:
+        cart = cartella_partita(path)
+        nome = os.path.splitext(os.path.basename(path))[0] + " - automatico.dvw"
+        sua = os.path.basename(cart).lower() == percorsi.nome_partita(os.path.basename(path)).lower()
+        dest = posto_partita(os.path.dirname(cart) if sua else cart, nome)
+    with salvataggi.lock(dest):
+        esiste = os.path.exists(dest)
+        if esiste:
+            salvataggi.conserva(dest)
+        dvw_scrivi.scrivi(dest, {**dvw_scrivi.leggi(dest if esiste else path), "righe": righe}, base=dest if esiste else None)
+        versione = salvataggi.versione(dest)
+    bozza_partita.salva(path, file=dest, versione=versione)
+    if dest != path:
+        _bozza_motore(path, dest)
+    return {"file": dest, "nuovo": not esiste}
 
 
 # ------------------------------------------------------------- modello (insegna e riaddestra)
@@ -3090,6 +3221,12 @@ class Handler(BaseHTTPRequestHandler):
                 if not v:
                     return self._json({"errore": "video da convertire o mancante"}, 409)
                 return self._file(v, "video/mp4")
+            if u.path == "/bozza":
+                return self._file(os.path.join(WEB, "bozza.html"), "text/html; charset=utf-8")
+            if u.path == "/api/bozza/dati":
+                return self._json(bozza_dati(q["path"]))
+            if u.path == "/api/bozza/stato":
+                return self._json(bozza_stato(q["path"]))
             if u.path == "/montaggi":
                 return self._file(os.path.join(WEB, "montaggi.html"), "text/html; charset=utf-8")
             if u.path == "/correzione":
@@ -3322,6 +3459,16 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"ok": True})
             if u.path == "/api/motore/avvia":
                 return self._json(motore_avvia(body["path"], body.get("cambio_campo", "non cambiare")))
+            if u.path == "/api/bozza/salva":
+                bozza_partita.salva(body["path"], dati=body["dati"])
+                return self._json({"ok": True})
+            if u.path == "/api/bozza/crea":
+                try:
+                    return self._json(bozza_crea(body["path"], body["dati"]))
+                except ValueError as e:
+                    return self._json({"errore": str(e)}, 400)
+            if u.path == "/api/bozza/scrivi":
+                return self._json(bozza_scrivi(body["path"], body["righe"]))
             if u.path == "/api/calibra/apri":
                 return self._json(calibra_apri(body))
             if u.path == "/api/calibra/calcola":

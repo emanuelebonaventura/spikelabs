@@ -98,11 +98,11 @@ def esegui():
     lavori, node = [], shutil.which("node")
     if node:
         # replay e riprendi: motore contro partite di DV4 (dati non nel repository: senza, risultano "SALTATO")
-        for t in ("parse.js", "arrivo_base.js", "colpo_muro.js", "annulla.js", "orario_codici.js", "replay.js", "riprendi.js", "analisi_gioco.js", "lettore.js"):
+        for t in ("parse.js", "arrivo_base.js", "colpo_muro.js", "annulla.js", "orario_codici.js", "replay.js", "riprendi.js", "analisi_gioco.js", "lettore.js", "bozza.js"):
             lavori.append((t, [node, os.path.join(TESTS, t)], STUDIO, 20))
     # compatibilita_dv4: i .dvw aperti e salvati restano identici a quelli di DV4; tabellino: 165 numeri uguali a DV4
     for t, to in (("live_e_distro.py", 30), ("distro_delta.py", 60), ("sicurezza_rete.py", 30), ("salva_e_versioni.py", 60), ("montaggio_video.py", 60),
-                  ("copie_sicurezza.py", 60), ("panchina_stabilita.py", 60), ("motore_e_dvw.py", 30),
+                  ("copie_sicurezza.py", 60), ("panchina_stabilita.py", 60), ("motore_e_dvw.py", 30), ("bozza_server.py", 30),
                   ("compatibilita_dv4.py", 120), ("tabellino.py", 60), ("smoke_web.py", 60)):
         lavori.append((t, [sys.executable, os.path.join(TESTS, t)], ROOT, to))
 

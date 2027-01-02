@@ -300,6 +300,7 @@ function menu(e, x) {
   m.className = "menu";
   const voci = [["Rilevazione", () => rileva(x.path)],
     ["Post-scout: correzione e timecode", () => rivedi(x.path)],
+    ["Scout automatico", () => { location.href = "/bozza?path=" + encodeURIComponent(x.path); }, !x.video_ok],
     ["Tabellino della partita", () => { location.href = "/tabellino?path=" + encodeURIComponent(x.path); }],
     ["Montaggio video delle azioni", () => { location.href = "/montaggi?path=" + encodeURIComponent(x.corretto || x.path); }, !x.video_ok || !x.con_tempo],
     ["Apri la cartella del file", () => api("/api/apri-cartella", { path: x.path })]];

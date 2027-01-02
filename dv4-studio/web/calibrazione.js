@@ -290,7 +290,7 @@ function guida() {
   $("#nav").innerHTML = nav("/motore");
   const torna = Q.get("torna") || "/motore";
   $("#b-torna").href = torna;
-  $("#b-torna").textContent = torna.startsWith("/motore") ? "← Analisi video e modello" : torna.startsWith("/correzione") ? "← Post-scout" : "← Partite";
+  $("#b-torna").textContent = torna.startsWith("/motore") ? "← Analisi video e modello" : torna.startsWith("/correzione") ? "← Post-scout" : torna.startsWith("/bozza") ? "← Scout automatico" : "← Partite";
   try { K.info = await api("/api/calibra/apri", corpo()); }
   catch (e) { $("#titolo").textContent = "Calibrazione non disponibile"; $("#stato").textContent = e.message; return toast(e.message, true); }
   document.title = "Calibrazione · " + K.info.titolo + " · SpikeLabs";

@@ -550,7 +550,8 @@ def elenco_programma(inst):
         if n.endswith(".py"):
             f("dv4-vision-tracker/" + n)
     for n in ("azioni_lgbm.txt", "battute_lgbm.txt", "palla_alta_lgbm.txt", "azioni_reti.npz", "azioni_info.json", "yolo11s_1280.onnx",
-              "yolo11s_1280.ncnn.param", "yolo11s_1280.ncnn.bin", "vballnet_v4c.ncnn.param", "vballnet_v4c.ncnn.bin"):
+              "yolo11s_1280.ncnn.param", "yolo11s_1280.ncnn.bin", "vballnet_v4c.ncnn.param", "vballnet_v4c.ncnn.bin",
+              "bozza_battute_lgbm.txt", "bozza_battute2_lgbm.txt", "bozza_attacchi_lgbm.txt", "bozza_attacchi2_lgbm.txt", "bozza_info.json"):
         f("dv4-vision-tracker/modelli/" + n)
     est = "dv4-vision-tracker/esterni/fast-volleyball-tracking-inference"
     f(est + "/LICENSE")

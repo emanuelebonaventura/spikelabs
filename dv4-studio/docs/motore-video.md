@@ -15,6 +15,7 @@ Il motore sta in `../dv4-vision-tracker` (doc propria in quel `CLAUDE.md`). Qui 
 - `quota_battute(path)`: % ricezioni a > 1 s dalla battuta (soglia automatica `battute.QUOTA_NON_ALLINEATE` 20%).
 
 ## Pagine
+- `/bozza` Scout automatico: scout ricostruito dal video con `bozza.py` del motore (vedi bozza.md).
 - Partite → finestra "Analisi video" (`/?analisi=1` apre quella della partita attiva).
 - `/motore` "Analisi video e modello" (`motore.html/js/css`): partite della stagione e di addestramento, dettaglio con calibrazione, analisi, sincronizzazione, timecode battute, addestramento; riquadro Modello (Riaddestra, versioni precedenti, `modello_copia_attuale` prima di riaddestrare); "+ Partita di addestramento" copia lo scout in `dati/addestramento/<chiave>/`.
 - `/calibrazione?path=|chiave=&torna=` (`calibrazione.html/js/css`, `calibra_web.py`): punti sulle 7 linee (tasti 1-7, trascina, clic destro, rotellina zoom, F, Ctrl+Z, Ctrl+S), `court_calibration.solve`, file version 3 con `creato_da`, `.bak`, anteprima in `cache/calibrazioni`; il video si chiude dopo 60 s. API `/api/calibra/apri|calcola|salva|fotogramma|anteprima` (404 se il video non c'è). La finestra Tk `1_calibrate_court.py` non si usa più.

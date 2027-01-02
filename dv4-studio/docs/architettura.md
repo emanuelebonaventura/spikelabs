@@ -23,6 +23,7 @@
 | `salvataggi.py` | lucchetto per partita, versione del file, scrittura atomica, versioni precedenti |
 | `testo_dvw.py` | codifica cp1252 dei .dvw e sostituzione dei caratteri che non esistono in cp1252 |
 | `backup.py` | copia di sicurezza giornaliera in uno zip |
+| `bozza_partita.py` | scout automatico dal video: dati inseriti, proposta da uno scout, controlli (vedi bozza.md) |
 | `impostazioni.py` | file di configurazione accanto a `studio.py` (tasti, impostazioni, preferenze, alias, grafica, conversioni); `studio.py` ne riesporta le funzioni |
 | `aggiornamenti.py` | API di Preferenze → Aggiornamenti verso `strumenti/distro.py`; riesportate da `studio.py` |
 | `paradox.py` | lettura tabelle Paradox di DV4 (`TSq.DB`, `TDSq.db`, `TTasti.DB`) |
@@ -45,11 +46,11 @@
 | `rete_telefono.ps1` | priorità di rete del tethering e regola firewall UDP 9710 |
 
 ## Pagine web (`web/`, JS puro, niente build)
-`/` home · `/scout` Rilevazione · `/correzione` Post-scout · `/revisione` → 302 a `/correzione?path=<scout>` · `/analisi` · `/montaggi` · `/tabellino` · `/posizioni` · `/video` · `/motore` · `/calibrazione` · `/squadre` · `/combinazioni` · `/preferenze` · `/overlay` · panchina (`panchina.html`, servita da `panchina.py`).
+`/` home · `/scout` Rilevazione · `/bozza` Scout automatico · `/correzione` Post-scout · `/revisione` → 302 a `/correzione?path=<scout>` · `/analisi` · `/montaggi` · `/tabellino` · `/posizioni` · `/video` · `/motore` · `/calibrazione` · `/squadre` · `/combinazioni` · `/preferenze` · `/overlay` · panchina (`panchina.html`, servita da `panchina.py`).
 In comune: `comune.js` (api, toast, `nav()` con `MENU`, `dialog`, `scelta`, `confermaTema`, `Campo`, `FileStagione`, `Salvati`, `AliasSq`, `Pref`, `Diario`, `selettoreStagione`, `selettoreFile`, componenti video/telefono), `style.css` (token del tema), `tasti.js`, `regole.js`, `grafica.js`, `scout-engine.js` (gira anche in Node). Librerie locali in `web/lib/` (`hls.min.js` 1.5.17, `qrcode.js`): **nessun CDN**.
 
 ## Menu (`MENU` in `comune.js`)
-Partite · Rilevazione (Rilevazione, Video) · Post-scout (Correzione e tempi, Analisi video e modello `/motore`) · Analizza (Analisi, Montaggi, Tabellino, Posizioni) · Stagione (Stagioni e squadre, Combinazioni e chiamate). In fondo ⚑ segnala, ⚙ preferenze, ⏻ esci.
+Partite · Rilevazione (Rilevazione, Scout automatico, Video) · Post-scout (Correzione e tempi, Analisi video e modello `/motore`) · Analizza (Analisi, Montaggi, Tabellino, Posizioni) · Stagione (Stagioni e squadre, Combinazioni e chiamate). In fondo ⚑ segnala, ⚙ preferenze, ⏻ esci.
 
 ## Stato condiviso fra pagine (localStorage)
 `dv4studio.stagione` (stagione unica per tutte le pagine), `partita.attiva`, `scelta.<stagione>` (file selezionati per Analisi/Montaggi), `scout.ultima`, `scout.sessione`. Le chiavi elencate in `PREF_SCHEMA` passano invece da `preferenze.json` (vedi interfaccia.md).

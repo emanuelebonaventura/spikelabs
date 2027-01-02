@@ -77,7 +77,8 @@ def main(dest):
         if f.endswith(".py") and not salta(f):
             copia_file(os.path.join(MOTORE, f), os.path.join(m, f))
     for f in ("azioni_lgbm.txt", "battute_lgbm.txt", "palla_alta_lgbm.txt", "azioni_reti.npz", "azioni_info.json", "yolo11s_1280.onnx",
-              "yolo11s_1280.ncnn.param", "yolo11s_1280.ncnn.bin", "vballnet_v4c.ncnn.param", "vballnet_v4c.ncnn.bin"):
+              "yolo11s_1280.ncnn.param", "yolo11s_1280.ncnn.bin", "vballnet_v4c.ncnn.param", "vballnet_v4c.ncnn.bin",
+              "bozza_battute_lgbm.txt", "bozza_battute2_lgbm.txt", "bozza_attacchi_lgbm.txt", "bozza_attacchi2_lgbm.txt", "bozza_info.json"):
         src = os.path.join(MOTORE, "modelli", f)
         if os.path.isfile(src):
             copia_file(src, os.path.join(m, "modelli", f))

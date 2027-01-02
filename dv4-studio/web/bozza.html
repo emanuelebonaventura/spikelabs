@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Scout automatico · SpikeLabs</title>
+<link rel="stylesheet" href="/web/style.css">
+<link rel="stylesheet" href="/web/bozza.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">Spike<b>Labs</b></div>
+  <div id="nav"></div>
+  <div class="grow"></div>
+  <label class="small">Stagione <select id="sel-stagione"></select></label>
+  <select id="sel-partita" title="Partite della stagione scelta"></select>
+  <button id="b-nuovo" class="primary" title="Partita nuova da un video, senza scout">+ Nuovo scout</button>
+  <span id="save-state" class="save-state"></span>
+</header>
+
+<main class="bz">
+  <section class="bz-vista">
+    <div class="bz-video"><video id="v" preload="metadata"></video><div id="v-msg" class="bz-msg hidden"></div></div>
+    <div class="bz-tempo">
+      <button data-d="-10">−10 s</button><button data-d="-1">−1 s</button><button id="b-play" class="icon" title="Spazio">▶</button>
+      <button data-d="1">+1 s</button><button data-d="10">+10 s</button>
+      <input type="range" id="t-slider" min="0" max="1" step="0.1" value="0">
+      <span id="t-lbl" class="bz-tlbl">0:00:00</span>
+      <select id="v-vel" title="Velocità"><option value="1">1x</option><option value="2">2x</option><option value="4">4x</option><option value="8">8x</option></select>
+    </div>
+    <div id="sotto"></div>
+  </section>
+  <aside class="bz-side">
+    <h2 id="titolo">Scout automatico</h2>
+    <p class="small" id="file"></p>
+    <div class="seg" id="viste"><button data-v="dati" class="on">Dati</button><button data-v="ric">Ricostruzione</button></div>
+    <div id="pannello"></div>
+  </aside>
+</main>
+<footer class="bz-piede" id="piede"></footer>
+
+<div id="dlg" class="modal hidden"><div class="card" id="dlg-card"></div></div>
+<script src="/web/comune.js"></script>
+<script src="/web/scout-engine.js"></script>
+<script src="/web/bozza-righe.js"></script>
+<script src="/web/bozza.js"></script>
+</body>
+</html>

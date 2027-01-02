@@ -27,7 +27,7 @@ async function avvio() {
     document.body.classList.add("incorporato");
   }
   if (qs.get("path")) { if (!R.incorporato) history.replaceState(null, "", "/scout"); apriPartita(qs.get("path")); }
-  else if (qs.get("nuova")) { history.replaceState(null, "", "/scout"); $("#btn-nuova").click(); }
+  else if (qs.get("nuova")) { R.auto = qs.get("poi") === "bozza"; history.replaceState(null, "", "/scout"); $("#btn-nuova").click(); }
   else {
     const ultima = store.get("scout.ultima", "");
     if (ultima && (R.elenco || []).some((x) => x.path === ultima)) apriPartita(ultima, true);   // si riprende solo se della stagione scelta
@@ -77,7 +77,8 @@ $("#btn-nuova").onclick = () => {
   const oggi = new Date();
   const anno = oggi.getMonth() >= 6 ? oggi.getFullYear() : oggi.getFullYear() - 1;
   const opt = sq.map((t) => `<option value="${esc(t.codice)}">${esc(t.nome)} (${esc(t.codice)})</option>`).join("");
-  dialog(`<h2>Nuova partita</h2>
+  dialog(`<h2>${R.auto ? "Nuovo scout automatico" : "Nuova partita"}</h2>
+    ${R.auto ? `<p class="note">Partita della stagione <b>${esc(R.nome)}</b>, senza codici. Dopo la creazione: risultati, formazioni e ricostruzione dal video.</p>` : ""}
     <div class="form" style="grid-template-columns:1fr 1fr">
       <label>Squadra di casa<span class="n-sq"><select id="n-casa">${opt}</select><input type="color" id="n-col-casa" title="Colore della squadra di casa"></span></label>
       <label>Squadra ospite<span class="n-sq"><select id="n-osp">${opt}</select><input type="color" id="n-col-osp" title="Colore della squadra ospite"></span></label>
@@ -90,12 +91,12 @@ $("#btn-nuova").onclick = () => {
       <label>Fase<input type="text" id="n-fase"></label>
     </div>
     <div class="form" style="grid-template-columns:1fr">
-      <label>Video<span style="display:flex;gap:8px;align-items:center"><input type="text" id="n-video" placeholder="nessuno: rilevazione live senza video" style="flex:1" readonly><button id="n-vsc">Seleziona…</button><button id="n-vno">Nessuno</button></span></label>
+      <label>Video<span style="display:flex;gap:8px;align-items:center"><input type="text" id="n-video" placeholder="${R.auto ? "video della partita intera, ripresa da dietro il campo" : "nessuno: rilevazione live senza video"}" style="flex:1" readonly><button id="n-vsc">Seleziona…</button><button id="n-vno" class="${R.auto ? "hidden" : ""}">Nessuno</button></span></label>
     </div>
-    <div class="row-actions"><div class="grow"></div><button onclick="chiudiDialog()">Annulla</button><button class="primary" id="n-ok">Crea e inizia</button></div>`);
+    <div class="row-actions"><div class="grow"></div><button onclick="chiudiDialog()">Annulla</button><button class="primary" id="n-ok">${R.auto ? "Crea" : "Crea e inizia"}</button></div>`);
   if (sq[1]) $("#n-osp").value = sq[1].codice;
   const aq = sq.find((t) => /aquila/i.test(t.nome));
-  if (aq) $("#n-casa").value = aq.codice;
+  if (aq && !R.auto) $("#n-casa").value = aq.codice;            // lo scout automatico serve soprattutto per gli avversari
   // colore: proposto quello usato l'ultima volta per la squadra nella stagione
   const colSq = () => { $("#n-col-casa").value = coloreProposto((R.st.squadre[$("#n-casa").value] || {}).colore, "*");
     $("#n-col-osp").value = coloreProposto((R.st.squadre[$("#n-osp").value] || {}).colore, "a"); notaColori(); };
@@ -107,6 +108,7 @@ $("#btn-nuova").onclick = () => {
   $("#n-vno").onclick = () => { $("#n-video").value = ""; };
   $("#n-ok").onclick = async () => {
     if ($("#n-casa").value === $("#n-osp").value) return toast("Casa e ospite sono la stessa squadra", true);
+    if (R.auto && !$("#n-video").value) return toast("Video della partita mancante", true);
     const d = $("#n-data").value.split("-");
     const meta = { data: `${d[2]}/${d[1]}/${d[0]}`, ora: $("#n-ora").value.replace(":", ".") + ".00", annata: $("#n-annata").value.trim(),
       competizione: $("#n-comp").value.trim(), fase: $("#n-fase").value.trim(), giornata: $("#n-giornata").value.trim() };
@@ -114,7 +116,9 @@ $("#btn-nuova").onclick = () => {
     try {
       const colori = { "*": toTcolor($("#n-col-casa").value), a: toTcolor($("#n-col-osp").value) };
       const { path } = await api("/api/scout/nuova", { stagione: R.nome, casa: $("#n-casa").value, ospite: $("#n-osp").value, meta, colori, video: $("#n-video").value });
-      R.inApertura = true; chiudiDialog(); await apriPartita(path);
+      R.inApertura = true; chiudiDialog();
+      if (R.auto) { location.href = "/bozza?path=" + encodeURIComponent(path); return; }
+      await apriPartita(path);
     } catch (e) { toast(e.message, true); R.inApertura = false; }
   };
 };
@@ -1276,7 +1280,7 @@ function chiudiDialog() {
   $("#dlg-card").style.maxWidth = "";
   if (typeof dialogoMenu !== "undefined" && dialogoMenu) { dialogoMenu.via(); dialogoMenu = null; }
   if (R.tornaElenco) { R.tornaElenco = false; $("#codes").focus({ preventScroll: true }); } else input.focus();
-  if (!R.path && !R.inApertura) location.href = "/";   // nuova partita annullata: niente schermata vuota, si torna alle Partite
+  if (!R.path && !R.inApertura) location.href = R.auto ? "/bozza" : "/";   // nuova partita annullata: niente schermata vuota, si torna alle Partite
 }
 function rosa(team) { return (R.dati.squadre[team].giocatori || []).slice().sort((a, b) => a.numero - b.numero); }
 /* gira la formazione scritta nella finestra di una posizione (richiesta dell'utente): avanti come al cambio
