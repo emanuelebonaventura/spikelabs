@@ -20,6 +20,7 @@ import mimetypes
 import os
 import re
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -36,6 +37,7 @@ PARTITE_JSON = os.path.join(DATI, "partite.json")
 WEB = os.path.join(HERE, "web")
 sys.path.insert(0, TRACKER)
 import percorsi  # noqa: E402
+import sistema  # noqa: E402
 # cache dei video convertiti: di questo PC, fuori dalla cartella che va su Drive (percorsi.LOCALE);
 # la vecchia dv4-studio/cache vale finché c'è (si sposta a server spento)
 CACHE = os.path.join(percorsi.LOCALE, "cache")
@@ -43,11 +45,11 @@ if not os.path.isdir(CACHE) and os.path.isdir(os.path.join(HERE, "cache")):
     CACHE = os.path.join(HERE, "cache")
 VENV_PY = percorsi.python_exe()
 PORT = 8765
-NO_WINDOW = 0x08000000 | 0x00000200          # CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP
+NO_WINDOW = sistema.NASCOSTO
 # lavori in sottofondo (motore, addestramento, conversioni): priorità sotto il normale (BELOW_NORMAL_PRIORITY_CLASS,
 # ereditata dai loro ffmpeg) perché, con il PC carico, Chrome (Rilevazione, Post-scout) e la registrazione vengano
 # prima; senza contesa vanno alla stessa velocità
-SOTTOFONDO = NO_WINDOW | 0x00004000
+SOTTOFONDO = sistema.SOTTOFONDO               # su Linux la priorità la dà sistema.basso(comando)
 
 sys.path.insert(0, TRACKER)
 from dvw import Match  # noqa: E402
@@ -218,7 +220,7 @@ def start_conversion(name, info):
         # mancanti il conteggio non coincide con l'orologio del video, che è quello di DV4)
         cmd = [ffmpeg(), "-hide_banner", "-y", "-i", src, "-map", "0:v:0", "-an", "-c:v", "libx264", "-preset", "veryfast",
                "-crf", "23", "-pix_fmt", "yuv420p", "-fps_mode", "passthrough", "-movflags", "+faststart", tmp]
-        p = subprocess.Popen(cmd, stderr=subprocess.PIPE, text=True, errors="ignore", creationflags=SOTTOFONDO)
+        p = subprocess.Popen(sistema.basso(cmd), stderr=subprocess.PIPE, text=True, errors="ignore", creationflags=SOTTOFONDO)
         for line in p.stderr:
             m = re.search(r"time=(\d+):(\d+):([\d.]+)", line)
             if m:
@@ -249,7 +251,7 @@ def start_sync(name, dopo=None, mancanti=False):
                        "messaggio": "Avvio ricerca attacchi non scritti…" if mancanti else "Avvio sincronizzazione…"}
 
     def run():
-        p = subprocess.Popen([VENV_PY, "-u", os.path.join(TRACKER, "sincronizza.py"), name] + (["--mancanti"] if mancanti else []), cwd=TRACKER,
+        p = subprocess.Popen(sistema.basso([VENV_PY, "-u", os.path.join(TRACKER, "sincronizza.py"), name] + (["--mancanti"] if mancanti else [])), cwd=TRACKER,
                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="ignore",
                              creationflags=SOTTOFONDO, env={**os.environ, "PYTHONIOENCODING": "utf-8"})
         last = ""
@@ -646,7 +648,7 @@ def modello_addestra():
     modello_copia_attuale()                    # il modello in uso resta fra le versioni (si può ripristinare)
 
     def run():
-        p = subprocess.Popen([VENV_PY, "-u", os.path.join(TRACKER, "sincronizza.py"), "--addestra"], cwd=TRACKER,
+        p = subprocess.Popen(sistema.basso([VENV_PY, "-u", os.path.join(TRACKER, "sincronizza.py"), "--addestra"]), cwd=TRACKER,
                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="ignore",
                              creationflags=SOTTOFONDO, env={**os.environ, "PYTHONIOENCODING": "utf-8"})
         last = ""
@@ -1105,6 +1107,8 @@ def _cond_firewall(forza=False):
 
 
 def _cond_firewall_leggi():
+    if not sistema.WINDOWS:                # nessuna regola da leggere: la pagina non mostra avvisi
+        return None
     cmd = (f"(Get-NetFirewallRule -DisplayName '{condivisione.REGOLA_FW}' -ErrorAction SilentlyContinue"
            " | Where-Object { $_.Enabled -eq 'True' } | Measure-Object).Count")
     try:
@@ -1116,6 +1120,8 @@ def _cond_firewall_leggi():
 
 
 def _cond_firewall_configura():
+    if not sistema.WINDOWS:
+        raise ValueError(f"Configurazione automatica disponibile solo su Windows: su Linux aprire la porta TCP {condivisione.PORTA} nel firewall")
     import ctypes
     _cond_fw["quando"] = None
     _cond_fw["diretta_fino"] = time.monotonic() + COND_FW_DOPO
@@ -2002,7 +2008,7 @@ def backup_azione(body):
         d = backup.stato()["cartella"]
         if not os.path.isdir(d):
             raise ValueError("Cartella non ancora creata: nessuna copia eseguita")
-        os.startfile(d)  # noqa: S606
+        sistema.apri(d)
         return {"ok": True}
     raise ValueError("azione sconosciuta")
 
@@ -3299,7 +3305,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(diario.pacchetto(int(body.get("giorni") or 3)))
             if u.path == "/api/diario/apri":
                 os.makedirs(diario.DIR, exist_ok=True)
-                os.startfile(diario.DIR)  # noqa: S606
+                sistema.apri(diario.DIR)
                 return self._json({"ok": True})
             if u.path == "/api/overlay":
                 return self._json(overlay_aggiorna(body))
@@ -3593,6 +3599,8 @@ def edge_exe():
     r"""Dove sta Edge su questo PC. Le installazioni nuove lo mettono in
     Program Files (x86)\Microsoft\EdgeCore\<versione>\msedge.exe, non più solo in
     Microsoft\Edge\Application: se non lo si trova la finestra non si apre."""
+    if not sistema.WINDOWS:
+        return ""
     fissi = [r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
              r"C:\Program Files\Microsoft\Edge\Application\msedge.exe"]
     for exe in fissi:
@@ -3619,7 +3627,9 @@ def edge_exe():
 def chrome_exe():
     r"""Dove sta Chrome (scelta dell'utente: la finestra si apre in Chrome, Edge solo
     se Chrome manca). Prima la versione normale, poi Beta, Dev e Canary: su questo PC
-    c'è solo Chrome Beta, in Program Files\Google\Chrome Beta\Application."""
+    c'è solo Chrome Beta, in Program Files\Google\Chrome Beta\Application. Linux: sistema.browser()."""
+    if not sistema.WINDOWS:
+        return sistema.browser()
     local = os.environ.get("LOCALAPPDATA", "")
     for canale in ("Chrome", "Chrome Beta", "Chrome Dev", "Chrome SxS"):
         for base in (r"C:\Program Files\Google", r"C:\Program Files (x86)\Google",
@@ -3733,6 +3743,8 @@ def main():
         backup.avvia(diario.evento)
     if not a.no_window:
         open_window(url)
+    if os.name != "nt":                     # chiusura da fuori (fine sessione, spegnimento): si passa dal finally qui sotto
+        signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     try:
         srv.serve_forever()
     finally:

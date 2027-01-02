@@ -8,13 +8,16 @@ con "tutta l'azione" si parte dalla battuta e si finisce al punto.
 """
 import os
 import subprocess
+import sys
 import threading
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "dv4-vision-tracker"))
+import sistema  # noqa: E402
 
 SKILL = {"S": "Battuta", "R": "Ricezione", "E": "Alzata", "A": "Attacco", "B": "Muro", "D": "Difesa",
          "F": "Free ball", "&": "Azione non attribuita"}
 TIPO = {"H": "alta", "M": "mezza", "Q": "veloce", "T": "tesa", "U": "super", "N": "fast", "O": "altro"}
-NO_WINDOW = 0x08000000 | 0x00000200
-SOTTOFONDO = NO_WINDOW | 0x00004000          # BELOW_NORMAL_PRIORITY_CLASS: come i lavori di studio.py
+SOTTOFONDO = sistema.SOTTOFONDO              # priorità sotto il normale: come i lavori di studio.py
 
 
 def campi(code):
@@ -148,7 +151,7 @@ def _png(dati, path):
 def _esegui(cmd, cosa):
     # -nostdin: ffmpeg non legge la console (il server gira con pythonw, senza console)
     cmd = [cmd[0], "-nostdin", *cmd[1:]]
-    r = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="ignore",
+    r = subprocess.run(sistema.basso(cmd), stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="ignore",
                        creationflags=SOTTOFONDO)
     if r.returncode != 0:
         raise RuntimeError(f"{cosa}: {r.stderr.strip()[-200:]}")

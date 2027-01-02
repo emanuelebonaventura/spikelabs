@@ -3,7 +3,7 @@ mi serve che sia trasportabile").
 
 - RADICE: la cartella che contiene dv4-studio e dv4-vision-tracker. Può stare su Google Drive: dentro ci sono
   programma, stagioni, modello e materiale del motore (dati/*.npz, dati/calibrazioni).
-- LOCALE: %LOCALAPPDATA%\\SpikeLabs, solo di questo PC e fuori da Drive: Python (venv), cache dei video convertiti,
+- LOCALE: %LOCALAPPDATA%\\SpikeLabs (Linux: ~/.local/share/SpikeLabs), solo di questo PC e fuori da Drive: Python (venv), cache dei video convertiti,
   pc.json con le cartelle dei video di questo PC.
 - I video non viaggiano: ogni PC ha la sua copia, anche in cartelle diverse. Un percorso di video che su questo PC
   non esiste (Camera0= del .dvw, partite.json) si ritrova per NOME DEL FILE nelle cartelle dei video di questo PC.
@@ -17,11 +17,13 @@ import sys
 import threading
 import time
 
+import sistema
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 RADICE = os.path.dirname(HERE)
 DATI = os.path.join(HERE, "dati")
 CALIBRAZIONI = os.path.join(DATI, "calibrazioni")
-LOCALE = os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "SpikeLabs")
+LOCALE = sistema.cartella_locale()
 PC_JSON = os.path.join(LOCALE, "pc.json")
 os.makedirs(CALIBRAZIONI, exist_ok=True)
 VIDEO_EXT = (".mp4", ".avi", ".mkv", ".mov", ".mts", ".m4v", ".wmv", ".mpg", ".mpeg")
@@ -29,16 +31,15 @@ VIDEO_EXT = (".mp4", ".avi", ".mkv", ".mov", ".mts", ".m4v", ".wmv", ".mpg", ".m
 
 def python_exe(finestra=False):
     """Il Python di SpikeLabs su questo PC: quello installato in LOCALE (Installa SpikeLabs.bat), se no il .venv
-    vecchio accanto al motore, se no quello che sta girando. finestra=False → python.exe, True → pythonw.exe."""
-    nome = "pythonw.exe" if finestra else "python.exe"
+    vecchio accanto al motore, se no quello che sta girando. finestra=True → pythonw.exe (Windows)."""
     for v in (os.path.join(LOCALE, "venv"), os.path.join(HERE, ".venv")):
-        sp = os.path.join(v, "Lib", "site-packages")
+        py, sp = sistema.python_di(v, finestra), sistema.pacchetti_di(v)
         # solo un'installazione completa (2026-10-19: un venv a metà, senza ffmpeg e lightgbm, bloccava tutto)
-        if os.path.exists(os.path.join(v, "Scripts", nome)) and all(
+        if os.path.exists(py) and all(
                 os.path.isdir(os.path.join(sp, m)) for m in ("imageio_ffmpeg", "lightgbm", "cv2")):
-            return os.path.join(v, "Scripts", nome)
+            return py
     exe = sys.executable
-    alt = os.path.join(os.path.dirname(exe), nome)
+    alt = os.path.join(os.path.dirname(exe), os.path.basename(sistema.python_di("", finestra)))
     return alt if os.path.exists(alt) else exe
 
 
@@ -92,6 +93,7 @@ def trova_video(path, accanto=None):
     si trova). Se non c'è, il percorso com'era."""
     if not path:
         return path
+    path = sistema.nativo(path, RADICE)
     if os.path.exists(path):
         return path
     nome = os.path.basename(path.replace("\\", "/")).lower()
@@ -137,7 +139,7 @@ def _con_jolly(path, nome):
     diventano '?'. Qui '?' vale un carattere qualsiasi: prima nella cartella scritta, poi nelle cartelle dei video."""
     import fnmatch
     schema = _schema_jolly(nome)
-    v = _jolly_in(os.path.dirname(path.replace("/", "\\")), nome)
+    v = _jolly_in(os.path.dirname(os.path.normpath(path)), nome)
     if v:
         return v
     with _lock:
@@ -196,7 +198,7 @@ def risolvi(info, base=DATI):
     p = dict(info)
     for k in ("dvw", "dvw_non_sync", "dvw_verita", "video", "calibrazione"):
         if isinstance(p.get(k), str) and p[k]:
-            p[k] = os.path.normpath(os.path.join(base, p[k]))
+            p[k] = os.path.normpath(os.path.join(base, sistema.nativo(p[k], RADICE)))
     if p.get("video"):
         p["video"] = trova_video(p["video"])
     if p.get("video") or p.get("calibrazione"):
@@ -212,6 +214,8 @@ NASCOSTA = ".spikelabs"
 
 
 def _nascondi(cartella):
+    if not sistema.WINDOWS:                              # il punto davanti al nome basta
+        return
     try:
         import ctypes
         ctypes.windll.kernel32.SetFileAttributesW(cartella, 0x2)      # FILE_ATTRIBUTE_HIDDEN

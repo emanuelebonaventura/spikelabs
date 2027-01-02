@@ -15,6 +15,7 @@ Script in `ricerca/`. Esiti in breve.
 
 - **Altri LightGBM** (più regolare; 63 foglie e 700 alberi): uguali a quello in uso (≥ 2 s 4,5-4,6%).
 - **Rete temporale da sola** al posto di LightGBM: entro 1 s 95,0% contro 95,4%; meno tempi esatti con l'obiettivo a istanti, più errori ≥ 2 s con quello a sequenza (6,4%).
+- **Più reti o reti più grandi sui tempi** (24 partite, 6 gruppi; in uso: giusti 85,7%, esatti 65,7%, ≥ 2 s 4,2%): media di 3 reti per tipo, anche con 3 LightGBM, +0,1 punti di giusti (intervallo al 95% da −0,3 a +0,4), ≥ 2 s 4,1%; reti da 192 canali e 6 livelli −0,9 punti. Cambiare seme sposta quanto questi guadagni: con le feature attuali il limite è nei segnali e nei tempi salvati, non nel modello.
 - **Quattro partite in più nell'addestramento** (GIR, LET27, VIL26, CBR27): nessun guadagno reale sui tempi.
 - **RAVEL-VB-013** (giocatori, palla e tocchi in un solo modello, 9 fotogrammi 640×360, ONNX, licenza MIT, 230 fps in DirectML) aggiunto al motore, 7 partite con video, 1.962 azioni, ogni partita prevista da un modello addestrato sulle altre: ≥ 2 s 2,85 → 2,55-2,70%, giusti 87,5 → 86,6-88,4% secondo il peso; 3-6 azioni in tutto. Da solo, addestrato su 6 partite: giusti 88,2%, esatti 54,9%, ≥ 2 s 3,72%. Non integrato.
 - **VNL-STES** (tocchi di pallavolo dai fotogrammi): codice e dati pubblici, pesi non trovati.

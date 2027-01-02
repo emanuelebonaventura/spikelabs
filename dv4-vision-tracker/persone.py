@@ -1,4 +1,4 @@
-"""Rilevamento persone nel video (YOLO in ONNX, DirectML o CPU: vedi dispositivo.py).
+"""Rilevamento persone nel video (YOLO11s; scheda video o CPU: vedi dispositivo.py).
 
 Per ogni campione (5 al secondo) salva i riquadri delle persone in pixel del
 video originale. I piedi (centro del bordo basso) si portano in cm sul campo
@@ -39,11 +39,13 @@ def export():
 
 
 def session():
-    import onnxruntime as ort
     import dispositivo
-    s = ort.InferenceSession(MODEL_ONNX, providers=dispositivo.providers())
+    s = dispositivo.sessione(MODEL_ONNX)
     print("esecuzione su:", s.get_providers()[0])
     return s
+
+
+ZERO_UNO = np.arange(256, dtype=np.float32) / 255.0      # byte -> 0..1 con cv2.LUT: come dividere, 5 volte più veloce
 
 
 def letterbox(img):
@@ -53,7 +55,9 @@ def letterbox(img):
     top, left = (IMGSZ[0] - nh) // 2, (IMGSZ[1] - nw) // 2
     out = np.full((IMGSZ[0], IMGSZ[1], 3), 114, np.uint8)
     out[top:top + nh, left:left + nw] = cv2.resize(img, (nw, nh), interpolation=cv2.INTER_AREA)
-    blob = out[:, :, ::-1].transpose(2, 0, 1)[None].astype(np.float32) / 255.0
+    blob = np.empty((1, 3, *IMGSZ), np.float32)
+    for k, piano in enumerate(reversed(cv2.split(out))):                # BGR -> RGB
+        cv2.LUT(piano, ZERO_UNO, blob[0, k])
     return blob, r, left, top
 
 
@@ -67,11 +71,11 @@ def detect(sess, img, with_ball=False, pronta=None):
     `pronta`: il risultato di letterbox(img) gia' calcolato (img non serve).
     """
     blob, r, left, top = pronta or letterbox(img)
-    pred = sess.run(None, {sess.get_inputs()[0].name: blob})[0][0]   # (84, N): cx cy w h + 80 classi
+    pred = sess.run(None, {sess.get_inputs()[0].name: blob})[0][0]   # (84, N): cx cy w h + 80 classi; ncnn (6, N): + persona, palla
     people = _people(pred, r, left, top)
     if not with_ball:
         return people
-    bc = pred[4 + BALL_CLASS]
+    bc = pred[4 + BALL_CLASS] if len(pred) > 6 else pred[5]
     k = bc > BALL_CONF
     balls = np.c_[(pred[0, k] - left) / r, (pred[1, k] - top) / r, bc[k]].astype(np.float32)
     if len(balls) > 1:

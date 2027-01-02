@@ -22,6 +22,7 @@ from tkinter import messagebox, ttk
 from verita import HERE, partite
 
 import percorsi  # noqa: E402
+import sistema  # noqa: E402
 VENV_PY = percorsi.python_exe()
 LOG_DIR = os.path.join(HERE, "dati", "log")
 STEPS = [  # chiave, titolo, script, serve la calibrazione
@@ -36,8 +37,8 @@ OK, WARN, ERR, ACCENT, BTN = "#5fd38d", "#f2b632", "#ff6b6b", "#f2b632", "#3a3a4
 FONT, FONT_B = ("Segoe UI", 10), ("Segoe UI", 10, "bold")
 # NEW_PROCESS_GROUP | NO_WINDOW: console invisibile, ereditata anche dal processo figlio che il
 # python.exe del .venv avvia (con DETACHED_PROCESS il figlio si aprirebbe una finestra nera sua).
-# BELOW_NORMAL_PRIORITY_CLASS (0x4000), ereditata dal figlio: SpikeLabs resta reattivo mentre l'analisi gira.
-DETACHED = 0x00000200 | 0x08000000 | 0x00004000
+# Priorità sotto il normale, ereditata dal figlio: SpikeLabs resta reattivo mentre l'analisi gira. Su Linux: sessione
+# propria e nice (sistema.staccato, sistema.basso).
 
 
 def step_status(step, name, info):
@@ -124,8 +125,8 @@ def launch(step, name):
     py = VENV_PY if os.path.exists(VENV_PY) else sys.executable
     with open(os.path.join(LOG_DIR, f"{step}_{name}.txt"), "w", encoding="utf-8") as out, \
             open(os.path.join(LOG_DIR, f"{step}_{name}.err"), "w", encoding="utf-8") as err:
-        subprocess.Popen([py, "-u", os.path.join(HERE, script), name], cwd=HERE,
-                         stdout=out, stderr=err, creationflags=DETACHED)
+        subprocess.Popen(sistema.basso([py, "-u", os.path.join(HERE, script), name]), cwd=HERE,
+                         stdin=subprocess.DEVNULL, stdout=out, stderr=err, **sistema.staccato())
 
 
 def launch_unificato(passi, name):
@@ -154,8 +155,8 @@ def launch_unificato(passi, name):
     with open(os.path.join(LOG_DIR, f"unificato_{name}.txt"), "w", encoding="utf-8") as out, \
             open(err_uni, "w", encoding="utf-8") as err:
         subprocess.Popen(
-            [py, "-u", os.path.join(HERE, "analizza_video.py"), name, "--passi", ",".join(passi)],
-            cwd=HERE, stdout=out, stderr=err, creationflags=DETACHED,
+            sistema.basso([py, "-u", os.path.join(HERE, "analizza_video.py"), name, "--passi", ",".join(passi)]),
+            cwd=HERE, stdin=subprocess.DEVNULL, stdout=out, stderr=err, **sistema.staccato(),
         )
 
 

@@ -18,6 +18,7 @@ Due cose, tutte e due con ffmpeg (quello di imageio-ffmpeg, lo stesso dei montag
 Chi rileva dal vivo prende il tempo di ogni codice da qui (secondi dall'inizio della
 registrazione), così a fine partita lo scout è già sincronizzato col file.
 """
+import glob
 import json
 import os
 import re
@@ -27,11 +28,12 @@ import threading
 import time
 
 import montaggio
+import sistema
 import telefono
 
 NO_WINDOW = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
 # unione delle parti a registrazione finita: sotto il normale (la cattura e la diretta restano a priorità normale)
-SOTTOFONDO = NO_WINDOW | (subprocess.BELOW_NORMAL_PRIORITY_CLASS if os.name == "nt" else 0)
+SOTTOFONDO = sistema.SOTTOFONDO
 
 # risoluzioni e fps proposti dalla pagina (altezza, etichetta)
 RISOLUZIONI = [("originale", 0), ("1080p (1920x1080)", 1080), ("720p (1280x720)", 720), ("480p (854x480)", 480)]
@@ -69,7 +71,7 @@ def chiudi_processi_orfani():
     """Chiude ffmpeg/cloudflared di SpikeLabs rimasti senza il loro server: il processo che li ha avviati non esiste
     più (o non è più un python). Quelli di un altro SpikeLabs acceso (es. i test) non si toccano. Restituisce i PID."""
     if os.name != "nt":
-        return []
+        return _chiudi_orfani_linux()
     filtro = " -or ".join(f"$_.CommandLine -like '*{m}*'" for m in _ORFANI)
     ps = ("$t = Get-CimInstance Win32_Process; $n = @{}; $t | ForEach-Object { $n[[int]$_.ProcessId] = [string]$_.Name }; "
           "$t | Where-Object { ($_.Name -like 'ffmpeg*' -or $_.Name -like 'cloudflared*') -and "
@@ -83,6 +85,29 @@ def chiudi_processi_orfani():
     pids = [int(x) for x in r.stdout.split() if x.strip().isdigit() and int(x) != os.getpid()]
     for pid in pids:
         subprocess.run(["taskkill", "/F", "/PID", str(pid)], capture_output=True, creationflags=NO_WINDOW)
+    if pids:
+        _diario("processi-orfani-chiusi", pid=pids)
+    return pids
+
+
+def _chiudi_orfani_linux():
+    """Come sopra, con psutil: su Linux un processo rimasto solo passa a init/systemd, quindi il padre non è un python."""
+    try:
+        import psutil
+    except ImportError:
+        return []
+    pids = []
+    for p in psutil.process_iter(["name", "cmdline"]):
+        try:
+            if not (p.info["name"] or "").startswith(("ffmpeg", "cloudflared")):
+                continue
+            riga = " ".join(p.info["cmdline"] or [])
+            padre = p.parent()
+            if any(m in riga for m in _ORFANI) and not (padre and padre.name().startswith("python")):
+                p.kill()
+                pids.append(p.pid)
+        except psutil.Error:
+            pass
     if pids:
         _diario("processi-orfani-chiusi", pid=pids)
     return pids
@@ -256,7 +281,7 @@ def unisci(ff, parti, out, altezza=0, fps="originale", qualita=20, aggiorna=None
             cmd += ["-movflags", "+faststart", tmp]
             avanza(2, "riconverto…")
 
-        p = subprocess.Popen(cmd, stderr=subprocess.PIPE, text=True, errors="ignore", creationflags=SOTTOFONDO)
+        p = subprocess.Popen(sistema.basso(cmd), stderr=subprocess.PIPE, text=True, errors="ignore", creationflags=SOTTOFONDO)
         coda = []
         for riga in p.stderr:
             coda = (coda + [riga.strip()])[-12:]
@@ -293,11 +318,51 @@ def unisci(ff, parti, out, altezza=0, fps="originale", qualita=20, aggiorna=None
 
 
 # ------------------------------------------------------------------ periferiche di cattura
+def _telecamere_v4l2(ff):
+    """Telecamere su Linux (Video4Linux). Una webcam crea più /dev/video*: contano solo quelli che danno immagini.
+    L'id è il collegamento stabile /dev/v4l/by-id, che non cambia con l'ordine in cui si attaccano."""
+    stabili = {os.path.realpath(x): x for x in glob.glob("/dev/v4l/by-id/*")}
+    out = []
+    for d in sorted(glob.glob("/dev/video*"), key=lambda x: (len(x), x)):
+        if "fps" not in _formati_v4l2(ff, d) and not re.search(r"\d+x\d+", _formati_v4l2(ff, d)):
+            continue
+        try:
+            with open(f"/sys/class/video4linux/{os.path.basename(d)}/name", encoding="utf-8") as f:
+                nome = f.read().strip()
+        except OSError:
+            nome = d
+        out.append({"nome": nome or d, "id": stabili.get(d, d)})
+    return out
+
+
+def _formati_v4l2(ff, dev):
+    return _esegui([ff, "-hide_banner", "-f", "v4l2", "-list_formats", "all", "-i", dev]).stderr
+
+
+def _opzioni_v4l2(ff, dev):
+    """Modalità di una telecamera v4l2. ffmpeg elenca formati e misure ma non i fotogrammi al secondo: si propongono
+    30 e, in MJPEG, anche 60; se la telecamera non li regge il driver usa i suoi."""
+    out = []
+    for riga in _formati_v4l2(ff, dev).splitlines():
+        m = re.search(r"(Raw|Compressed)\s*:\s*(\S+)\s*:.*?:\s*(.+)$", riga)
+        if not m:
+            continue
+        compresso, fmt = m.group(1) == "Compressed", m.group(2)
+        for w, h in {(int(a), int(b)) for a, b in re.findall(r"(\d+)x(\d+)", m.group(3))}:
+            for fps in ((30.0, 60.0) if compresso else (30.0,)):
+                out.append({"etichetta": f"{w}x{h} @{fps:g} ({fmt})", "tipo": "vcodec" if compresso else "pixel_format",
+                            "formato": fmt, "larghezza": w, "altezza": h, "fps": fps})
+    return out
+
+
 def periferiche(ff):
     """Telecamere e microfoni collegati (DirectShow). Il nome alternativo @device_… è
     più solido del nome visibile, che può avere virgolette e accenti."""
-    err = _esegui([ff, "-hide_banner", "-list_devices", "true", "-f", "dshow", "-i", "dummy"]).stderr
     video, audio, ultimo = [], [], None
+    if sistema.WINDOWS:
+        err = _esegui([ff, "-hide_banner", "-list_devices", "true", "-f", "dshow", "-i", "dummy"]).stderr
+    else:
+        err, video = "", _telecamere_v4l2(ff)
     for riga in err.splitlines():
         m = re.search(r'"([^"]+)"\s*\((video|audio)\)', riga)
         if m:
@@ -323,9 +388,12 @@ def opzioni(ff, id_periferica):
         et = (f"{f['larghezza']}x{f['altezza']} @{f['fps']} · scelto sul telefono" if f
               else "formato scelto sul telefono (1080p · 30 o 60 fps)")
         return [{"etichetta": et, "formato": "", "larghezza": 0, "altezza": 0, "fps": 0, "predefinita": True}]
-    err = _esegui([ff, "-hide_banner", "-list_options", "true", "-f", "dshow",
-                   "-i", "video=" + id_periferica]).stderr
     viste, out = set(), []
+    if sistema.WINDOWS:
+        err = _esegui([ff, "-hide_banner", "-list_options", "true", "-f", "dshow",
+                       "-i", "video=" + id_periferica]).stderr
+    else:
+        err, out = "", _opzioni_v4l2(ff, id_periferica)
     for riga in err.splitlines():
         m = re.search(r"(vcodec|pixel_format)=(\S+).*?max s=(\d+)x(\d+) fps=([\d.]+)", riga)
         if not m:
@@ -359,6 +427,11 @@ def _ingresso(cfg):
     """Argomenti di ffmpeg per aprire la webcam (DirectShow) o lo schermo con la modalità scelta."""
     dev, fmt = cfg.get("periferica", ""), cfg.get("formato", "")
     w, h, fps = int(cfg.get("larghezza") or 0), int(cfg.get("altezza") or 0), cfg.get("fps") or ""
+    if not sistema.WINDOWS:
+        if dev == SCHERMO:                                # X11 (o XWayland); su Wayland puro lo schermo resta nero
+            return ["-f", "x11grab", "-framerate", str(fps or 25), "-i", os.environ.get("DISPLAY") or ":0"]
+        return (["-f", "v4l2", "-thread_queue_size", "512"] + (["-input_format", fmt] if fmt else [])
+                + (["-video_size", f"{w}x{h}"] if w and h else []) + (["-framerate", str(fps)] if fps else []) + ["-i", dev])
     if dev == SCHERMO:
         return ["-f", "gdigrab", "-framerate", str(fps or 25), "-i", "desktop"]
     cmd = ["-f", "dshow", "-rtbufsize", "512M"]

@@ -25,6 +25,7 @@ import os
 import re
 import secrets
 import socket
+import sys
 import threading
 import time
 import urllib.error
@@ -33,10 +34,13 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "dv4-vision-tracker"))
+import sistema  # noqa: E402
+
 PORTA = 8790
 VIDEO_EXT = (".mp4", ".avi", ".mov", ".mkv", ".m4v", ".mts", ".m2ts", ".ts", ".wmv", ".mpg", ".mpeg")
 SALTA_EXT = (".bak", ".tmp", ".part")
-LOCALE = os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "SpikeLabs")
+LOCALE = sistema.cartella_locale()
 CONF = os.environ.get("SPIKELABS_CONDIVISIONE") or os.path.join(LOCALE, "condivisione.json")      # variabile solo per le prove
 PIN_ERRORI, PIN_BLOCCO_S = 5, 300
 PIN_RX = re.compile(r"\d{6}")
@@ -345,14 +349,7 @@ def ricorda_pc(ip):
 
 def indirizzi():
     """IPv4 di rete locale di questo PC."""
-    out = []
-    try:
-        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
-            ip = info[4][0]
-            if privato(ip) and not ip.startswith("127.") and ip not in out:
-                out.append(ip)
-    except OSError:
-        pass
+    out = [ip for ip in sistema.indirizzi_ipv4() if privato(ip)]
     try:                                       # scheda con la strada verso fuori (anche se il nome non la dà)
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         s.connect(("192.0.2.1", 9))

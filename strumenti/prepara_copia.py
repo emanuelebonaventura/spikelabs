@@ -41,8 +41,9 @@ def main(dest):
     if os.path.exists(dest) and os.listdir(dest):
         raise SystemExit(f"La cartella {dest} esiste già e non è vuota: scegline un'altra o svuotala.")
     os.makedirs(dest, exist_ok=True)
-    copia_file(os.path.join(QUI, "SpikeLabs.bat"), os.path.join(dest, "SpikeLabs.bat"))
-    for f in ("Installa SpikeLabs.bat", "requirements.txt", "Collegamento sul Desktop.bat", "distro.py",
+    for f in ("SpikeLabs.bat", "SpikeLabs.sh"):
+        copia_file(os.path.join(QUI, f), os.path.join(dest, f))
+    for f in ("Installa SpikeLabs.bat", "installa-linux.sh", "requirements.txt", "Collegamento sul Desktop.bat", "distro.py",
               "verifica.py", "Aggiorna SpikeLabs.bat", "Pubblica aggiornamento.bat"):
         if os.path.isfile(os.path.join(STRUMENTI, f)):
             copia_file(os.path.join(STRUMENTI, f), os.path.join(dest, "strumenti", f))
@@ -75,7 +76,8 @@ def main(dest):
     for f in os.listdir(MOTORE):
         if f.endswith(".py") and not salta(f):
             copia_file(os.path.join(MOTORE, f), os.path.join(m, f))
-    for f in ("azioni_lgbm.txt", "battute_lgbm.txt", "palla_alta_lgbm.txt", "azioni_reti.npz", "azioni_info.json", "yolo11s_1280.onnx"):
+    for f in ("azioni_lgbm.txt", "battute_lgbm.txt", "palla_alta_lgbm.txt", "azioni_reti.npz", "azioni_info.json", "yolo11s_1280.onnx",
+              "yolo11s_1280.ncnn.param", "yolo11s_1280.ncnn.bin", "vballnet_v4c.ncnn.param", "vballnet_v4c.ncnn.bin"):
         src = os.path.join(MOTORE, "modelli", f)
         if os.path.isfile(src):
             copia_file(src, os.path.join(m, "modelli", f))

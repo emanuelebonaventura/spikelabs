@@ -248,6 +248,8 @@ def incolla(xlsx, posti):
 def _excel(xlsx, posti, solo_misure):
     """posti: [{scheda, area, png, w, h}]. Usa Excel: il file aperto in Excel si aggiorna lì (senza salvare),
     se no si apre, si cambia e si salva. Ritorna il risultato dello script."""
+    if os.name != "nt":
+        raise RuntimeError("Il Foglio Gara usa Microsoft Excel: disponibile solo su Windows")
     with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8") as f:
         json.dump({"file": xlsx, "posti": posti}, f, ensure_ascii=False)
         dati = f.name

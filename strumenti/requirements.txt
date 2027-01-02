@@ -1,9 +1,15 @@
-# Pacchetti Python di SpikeLabs (Python 3.14). Li installa "Installa SpikeLabs.bat" in %LOCALAPPDATA%\SpikeLabs\venv.
+# Pacchetti Python di SpikeLabs (Python 3.14). Li installano "Installa SpikeLabs.bat" (%LOCALAPPDATA%\SpikeLabs\venv)
+# e installa-linux.sh (~/.local/share/SpikeLabs/venv).
 # Versioni uguali a quelle del PC su cui è stato sviluppato. ultralytics/torch non servono per usare l'app
-# (i modelli ONNX sono già in dv4-vision-tracker/modelli): solo per riesportare YOLO.
+# (i modelli ONNX sono in dv4-vision-tracker/modelli): solo per riesportare YOLO.
 numpy==2.5.3
-opencv-python==5.0.0.93
-onnxruntime-directml==1.24.4
+# 5.0.0 su Linux decodifica neri i video interlacciati (1080i), senza errori: corretto nella 5.1.0
+opencv-python==5.0.0.93; sys_platform == "win32"
+opencv-python==5.1.0.95; sys_platform == "linux"
+# modelli di giocatori e palla sulla scheda video: DirectML su Windows; Vulkan (ncnn) o WebGPU su Linux, senza ROCm o CUDA
+onnxruntime-directml==1.24.4; sys_platform == "win32"
+onnxruntime-webgpu==1.27.0; sys_platform == "linux"
+ncnn==1.0.20261020; sys_platform == "linux"
 lightgbm==4.7.0
 scipy==1.18.1
 scikit-learn==1.9.1

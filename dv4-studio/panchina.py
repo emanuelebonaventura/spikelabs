@@ -18,6 +18,7 @@ from collections import deque
 import gzip
 import json
 import os
+import platform
 import re
 import secrets
 import shutil
@@ -31,8 +32,11 @@ import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "dv4-vision-tracker"))
+import sistema  # noqa: E402
+
 PORTA = 8780
-NO_WINDOW = 0x08000000
+NO_WINDOW = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
 COOKIE = "sl_panchina"
 URL_TUNNEL = re.compile(r"https://[a-z0-9-]+\.trycloudflare\.com")
 HOST_TUNNEL = re.compile(r"^[a-z0-9-]+\.trycloudflare\.com$")
@@ -96,15 +100,7 @@ def _indirizzi_lan():
             return ips
     except Exception:
         pass
-    out = []
-    try:
-        for fam, _, _, _, sa in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
-            ip = sa[0]
-            if ip and not ip.startswith("127.") and ip not in out:
-                out.append(ip)
-    except OSError:
-        pass
-    return out
+    return sistema.indirizzi_ipv4()
 
 
 class Panchina:
@@ -905,7 +901,7 @@ def _ping_tunnel(url):
 
 def _errore_leggibile(e):
     t = str(getattr(e, "reason", e))
-    if "11001" in t or "getaddrinfo" in t:
+    if "11001" in t or "getaddrinfo" in t or "name resolution" in t or "Name or service not known" in t:
         return "Indirizzo del tunnel non trovato dal DNS (Internet assente o indirizzo appena creato)"
     if "timed out" in t.lower():
         return "Il tunnel non risponde (tempo scaduto): connessione lenta o assente"
@@ -914,15 +910,19 @@ def _errore_leggibile(e):
     return t[:160]
 
 
-CLOUDFLARED_URL ="https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe"
+CLOUDFLARED_FILE = {"nt": "cloudflared-windows-amd64.exe"}.get(os.name) or (
+    "cloudflared-linux-arm64" if platform.machine() in ("aarch64", "arm64") else "cloudflared-linux-amd64")
+CLOUDFLARED_URL = "https://github.com/cloudflare/cloudflared/releases/latest/download/" + CLOUDFLARED_FILE
+CLOUDFLARED_API = "https://api.github.com/repos/cloudflare/cloudflared/releases/latest"
+CLOUDFLARED_NOME = "cloudflared.exe" if os.name == "nt" else "cloudflared"
 
 
 def scarica_cloudflared(stato=None):
-    """Scarica cloudflared.exe in dv4-studio/bin dalla release ufficiale e controlla la firma Authenticode di
-    Cloudflare prima di usarlo. Restituisce il percorso."""
-    dest_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "bin")
+    """Scarica cloudflared (Windows: dv4-studio/bin, Linux: dati di questo PC) dalla release ufficiale e lo controlla prima di usarlo: su Windows la firma
+    Authenticode di Cloudflare, su Linux l'impronta SHA-256 pubblicata da GitHub. Restituisce il percorso."""
+    dest_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)) if os.name == "nt" else sistema.cartella_locale(), "bin")
     os.makedirs(dest_dir, exist_ok=True)
-    dest = os.path.join(dest_dir, "cloudflared.exe")
+    dest = os.path.join(dest_dir, CLOUDFLARED_NOME)
     tmp = dest + ".download"
     req = urllib.request.Request(CLOUDFLARED_URL, headers={"User-Agent": "SpikeLabs"})
     try:
@@ -964,10 +964,28 @@ def _verifica_firma_cf(tmp):
         if not (out.startswith("Valid|") and "O=Cloudflare" in out):
             os.remove(tmp)
             raise RuntimeError(f"firma di cloudflared non valida: {out[:120]}")
+        return
+    import hashlib
+    try:
+        req = urllib.request.Request(CLOUDFLARED_API, headers={"User-Agent": "SpikeLabs"})
+        with urllib.request.urlopen(req, timeout=30) as r:
+            attesa = next((a.get("digest") or "" for a in json.load(r)["assets"] if a["name"] == CLOUDFLARED_FILE), "")
+        with open(tmp, "rb") as f:
+            trovata = "sha256:" + hashlib.file_digest(f, "sha256").hexdigest()
+    except (OSError, ValueError, KeyError) as e:
+        os.remove(tmp)
+        raise RuntimeError(f"impronta di cloudflared non verificabile: {e}") from e
+    if attesa != trovata:
+        os.remove(tmp)
+        raise RuntimeError("impronta di cloudflared diversa da quella pubblicata")
+    os.chmod(tmp, 0o755)
 
 
 def cloudflared_exe(here):
     """cloudflared: nella cartella bin/ dell'app, oppure installato nel PC."""
+    if os.name != "nt":
+        p = os.path.join(sistema.cartella_locale(), "bin", CLOUDFLARED_NOME)
+        return p if os.access(p, os.X_OK) else shutil.which("cloudflared") or ""
     for p in (os.path.join(here, "bin", "cloudflared.exe"),
               os.path.join(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"), "cloudflared", "cloudflared.exe"),
               os.path.join(os.environ.get("ProgramFiles", r"C:\Program Files"), "cloudflared", "cloudflared.exe")):

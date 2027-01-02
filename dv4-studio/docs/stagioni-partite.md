@@ -9,7 +9,7 @@ Ogni pagina lavora solo sui `.dvw` di `stagioni/<stagione>/scout/` e sottocartel
 ## `stagioni.py`
 - Importa Season DV4 (Paradox `TSq.DB`, `TDSq.db`), squadre da .dvw o `.sq` (`squadre_da_file`, anteprima `/api/stagione/squadre-dvw`, applica `/api/stagione/importa-dvw` con `scelte`: aggiungi / aggiungi giocatori assenti / sostituisci / escludi).
 - `.sq` DV4 (`leggi_sq`, `scrivi_sq`; formato descritto sopra `leggi_sq`: `DV-Team-2`, cp1252, TAB, 18 campi per giocatore, campi non usati in `sq_extra`). Export `/api/stagione/esporta-sq`.
-- `clona()` (`/api/stagioni/clona`: squadre, partite, salvati; niente cestino né .bak), `elimina()` (`/api/stagioni/elimina`, senza `conferma` uguale al nome restituisce `contenuto()`; cartella nel Cestino di Windows con `SHFileOperationW` + `FOF_ALLOWUNDO`).
+- `clona()` (`/api/stagioni/clona`: squadre, partite, salvati; niente cestino né .bak), `elimina()` (`/api/stagioni/elimina`, senza `conferma` uguale al nome restituisce `contenuto()`; cartella nel Cestino di Windows con `SHFileOperationW` + `FOF_ALLOWUNDO`; su Linux `gio trash`).
 - `confronta_tabelle` / `unisci_tabelle` (`/api/stagione/tabelle-dvw`, `/api/stagione/importa-tabelle` `modo` aggiungi|sostituisci; maiuscole/spazi ignorati). `riga_chiamata`.
 - `rose_stagione()` per la proposta di alias.
 

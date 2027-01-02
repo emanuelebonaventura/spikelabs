@@ -21,9 +21,14 @@ import json
 import os
 import re
 import shutil
+import subprocess
+import sys
 
 import testo_dvw  # noqa: F401  (gestore d'errore "dvw")
 from paradox import dv_text, read_table
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "dv4-vision-tracker"))
+import sistema  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.join(HERE, "stagioni")
@@ -438,13 +443,19 @@ def contenuto(nome):
 
 
 def elimina(nome):
-    """Sposta tutta la cartella della stagione nel Cestino di Windows (si recupera da lì).
+    """Sposta tutta la cartella della stagione nel Cestino del sistema (si recupera da lì).
     I video collegati alle partite stanno fuori dalla stagione e non si toccano."""
-    import ctypes
-    from ctypes import wintypes
     d = path_of(nome)
     if nome not in elenco() or os.path.dirname(os.path.abspath(d)) != os.path.abspath(ROOT):
         raise ValueError("stagione non trovata")
+    if os.name != "nt":
+        try:
+            sistema.nel_cestino(os.path.abspath(d))
+        except (RuntimeError, OSError, subprocess.SubprocessError) as e:
+            raise ValueError(f"Stagione non eliminata: {e}") from e
+        return d
+    import ctypes
+    from ctypes import wintypes
 
     class SHFILEOPSTRUCTW(ctypes.Structure):
         _fields_ = [("hwnd", wintypes.HWND), ("wFunc", wintypes.UINT), ("pFrom", wintypes.LPCWSTR),

@@ -21,6 +21,7 @@
 
 ## Foglio Gara (`foglio_gara.py`, `foglio_gara.ps1`)
 - Modello in `fogli-gara.json`: file Excel + riquadri (scheda, celle, analisi salvata, campi, giocatore "—" / dall'intestazione / giocatore N). `proponiPosti` deduce i riquadri dalle schede (blocchi fino a "NOTE" o titolo successivo, righe "Incolla qui…"), `fgIntestazione`, `fgTrovaGioc`, `fgParti` (cognome senza iniziale, numero + 3 lettere), `fgGiocArea`.
+- Serve Excel, quindi solo Windows: su Linux l'esportazione si ferma con un messaggio.
 - Esecuzione: Chrome headless via DevTools Protocol (client WebSocket minimo) fotografa ogni riquadro; PowerShell + Excel COM misura le aree (`-Misura`), toglie le immagini nell'area e inserisce la nuova centrata; `.bak` in `.spikelabs`. File aperto in Excel = immagini nel file aperto, nessun salvataggio. Letture `schede()` (testi celle con `t="s"`).
 - API `/api/foglio/crea|stato|schede|spec`.
 

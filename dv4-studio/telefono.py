@@ -53,6 +53,7 @@ import shutil
 import socket
 import string
 import subprocess
+import sys
 import threading
 import time
 import urllib.parse
@@ -60,7 +61,10 @@ import urllib.request
 
 NO_WINDOW = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
 ID = "__telefono__"                  # periferica finta nell'elenco delle telecamere
-LOCALE = os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "SpikeLabs")
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "dv4-vision-tracker"))
+import sistema  # noqa: E402
+
+LOCALE = sistema.cartella_locale()
 CONF = os.path.join(LOCALE, "telefono.json")
 PORTA_RELAY = 9711                   # solo su questo PC (127.0.0.1): la registrazione (copia, senza ricodifica)
 PORTA_RELAY2 = 9713                  # stessa copia per la diretta della Panchina, ricodificata in un processo a parte
@@ -86,15 +90,7 @@ def _chiave():
 def indirizzi():
     """Indirizzi IPv4 di questo PC. Con il tethering USB compare una scheda in più (la rete del cavo):
     si rileggono a ogni richiesta, perché nasce quando si collega il telefono."""
-    out = []
-    try:
-        for x in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
-            ip = x[4][0]
-            if ip not in out and not ip.startswith(("127.", "169.254.")):
-                out.append(ip)
-    except OSError:
-        pass
-    return out
+    return [ip for ip in sistema.indirizzi_ipv4() if not ip.startswith("169.254.")]
 
 
 RE_TETHER = re.compile(r"Remote NDIS|RNDIS|UsbNcm", re.I)
@@ -202,7 +198,9 @@ def rete_cambiata():
 
 def _rete_leggi(ff=None):
     """rete_telefono.ps1 -Azione stato. Con `ff` (ffmpeg in uso) anche le regole del firewall per quel programma
-    (lettura senza privilegi)."""
+    (lettura senza privilegi). Fuori da Windows non c'è niente da leggere né da configurare."""
+    if not sistema.WINDOWS:
+        return {**valuta_rete({}), "firewall": None}
     cmd = ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
            "-File", SCRIPT_RETE, "-Azione", "stato"]
     if ff:
@@ -218,6 +216,8 @@ def _rete_leggi(ff=None):
 
 def _come_admin(arg):
     """Serve l'amministratore: Windows chiede la conferma all'utente. False se non la concede."""
+    if not sistema.WINDOWS:
+        raise RuntimeError("Configurazione automatica disponibile solo su Windows: su Linux aprire le porte UDP 9710 e 9712 nel firewall")
     import ctypes
     arg = f'-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "{SCRIPT_RETE}" ' + arg
     return ctypes.windll.shell32.ShellExecuteW(None, "runas", "powershell.exe", arg, None, 0) > 32
@@ -242,6 +242,8 @@ def firewall_configura(ff):
 def adb_exe():
     """adb incluso in SpikeLabs (dv4-studio/bin), altrimenti quello dell'Android SDK o nel PATH."""
     qui = os.path.dirname(os.path.abspath(__file__))
+    if not sistema.WINDOWS:
+        return shutil.which("adb") or ""
     for p in (os.path.join(qui, "bin", "adb.exe"),
               os.path.join(os.environ.get("LOCALAPPDATA") or "", "Android", "Sdk", "platform-tools", "adb.exe")):
         if os.path.isfile(p):
@@ -377,10 +379,12 @@ def vicini(ips):
     broadcast non arriva al telefono (misurato 2026-10-29: 255.255.255.255 e 192.168.1.255 no, invio diretto sì):
     l'annuncio va anche a questi indirizzi finché l'app non risponde."""
     try:
-        out = subprocess.run(["arp", "-a"], capture_output=True, text=True, errors="ignore",
+        out = subprocess.run(["arp", "-a"] if sistema.WINDOWS else ["ip", "-4", "neigh", "show", "nud", "reachable", "nud", "stale", "nud", "delay"], capture_output=True, text=True, errors="ignore",
                              creationflags=NO_WINDOW, timeout=3).stdout
     except (OSError, subprocess.SubprocessError):
         return []
+    if not sistema.WINDOWS:                               # "192.168.1.5 dev wlan0 lladdr aa:bb:cc:dd:ee:ff STALE"
+        out = "\n".join(f"{a} {b.replace(':', '-')}" for a, b in re.findall(r"^(\S+) .*?lladdr (\S+)", out, re.M))
     reti = {ip.rsplit(".", 1)[0] for ip in ips}
     trovati = []
     for ip, mac in re.findall(r"(\d+\.\d+\.\d+\.\d+)\s+([0-9a-f]{2}(?:-[0-9a-f]{2}){5})", out, re.I):

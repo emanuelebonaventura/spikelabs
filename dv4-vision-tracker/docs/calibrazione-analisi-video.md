@@ -9,10 +9,11 @@
 - Interfacce: `/calibrazione` di SpikeLabs (`dv4-studio/calibra_web.py`), oppure `1_calibrate_court.py`.
 
 ## Analisi in un passaggio (`analizza_video.py`, `pannello.launch_unificato`)
-- Un thread decodifica il video una volta (decodifica hardware `CAP_VIDEO_ACCELERATION_ANY`, ripiego CPU) e affida a `PREPARATORI` (2) thread la preparazione dei fotogrammi: `BallModel.prep`, `persone.letterbox`, `_grigio`. Con più di 2 la velocità non cambia.
-- Il thread principale riprende le preparazioni nell'ordine del video (coda da 24, che limita anche la memoria) e alimenta VballNetV4c a 30 fps, YOLO11s a 5 fps (`persone.detect(…, pronta=)`) e i segnali a 5 fps. Solo lui usa i modelli: due thread insieme su DirectML si bloccano.
-- Scrive gli stessi `.npz` e log dei passi separati. Un errore di lettura o di preparazione ferma l'analisi.
-- Velocità (Radeon RX 9070 XT, tratti da 100 s): 1080p a 60 fps ~455 fotogrammi/s, 1080p a 30 fps ~240; solo CPU (Ryzen 7 9800X3D) ~110 a 60 fps.
+- Un thread decodifica il video una volta (decodifica hardware `CAP_VIDEO_ACCELERATION_ANY`, ripiego CPU; OpenCV per Linux decodifica sempre sulla CPU, `decode=` nel log dice quale è in uso) e affida a `PREPARATORI` (2) thread la preparazione dei fotogrammi: `BallModel.prep`, `persone.letterbox`, `_grigio`. Con più di 2 la velocità non cambia.
+- Il thread principale riprende le preparazioni nell'ordine del video (coda da 24, che limita anche la memoria) e alimenta VballNetV4c a 30 fps, YOLO11s a 5 fps (`persone.detect(…, pronta=)`) e i segnali a 5 fps. Con Vulkan (`dispositivo.insieme()`) giocatori e palla hanno un thread ciascuno (`_Lavoratore`, risultati in ordine); con gli altri dispositivi i modelli li usa solo il thread principale, perché due thread insieme su DirectML si bloccano.
+- Scrive gli stessi `.npz` e log dei passi separati. Un errore di lettura o di preparazione ferma l'analisi, e così `NERI_MAX` (18.000, 5 minuti a 60 fps) fotogrammi uniformi dall'inizio: la decodifica dà immagini nere. Succede con opencv-python 5.0.0 su Linux e i video interlacciati (1080i), senza errori: su Linux serve la 5.1.0.
+- Velocità (Radeon RX 9070 XT, tratti da 100 s, Windows con DirectML): 1080p a 60 fps ~455 fotogrammi/s, 1080p a 30 fps ~240; solo CPU (Ryzen 7 9800X3D) ~110 a 60 fps. Linux con Vulkan, tratti da 60 s e PC occupato da una compilazione: ~365 a 60 fps, ~290 a 30 fps; il limite è la decodifica sulla CPU; partita intera 1080p a 30 fps (140 min) in 11 min, ~375 fotogrammi/s.
+- Stessa partita analizzata su Windows (DirectML) e su Linux (Vulkan), stesso modello dei tempi: 223 attacchi su 231 allo stesso secondo, gli altri a 1 s; giusti 93,5% e 92,6%, nessuno a 2 s o più.
 
 ## Passi separati (ancora disponibili)
 - **Persone** (`persone.py`): YOLO11s ONNX 1280×736, persona conf > 0,25, 5 campioni/s. `persone_<p>.npz`: `t`, `n`, riquadri x1 y1 x2 y2 conf (pixel originali); anche candidati palla COCO (`n_ball`, `balls`). Piedi = bordo basso → cm con la calibrazione (battitore vicino fuori quadro ≈ y 1836 cm).

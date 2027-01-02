@@ -12,12 +12,14 @@ se sta nella stessa cartella dello scout (registrazioni di SpikeLabs): la riga C
 resto dei file resta byte per byte. Si aggiornano anche i percorsi del motore (dati/partite.json).
 """
 import json
+import ntpath
 import os
 import shutil
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "dv4-vision-tracker"))
 import percorsi  # noqa: E402
+import sistema  # noqa: E402
 import salvataggi  # noqa: E402
 import stagioni  # noqa: E402
 
@@ -85,10 +87,14 @@ def piano_cartella(d):
             else:
                 continue
             usati.add(f)
-        cam = _camera(os.path.join(d, s))
+        scritta = _camera(os.path.join(d, s))
+        cam = sistema.nativo(scritta, percorsi.RADICE)
         if cam and os.path.isfile(cam) and os.path.normcase(os.path.dirname(os.path.abspath(cam))) == os.path.normcase(os.path.abspath(d)):
-            video.append((cam, os.path.join(dest, os.path.basename(cam)), [os.path.join(dest, s), os.path.join(nasc, root + " - sync.dvw"),
-                                                                          os.path.join(dest, root + " - corretto.dvw")]))
+            nuovo = os.path.join(dest, os.path.basename(cam))
+            # percorso scritto su Windows e riordino fatto su Linux: nel .dvw resta un percorso di Windows
+            riga = nuovo if cam == scritta else ntpath.join(ntpath.dirname(scritta), os.path.basename(dest), ntpath.basename(scritta))
+            video.append((cam, nuovo, [os.path.join(dest, s), os.path.join(nasc, root + " - sync.dvw"),
+                                       os.path.join(dest, root + " - corretto.dvw")], scritta, riga))
     return mosse, video
 
 
@@ -125,10 +131,12 @@ def _aggiorna_motore(spostati):
             v = info.get(k)
             if not v:
                 continue
+            altrove = not sistema.WINDOWS and "\\" in v                   # scritto su Windows: diventa relativo a dati/
+            v = sistema.nativo(v, percorsi.RADICE, esiste=False)
             ass = v if os.path.isabs(v) else os.path.join(percorsi.DATI, v)
             nuovo = norm.get(os.path.normcase(os.path.abspath(ass)))
             if nuovo:
-                info[k] = nuovo if os.path.isabs(v) else percorsi.relativo(nuovo)
+                info[k] = nuovo if os.path.isabs(v) and not altrove else percorsi.relativo(nuovo)
                 n += 1
     if n:
         shutil.copyfile(pj, pj + ".prima-riordino.bak")
@@ -150,14 +158,14 @@ def riordina(prova=False, solo=None):
                     percorsi._nascondi(os.path.dirname(b))
                 os.replace(a, b)
                 spostati.append((a, b))
-        for a, b, dvws in video:
+        for a, b, dvws, scritta, riga in video:
             fatti.append((a, b))
             if not prova:
                 os.replace(a, b)
                 spostati.append((a, b))
                 for x in dvws:
                     if os.path.exists(x):
-                        _cambia_camera(x, a, b)
+                        _cambia_camera(x, scritta, riga)
     n = 0 if prova else _aggiorna_motore(spostati)
     return {"spostati": len(fatti), "motore": n, "file": fatti}
 

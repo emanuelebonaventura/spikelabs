@@ -19,6 +19,14 @@ Come funziona su GitHub Releases (repo privato o pubblico, es. emanuelebonaventu
     del motore, e non elimina mai stagioni presenti sul PC che riceve.
     Prima di applicare salva una copia di sicurezza per il ripristino in 1 clic.
 
+Windows e Linux (stessa release, stesso manifest):
+  - `SISTEMI` dice quali file servono a un solo sistema. Nel manifest i file comuni e quelli di Windows stanno in `file`
+    (i secondi con `os: windows`), quelli di Linux in `file_linux`: una versione vecchia di questo programma, che
+    conosce solo `file`, non li scarica.
+  - Chi riceve prende i comuni e i suoi (`per_questo_pc`). Un file dell'altro sistema si aggiorna solo se c'e' gia' e non
+    si toglie mai: la stessa cartella puo' servire Windows e Linux sullo stesso PC.
+  - Nella release `installazione` c'e' un pacchetto per sistema.
+
 uso:
   python distro.py crea [-m "nota"] [--repo owner/name | --cartella C] [--senza-verifica] [--completo]
   python distro.py aggiorna [--repo owner/name | --cartella C] [--installazione I] [--si]
@@ -30,6 +38,7 @@ uso:
 """
 import datetime
 import fnmatch
+import glob
 import hashlib
 import http.client
 import json
@@ -47,7 +56,10 @@ import urllib.request
 import zipfile
 
 QUI = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # cartella Aquila (questo file sta in strumenti)
-LOCALE = os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "SpikeLabs")
+WINDOWS = os.name == "nt"
+# come sistema.cartella_locale e sistema.python_di: questo file resta indipendente dal programma che aggiorna
+LOCALE = os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")) if WINDOWS else
+                      os.environ.get("XDG_DATA_HOME") or os.path.join(os.path.expanduser("~"), ".local", "share"), "SpikeLabs")
 CONFIG = os.path.join(LOCALE, "aggiornamenti.json")
 BACKUP = os.path.join(LOCALE, "aggiornamenti")
 ESITO_FILE = os.path.join(LOCALE, "ultimo_aggiornamento.json")
@@ -55,7 +67,12 @@ NOME_CARTELLA = "SpikeLabs aggiornamenti"
 REPO_DEF = "emanuelebonaventura/spikelabs"
 TAG_PESANTI = "assets-pesanti"
 TAG_INSTALLAZIONE = "installazione"
-NOME_INSTALLAZIONE = "SpikeLabs-installazione.zip"
+NOME_INSTALLAZIONE = "SpikeLabs-installazione.zip"                # Windows (nome di sempre)
+PACCHETTI = {"windows": NOME_INSTALLAZIONE, "linux": "SpikeLabs-installazione-Linux.zip"}
+QUESTO = "windows" if WINDOWS else "linux"
+# file che servono a un solo sistema; tutti gli altri sono comuni
+SISTEMI = {"windows": ("*.bat", "*.cmd", "*.ps1", "*.exe", "*.dll"),
+           "linux": ("*.sh", "*.ncnn.param", "*.ncnn.bin", "*/esporta_ncnn.py")}
 SOGLIA_PESANTE = 2_000_000
 SALTA = ["__pycache__", "*.bak", "*.tmp", "*.pyc", ".claude", ".git"]
 MODELLO = (
@@ -78,6 +95,50 @@ def salta(nome):
 
 
 DATI_SYNC = ("dv4-studio/tasti.json", "dv4-studio/impostazioni.json", "dv4-studio/preferenze.json")
+
+
+def sistema_di(rel):
+    """"windows", "linux" o None (file comune) per un file del programma."""
+    return next((s for s, schemi in SISTEMI.items() if any(fnmatch.fnmatch(rel, x) for x in schemi)), None)
+
+
+def _tutti_i_file(man):
+    """I file di tutti i sistemi di un manifest (anche di quelli vecchi, senza `file_linux`)."""
+    return {**(man or {}).get("file", {}), **(man or {}).get("file_linux", {})}
+
+
+def _dividi(file_man):
+    """Le voci `file` e `file_linux` del manifest da {percorso: dati}."""
+    for rel, x in file_man.items():
+        if sistema_di(rel):
+            x["os"] = sistema_di(rel)
+    return {"file": {r: x for r, x in file_man.items() if x.get("os") != "linux"},
+            "file_linux": {r: x for r, x in file_man.items() if x.get("os") == "linux"}}
+
+
+def per_questo_pc(man, inst=None, so=None):
+    """Il manifest con i soli file che servono a questo sistema in `file`, piu' quelli dell'altro che in `inst` ci sono gia'.
+    `_altri` = i file lasciati fuori: non vanno ne' scaricati ne' tolti."""
+    so = so or QUESTO
+    tutti = _tutti_i_file(man)
+    mio = {r: x for r, x in tutti.items() if x.get("os") in (None, so)
+           or (inst and os.path.isfile(os.path.join(inst, *r.split("/"))))}
+    return {**{k: v for k, v in man.items() if k != "file_linux"}, "file": mio, "_altri": sorted(set(tutti) - set(mio))}
+
+
+def _dell_altro_sistema(el, vecchi, tag=""):
+    """Le voci della release precedente che su questo PC non ci sono perche' servono solo all'altro sistema (qui non si
+    scaricano): pubblicando da qui restano nella release com'erano."""
+    out = {}
+    for rel, x in vecchi.items():
+        if rel not in el and sistema_di(rel) not in (None, QUESTO):
+            out[rel] = {**x, "pack": f"codice@{tag}"} if x.get("pack") == "codice" and tag else dict(x)
+    return out
+
+
+def _senza_interni(man):
+    """Il manifest da scrivere in versione.json."""
+    return {k: v for k, v in man.items() if not k.startswith("_")}
 
 
 def _e_stagione(rel):
@@ -154,7 +215,7 @@ def impronta(path):
     return h.hexdigest()
 
 
-_TESTO = {".py", ".js", ".mjs", ".html", ".css", ".json", ".md", ".txt", ".ps1", ".bat", ".cmd",
+_TESTO = {".py", ".js", ".mjs", ".html", ".css", ".json", ".md", ".txt", ".ps1", ".bat", ".cmd", ".sh",
           ".kt", ".kts", ".xml", ".gradle", ".properties", ".pro", ".csv", ".svg", ".ini", ".cfg", ".toml", ".yml"}
 
 
@@ -467,6 +528,7 @@ def elenco_programma(inst):
                 f(os.path.relpath(os.path.join(r, n), inst).replace("\\", "/"))
 
     f("SpikeLabs.bat")
+    f("SpikeLabs.sh")
     for n in os.listdir(os.path.join(inst, "strumenti")):
         f("strumenti/" + n)
     st = os.path.join(inst, "dv4-studio")
@@ -487,7 +549,8 @@ def elenco_programma(inst):
     for n in os.listdir(mo):
         if n.endswith(".py"):
             f("dv4-vision-tracker/" + n)
-    for n in ("azioni_lgbm.txt", "battute_lgbm.txt", "palla_alta_lgbm.txt", "azioni_reti.npz", "azioni_info.json", "yolo11s_1280.onnx"):
+    for n in ("azioni_lgbm.txt", "battute_lgbm.txt", "palla_alta_lgbm.txt", "azioni_reti.npz", "azioni_info.json", "yolo11s_1280.onnx",
+              "yolo11s_1280.ncnn.param", "yolo11s_1280.ncnn.bin", "vballnet_v4c.ncnn.param", "vballnet_v4c.ncnn.bin"):
         f("dv4-vision-tracker/modelli/" + n)
     est = "dv4-vision-tracker/esterni/fast-volleyball-tracking-inference"
     f(est + "/LICENSE")
@@ -521,7 +584,7 @@ def crea_github(repo, nota="", verifica_prima=True, log=print, completo=False):
 
     el = elenco_programma(QUI)
     rel_prima, prima, rel_pesanti = _gh_ultima_release(repo, token)
-    vecchi = (prima or {}).get("file", {})
+    vecchi = _tutti_i_file(prima)
     tag_prima = (rel_prima or {}).get("tag_name") or ("v" + prima["versione"] if prima else "")
 
     file_man, nuovi, pesanti_da_caricare = {}, [], []
@@ -541,6 +604,7 @@ def crea_github(repo, nota="", verifica_prima=True, log=print, completo=False):
         if vecchi.get(rel, {}).get("h") != h:
             nuovi.append(rel)
 
+    file_man.update(_dell_altro_sistema(el, vecchi, tag_prima))
     tolti = sorted(set(vecchi) - set(file_man))
     if prima and not nuovi and not tolti:
         log(f"Nessuna modifica rispetto alla versione {prima.get('versione')}: niente da pubblicare.")
@@ -548,7 +612,7 @@ def crea_github(repo, nota="", verifica_prima=True, log=print, completo=False):
 
     # 1) carica gli asset pesanti solo se mancano nella release condivisa `assets-pesanti`
     caricati = 0
-    pesanti_nuovi = 0
+    pesanti_nuovi = set()                       # sistemi con un file pesante nuovo: il loro pacchetto va rifatto
     if pesanti_da_caricare:
         rel_pesanti = rel_pesanti or _gh_ensure_release(
             repo, TAG_PESANTI, "Asset binari condivisi",
@@ -562,7 +626,8 @@ def crea_github(repo, nota="", verifica_prima=True, log=print, completo=False):
             _gh_upload_asset(rel_pesanti["upload_url"], pack, src, token)
             esistenti[pack] = n
             caricati += n
-            pesanti_nuovi += 1
+            so = sistema_di(next(r for r, p in el.items() if p == src))
+            pesanti_nuovi |= {so} if so else set(PACCHETTI)
 
     # 2) codice.zip con i soli file leggeri cambiati (pack "codice") + manifest.json
     v = datetime.datetime.now().strftime("%Y.%m.%d-%H%M")
@@ -571,8 +636,8 @@ def crea_github(repo, nota="", verifica_prima=True, log=print, completo=False):
     tag = "v" + v
     man = {
         "versione": v, "data": datetime.datetime.now().isoformat(timespec="seconds"),
-        "pc": os.environ.get("COMPUTERNAME", ""), "nota": nota, "precedente": (prima or {}).get("versione"),
-        "cambiati": nuovi if prima else [], "tolti": tolti, "file": file_man,
+        "pc": os.environ.get("COMPUTERNAME") or socket.gethostname(), "nota": nota, "precedente": (prima or {}).get("versione"),
+        "cambiati": nuovi if prima else [], "tolti": tolti, **_dividi(file_man),
     }
     tmp = tempfile.mkdtemp(prefix="sl_pub_")
     try:
@@ -588,10 +653,15 @@ def crea_github(repo, nota="", verifica_prima=True, log=print, completo=False):
         corpo = (nota + "\n\n" if nota else "") + f"File cambiati: {len(nuovi) if prima else len(file_man)}, rimossi: {len(tolti)}."
         if st_info:
             corpo += "\n\nStagioni incluse (squadre/rose): " + ", ".join(st_info) + "."
-        corpo += (f"\n\n**Installazione pulita**: scaricare `{NOME_INSTALLAZIONE}` dalla release `{TAG_INSTALLAZIONE}`, "
-                  "estrarlo in una cartella nuova ed eseguire `strumenti\\Installa SpikeLabs.bat` (istruzioni in LEGGIMI.txt).")
+        corpo += ("\n\nOgni PC scarica da solo i file comuni e quelli del suo sistema (Windows o Linux)."
+                  f"\n\n**Installazione pulita** (release `{TAG_INSTALLAZIONE}`, istruzioni in LEGGIMI.txt):\n"
+                  f"- Windows: `{PACCHETTI['windows']}`, poi `strumenti\\Installa SpikeLabs.bat`\n"
+                  f"- Linux: `{PACCHETTI['linux']}`, poi `bash strumenti/installa-linux.sh`")
         if nuovi and prima:
-            corpo += "\n\n" + "\n".join(f"- `{r}`" for r in nuovi[:30])
+            for titolo, so in (("Comuni", None), ("Solo Windows", "windows"), ("Solo Linux", "linux")):
+                suoi = [r for r in nuovi if sistema_di(r) == so]
+                if suoi:
+                    corpo += f"\n\n**{titolo}**\n" + "\n".join(f"- `{r}`" for r in suoi[:30])
         rel = _gh_ensure_release(repo, tag, f"SpikeLabs {v}", corpo, token)
         if st_info:
             log("Stagioni incluse: " + ", ".join(st_info) + ".")
@@ -602,7 +672,7 @@ def crea_github(repo, nota="", verifica_prima=True, log=print, completo=False):
         caricati += os.path.getsize(zpath) + os.path.getsize(mpath)
         # pacchetto completo per un'installazione pulita (l'utente 2026-11-28: "nella release ci deve essere un pacchetto";
         # 2026-12-04: "carica sempre il pacchetto completo, cosi' non facciamo update veri") -> release fissa `installazione`
-        caricati += _pacchetto_installazione(repo, token, el, man, tmp, completo or pesanti_nuovi > 0, log)
+        caricati += _pacchetto_installazione(repo, token, el, man, tmp, set(PACCHETTI) if completo else pesanti_nuovi, log)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -614,7 +684,7 @@ def crea_github(repo, nota="", verifica_prima=True, log=print, completo=False):
             "cambiati": nuovi, "tolti": tolti, "caricati": caricati, "verifica": ver}
 
 
-LEGGIMI = """SpikeLabs {v} - installazione pulita
+LEGGIMI = """SpikeLabs {v} - installazione pulita (Windows)
 
 1. Chiudere SpikeLabs se e' aperto (pulsante Esci in alto a destra).
 2. Se SpikeLabs era gia' installato: mettere da parte le partite della vecchia cartella
@@ -629,43 +699,72 @@ Gli aggiornamenti successivi arrivano da soli all'avvio (token GitHub chiesto la
 """
 
 
-def nome_pacchetto(v):
-    return f"SpikeLabs-{v}-installazione.zip"
+LEGGIMI_LINUX = """SpikeLabs {v} - installazione pulita (Linux)
+
+1. Servono Python 3.14 con venv e tkinter, Google Chrome o Chromium, e internet.
+2. Estrarre questo zip in una cartella NUOVA (es. ~/SpikeLabs), non sopra una vecchia.
+3. Eseguire:  bash strumenti/installa-linux.sh
+   Le librerie vanno in ~/.local/share/SpikeLabs/venv (niente amministratore); SpikeLabs compare nel menu delle
+   applicazioni. Si apre anche con:  bash SpikeLabs.sh
+4. Per portare le partite da un'altra installazione copiare le cartelle scout nelle stagioni corrispondenti
+   (dv4-studio/stagioni/<stagione>/scout) e, se si vogliono tenere le analisi video, dv4-vision-tracker/dati.
+5. In Partite -> Cartelle dei video indicare dove stanno i video su questo PC.
+
+Solo su Windows: Foglio Gara (usa Microsoft Excel).
+Gli aggiornamenti successivi arrivano da soli all'avvio (token GitHub chiesto la prima volta).
+"""
 
 
 def _pacchetto_installazione(repo, token, el, man, tmp, forza, log=print):
-    """Pacchetto completo nella release fissa `installazione`. Si rifa' se `forza` (file pesanti cambiati o richiesto)
-    oppure se manca; altrimenti resta quello di prima (gli aggiornamenti all'avvio portano poi all'ultima versione).
-    Restituisce i byte caricati."""
+    """Un pacchetto completo per sistema nella release fissa `installazione`. Si rifanno quelli dei sistemi in `forza` (file
+    pesanti cambiati o richiesto) e quelli che mancano; gli altri restano (gli aggiornamenti all'avvio portano poi
+    all'ultima versione). Restituisce i byte caricati."""
     v = man["versione"]
-    corpo = (f"Pacchetto completo per installare SpikeLabs da zero (versione {v}).\n\n"
-             f"Scaricare `{NOME_INSTALLAZIONE}`, estrarlo in una cartella nuova ed eseguire `strumenti\\Installa SpikeLabs.bat` "
-             "(istruzioni in LEGGIMI.txt). Dopo, gli aggiornamenti arrivano da soli all'avvio.")
+    corpo = ("Pacchetti completi per installare SpikeLabs da zero: scaricare quello del proprio sistema ed estrarlo in una "
+             "cartella nuova (istruzioni in LEGGIMI.txt).\n\n"
+             f"- **Windows**: `{PACCHETTI['windows']}`, poi `strumenti\\Installa SpikeLabs.bat`\n"
+             f"- **Linux**: `{PACCHETTI['linux']}`, poi `bash strumenti/installa-linux.sh`\n\n"
+             "Dopo, gli aggiornamenti arrivano da soli all'avvio.")
     rel = _gh_ensure_release(repo, TAG_INSTALLAZIONE, "SpikeLabs · installazione", corpo, token, ultima=False)
-    vecchi = [a for a in rel.get("assets", []) if a.get("name") == NOME_INSTALLAZIONE]
-    if vecchi and not forza:
-        log(f"Pacchetto di installazione invariato (release {TAG_INSTALLAZIONE}).")
+    ci_sono = list(rel.get("assets", []))
+    da_fare = [so for so, nome in PACCHETTI.items() if so in forza or nome not in [a.get("name") for a in ci_sono]]
+    for so in list(da_fare):                   # file dell'altro sistema che qui non ci sono: il suo pacchetto si fa da un PC che li ha
+        if any(r not in el for r in per_questo_pc(man, so=so)["file"]):
+            log(f"{PACCHETTI[so]} non rifatto: su questo PC mancano i file per {so.capitalize()}.")
+            da_fare.remove(so)
+    if not da_fare:
+        log(f"Pacchetti di installazione invariati (release {TAG_INSTALLAZIONE}).")
         return 0
-    ppath = os.path.join(tmp, NOME_INSTALLAZIONE)
-    pacchetto_completo(el, man, ppath)
-    for a in rel.get("assets", []):            # un solo pacchetto, sempre l'ultimo
-        _gh_api(f"/repos/{repo}/releases/assets/{a['id']}", token, method="DELETE")
-    log(f"Caricamento pacchetto di installazione ({mb(os.path.getsize(ppath))}) nella release {TAG_INSTALLAZIONE}…")
-    _gh_upload_asset(rel["upload_url"], NOME_INSTALLAZIONE, ppath, token)
+    caricati = 0
+    for so in da_fare:
+        nome = PACCHETTI[so]
+        ppath = os.path.join(tmp, nome)
+        pacchetto_completo(el, man, ppath, so)
+        for a in ci_sono:                      # un solo pacchetto per sistema, sempre l'ultimo
+            if a.get("name") == nome:
+                _gh_api(f"/repos/{repo}/releases/assets/{a['id']}", token, method="DELETE")
+        log(f"Caricamento {nome} ({mb(os.path.getsize(ppath))}) nella release {TAG_INSTALLAZIONE}…")
+        _gh_upload_asset(rel["upload_url"], nome, ppath, token)
+        caricati += os.path.getsize(ppath)
     _gh_api(f"/repos/{repo}/releases/{rel['id']}", token, method="PATCH",
             data={"name": f"SpikeLabs · installazione {v}", "body": corpo, "make_latest": "false"})
-    return os.path.getsize(ppath)
+    return caricati
 
 
-def pacchetto_completo(el, man, zpath):
-    """Zip completo (programma + binari + modelli + versione.json, senza l'APK del telefono) per installare da zero su un altro PC.
+def pacchetto_completo(el, man, zpath, so):
+    """Zip completo per un sistema (programma + binari + modelli + versione.json, senza l'APK del telefono) per installare da zero su un altro PC.
     Stessi file della release, quindi dopo l'installazione l'aggiornamento non trova niente da scaricare."""
     with zipfile.ZipFile(zpath, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
+        man = per_questo_pc(man, so=so)
         for rel in sorted(man["file"]):
-            zf.write(el[rel], arcname=rel)
-        inst_man = {k: v for k, v in man.items() if k != "_cartella"}
-        zf.writestr("versione.json", json.dumps(inst_man, ensure_ascii=False, indent=1))
-        zf.writestr("LEGGIMI.txt", LEGGIMI.format(v=man["versione"]).replace("\n", "\r\n"))
+            info = zipfile.ZipInfo.from_file(el[rel], arcname=rel)
+            info.compress_type = zipfile.ZIP_DEFLATED
+            info.external_attr = (0o100755 if rel.endswith(".sh") else 0o100644) << 16
+            with open(el[rel], "rb") as f:
+                zf.writestr(info, f.read())
+        zf.writestr("versione.json", json.dumps(_senza_interni(man), ensure_ascii=False, indent=1))
+        zf.writestr("LEGGIMI.txt", LEGGIMI_LINUX.format(v=man["versione"]) if so == "linux" else
+                    LEGGIMI.format(v=man["versione"]).replace("\n", "\r\n"))
         zf.writestr("dv4-vision-tracker/dati/partite.json", json.dumps(
             {"_nota": {"testo": "Partite del motore di questa installazione: le aggiunge SpikeLabs (Partite → Analisi video)."}},
             ensure_ascii=False, indent=2))
@@ -689,7 +788,7 @@ def crea_cartella(cartella, nota="", verifica_prima=True, log=print):
     os.makedirs(os.path.join(cartella, "file"), exist_ok=True)
     os.makedirs(os.path.join(cartella, "versioni"), exist_ok=True)
     prima = leggi_json(os.path.join(cartella, "ultima.json"), {}) or {}
-    vecchi = prima.get("file", {})
+    vecchi = _tutti_i_file(prima)
     file_man, nuovi, caricati = {}, [], 0
     for rel, src in sorted(elenco_programma(QUI).items()):
         h, n = impronta(src), os.path.getsize(src)
@@ -702,17 +801,20 @@ def crea_cartella(cartella, nota="", verifica_prima=True, log=print):
             shutil.copyfile(src, blob + ".tmp")
             os.replace(blob + ".tmp", blob)
             caricati += n
+    file_man.update(_dell_altro_sistema(file_man, vecchi))
     tolti = sorted(set(vecchi) - set(file_man))
     if prima and not nuovi and not tolti:
         log(f"Nessuna modifica rispetto alla versione {prima.get('versione')}: niente da pubblicare.")
         return {"ok": True, "invariata": True, "versione": prima.get("versione"), "verifica": ver}
     v = datetime.datetime.now().strftime("%Y.%m.%d-%H%M")
     man = {"versione": v, "data": datetime.datetime.now().isoformat(timespec="seconds"),
-           "pc": os.environ.get("COMPUTERNAME", ""), "nota": nota, "precedente": prima.get("versione"),
-           "cambiati": nuovi if prima else [], "tolti": tolti, "file": file_man}
+           "pc": os.environ.get("COMPUTERNAME") or socket.gethostname(), "nota": nota, "precedente": prima.get("versione"),
+           "cambiati": nuovi if prima else [], "tolti": tolti, **_dividi(file_man)}
     scrivi_json(os.path.join(cartella, "versioni", v + ".json"), man)
     shutil.copyfile(__file__, os.path.join(cartella, "distro.py"))
-    shutil.copyfile(os.path.join(QUI, "strumenti", "Aggiorna SpikeLabs.bat"), os.path.join(cartella, "Aggiorna SpikeLabs.bat"))
+    bat = os.path.join(QUI, "strumenti", "Aggiorna SpikeLabs.bat")
+    if os.path.isfile(bat):                    # su un PC Linux puo' non esserci
+        shutil.copyfile(bat, os.path.join(cartella, "Aggiorna SpikeLabs.bat"))
     scrivi_json(os.path.join(cartella, "ultima.json"), man)
     scrivi_json(os.path.join(QUI, "versione.json"), man)
     pulisci(cartella)
@@ -727,7 +829,7 @@ def pulisci(cartella):
     usati = set()
     for n in vs[-VERSIONI_TENUTE:]:
         m = leggi_json(os.path.join(cartella, "versioni", n), {}) or {}
-        usati |= {x["h"] for x in m.get("file", {}).values()}
+        usati |= {x["h"] for x in _tutti_i_file(m).values()}
     for r, _, fs in os.walk(os.path.join(cartella, "file")):
         for n in fs:
             if n not in usati:
@@ -882,7 +984,7 @@ def file_mancanti(inst, man):
 
 def _moduli_richiesti(inst):
     """Nomi da importare per i pacchetti di requirements.txt."""
-    alias = {"opencv-python": "cv2", "onnxruntime-directml": "onnxruntime", "onnxruntime": "onnxruntime",
+    alias = {"opencv-python": "cv2", "onnxruntime-directml": "onnxruntime", "onnxruntime-webgpu": "onnxruntime", "onnxruntime": "onnxruntime",
              "scikit-learn": "sklearn", "pillow": "PIL", "imageio-ffmpeg": "imageio_ffmpeg"}
     out = []
     try:
@@ -891,8 +993,13 @@ def _moduli_richiesti(inst):
                 r = r.split("#", 1)[0].strip()
                 if not r:
                     continue
+                solo = re.search(r"sys_platform\s*==\s*[\"'](\w+)", r)
+                if solo and solo.group(1) != sys.platform:       # pacchetto dell'altro sistema
+                    continue
                 n = re.split(r"[=<>!~ \[;]", r, 1)[0].strip().lower()
-                out.append(alias.get(n, n.replace("-", "_")))
+                n = alias.get(n, n.replace("-", "_"))
+                if n not in out:                # lo stesso modulo con un pacchetto per Windows e uno per Linux
+                    out.append(n)
     except OSError:
         pass
     return out
@@ -959,6 +1066,8 @@ def ripara_pacchetti(inst, dom):
 def da_installare(inst, man, installato, cartella_file=None):
     """(da copiare, da togliere, modello locale diverso, assenti)."""
     copia, assenti, modello_locale = [], [], []
+    installato = {**installato, "file": _tutti_i_file(installato)}
+    altri = set(man.get("_altri") or ())                     # dell'altro sistema: restano dove sono
     for rel, x in man["file"].items():
         p = os.path.join(inst, *rel.split("/"))
         if uguale_a(p, x):
@@ -983,17 +1092,19 @@ def da_installare(inst, man, installato, cartella_file=None):
             if prec.get("tenuto_su") or (prec.get("h") and prec.get("h") != impronta(p)):
                 modello_locale.append(rel)
         copia.append(rel)
-    togli = [r for r in installato.get("file", {}) if r not in man["file"]
+    togli = [r for r in installato.get("file", {}) if r not in man["file"] and r not in altri
              and not _e_stagione(r) and not r.startswith("App telefono/")
              and os.path.isfile(os.path.join(inst, *r.split("/")))]
     return copia, togli, modello_locale, assenti
 
 
 def python_venv(inst, completo=True):
-    p = os.path.join(LOCALE, "venv", "Scripts", "python.exe")
-    if os.path.isfile(p) and (not completo or os.path.isdir(os.path.join(LOCALE, "venv", "Lib", "site-packages", "lightgbm"))):
+    sotto = ("Scripts", "python.exe") if WINDOWS else ("bin", "python3")
+    p = os.path.join(LOCALE, "venv", *sotto)
+    lgb = os.path.join(glob.escape(os.path.join(LOCALE, "venv")), *(("Lib",) if WINDOWS else ("lib", "python3*")), "site-packages", "lightgbm")
+    if os.path.isfile(p) and (not completo or glob.glob(lgb)):
         return p
-    p = os.path.join(inst, "dv4-vision-tracker", ".venv", "Scripts", "python.exe")
+    p = os.path.join(inst, "dv4-vision-tracker", ".venv", *sotto)
     return p if os.path.isfile(p) else None
 
 
@@ -1052,7 +1163,7 @@ def _applica_piano(inst, man, installato, copia, togli, modello_locale, scrivi_f
         except OSError:
             pass
 
-    inst_man = {k: v for k, v in man.items() if k != "_cartella"}
+    inst_man = _senza_interni(man)
     inst_man["file"] = dict(man["file"])
     for r in MODELLO:
         p = os.path.join(inst, *r.split("/"))
@@ -1115,6 +1226,7 @@ def aggiorna(repo=None, cartella=None, inst=None, si=False, avvio=False):
             return fallisci(str(e), silenzioso=avvio)
         if not man:
             return fallisci(f"Nessuna versione pubblicata su {val}.", silenzioso=avvio)
+        man = per_questo_pc(man, inst)
         if avvio and installato.get("versione", "") >= man["versione"] and not file_mancanti(inst, man):
             esito_ok_se_errore(f"SpikeLabs è aggiornato alla versione {man['versione']}.")
             return 0
@@ -1122,7 +1234,7 @@ def aggiorna(repo=None, cartella=None, inst=None, si=False, avvio=False):
             return fallisci("SpikeLabs è in esecuzione: chiuderlo con ⏻ Esci e ripetere.", silenzioso=avvio)
         copia, togli, modello_locale, _ = da_installare(inst, man, installato, cartella_file=None)
         if not copia and not togli:
-            scrivi_json(os.path.join(inst, "versione.json"), man)
+            scrivi_json(os.path.join(inst, "versione.json"), _senza_interni(man))
             salva_config(tipo="github", repo=val, installazione=inst)
             esito_ok_se_errore(f"SpikeLabs è aggiornato alla versione {man['versione']}.")
             if not avvio:
@@ -1229,6 +1341,7 @@ def aggiorna(repo=None, cartella=None, inst=None, si=False, avvio=False):
     man = leggi_json(os.path.join(val, "ultima.json"))
     if not man:
         return 1
+    man = per_questo_pc(man, inst)
     if avvio and installato.get("versione", "") >= man["versione"]:
         return 0
     if server_acceso():
@@ -1241,7 +1354,7 @@ def aggiorna(repo=None, cartella=None, inst=None, si=False, avvio=False):
         dom.avvisa("Aggiornamento SpikeLabs", f"Versione {man['versione']}: {len(assenti)} file non ancora sincronizzati.", True)
         return 1
     if not copia and not togli:
-        scrivi_json(os.path.join(inst, "versione.json"), man)
+        scrivi_json(os.path.join(inst, "versione.json"), _senza_interni(man))
         salva_config(tipo="cartella", cartella=val, installazione=inst)
         if not avvio:
             dom.avvisa("Aggiornamento SpikeLabs", f"SpikeLabs è già alla versione {man['versione']}.")
@@ -1314,7 +1427,12 @@ def ripristina(si=False, inst=None):
 
 def _riavvia_app(inst):
     bat = os.path.join(inst, "SpikeLabs.bat")
-    if os.path.isfile(bat):
+    if not WINDOWS:
+        sh = os.path.join(inst, "SpikeLabs.sh")
+        if os.path.isfile(sh):
+            subprocess.Popen(["bash", sh], cwd=inst, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL, start_new_session=True)
+    elif os.path.isfile(bat):
         subprocess.Popen(["cmd.exe", "/c", bat], cwd=inst, creationflags=NO_WINDOW)
 
 
@@ -1357,6 +1475,7 @@ def stato_api(controlla=False, inst=None):
             if man:
                 esito_ok_se_errore(f"Controllo riuscito: ultima versione {man.get('versione', '')}.")
                 out["ultimo_esito"] = leggi_json(ESITO_FILE)
+                man = per_questo_pc(man, inst)
                 copia, togli, mod, _ = da_installare(inst, man, loc)
                 out["remoto"] = {
                     "versione": man.get("versione", ""), "data": man.get("data", ""),
@@ -1370,6 +1489,7 @@ def stato_api(controlla=False, inst=None):
         else:
             man = leggi_json(os.path.join(val, "ultima.json")) if val else None
             if man:
+                man = per_questo_pc(man, inst)
                 copia, togli, mod, ass = da_installare(inst, man, loc, cartella_file=os.path.join(val, "file"))
                 out["remoto"] = {
                     "versione": man.get("versione", ""), "data": man.get("data", ""),

@@ -28,9 +28,8 @@ CONF = 0.25
 
 class Pose:
     def __init__(self):
-        import onnxruntime as ort
         import dispositivo
-        self.s = ort.InferenceSession(MODEL, providers=dispositivo.providers())
+        self.s = dispositivo.sessione(MODEL)
         self.name = self.s.get_inputs()[0].name
 
     def __call__(self, img):

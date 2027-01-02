@@ -1,12 +1,13 @@
 # Architettura
 
 ## Cartelle
-- `Aquila/` = radice (`percorsi.RADICE`). Dentro: `SpikeLabs.bat` (avvio), `strumenti/` (installazione, distribuzione, verifica), `dv4-studio/` (app), `dv4-vision-tracker/` (motore: lettore .dvw `dvw.py`, analisi video, modello, `sincronizza.py`, `percorsi.py`), `spikelabs-camera/` (app Android).
-- `%LOCALAPPDATA%\SpikeLabs` = `percorsi.LOCALE`, solo di questo PC, fuori da git/Drive: `venv`, `cache` (video convertiti, `codec.json`, `panchina/`, `live/hls`, `calibrazioni`), `pc.json` (`cartelle_video`), `telefono.json`, `overlay.json`, `condivisione.json`, `backup.json`, `aggiornamenti.json`, `cartelle_recenti.json`, `diario/`, `firma/` (chiave dell'APK, mai distribuita).
+- `Aquila/` = radice (`percorsi.RADICE`). Dentro: `SpikeLabs.bat` e `SpikeLabs.sh` (avvio su Windows e Linux), `strumenti/` (installazione, distribuzione, verifica), `dv4-studio/` (app), `dv4-vision-tracker/` (motore: lettore .dvw `dvw.py`, analisi video, modello, `sincronizza.py`, `percorsi.py`), `spikelabs-camera/` (app Android).
+- `%LOCALAPPDATA%\SpikeLabs` (Linux: `$XDG_DATA_HOME/SpikeLabs`, di norma `~/.local/share/SpikeLabs`) = `percorsi.LOCALE`, solo di questo PC, fuori da git/Drive: `venv`, `cache` (video convertiti, `codec.json`, `panchina/`, `live/hls`, `calibrazioni`), `pc.json` (`cartelle_video`), `telefono.json`, `overlay.json`, `condivisione.json`, `backup.json`, `aggiornamenti.json`, `cartelle_recenti.json`, `diario/`, `firma/` (chiave dell'APK, mai distribuita).
 
 ## Server (`studio.py`)
-- `ThreadingHTTPServer` della libreria standard, porta 8765 (`--port`, `--no-window`, `--partita <nome>`). Apre Chrome in modalità `--app` (`chrome_exe()`: stabile → Beta → Dev → Canary → registro; Edge se manca, anche in `EdgeCore\<ver>`).
-- Nessun watchdog: si spegne solo con POST `/api/esci` (pulsante ⏻ in `nav()`); `azione:"stato"` elenca cosa si interrompe, rifiuta con registrazione in corso/programmata o salvataggio della registrazione. Chiusura nel `finally` di `main`: telefono, Panchina (`PANCHINA.ferma()`), anteprima, condivisione.
+- `ThreadingHTTPServer` della libreria standard, porta 8765 (`--port`, `--no-window`, `--partita <nome>`). Apre Chrome in modalità `--app` (`chrome_exe()`: stabile → Beta → Dev → Canary → registro; Edge se manca, anche in `EdgeCore\<ver>`; su Linux `sistema.browser()`).
+- Differenze fra Windows e Linux in `dv4-vision-tracker/sistema.py`, importato da tutti i moduli: niente chiamate dirette a API di Windows senza il ramo Linux. Percorsi salvati con `C:\…` letti su Linux con `sistema.nativo`.
+- Nessun watchdog: si spegne solo con POST `/api/esci` (pulsante ⏻ in `nav()`); `azione:"stato"` elenca cosa si interrompe, rifiuta con registrazione in corso/programmata o salvataggio della registrazione. Chiusura nel `finally` di `main` (su Linux anche con SIGTERM): telefono, Panchina (`PANCHINA.ferma()`), anteprima, condivisione.
 - All'avvio: `riordina.py` (cartella per partita), `video.chiudi_processi_orfani()` (ffmpeg/cloudflared orfani di un SpikeLabs morto), condivisione rete se attiva, `diario` (`avvio`).
 - Origine: ogni GET e POST controlla `Host` (`_host_ok()`: solo localhost/127.0.0.1); i POST anche `Origin`. Altrimenti 403.
 - Salvataggio su un file cambiato nel frattempo = 409 `{errore, conflitto, versione}` (vedi `formato-dvw.md`).
@@ -39,7 +40,7 @@
 | `riordina.py` | sposta i file nella struttura a cartella per partita |
 | `calibra_web.py` | calibrazione del campo nel browser |
 | `posizioni.py` | posizioni dei giocatori da `persone_*.npz` |
-| `foglio_gara.py` + `foglio_gara.ps1` | immagini dell'Analisi dentro un Excel (Chrome headless + COM) |
+| `foglio_gara.py` + `foglio_gara.ps1` | immagini dell'Analisi dentro un Excel (Chrome headless + COM; solo Windows) |
 | `diario.py` | log strutturato |
 | `rete_telefono.ps1` | priorità di rete del tethering e regola firewall UDP 9710 |
 
@@ -60,7 +61,7 @@ Partite · Rilevazione (Rilevazione, Video) · Post-scout (Correzione e tempi, A
 `%LOCALAPPDATA%\SpikeLabs\diario\diario-AAAA-MM-GG.jsonl` (eventi, 14 giorni) + `server-…log` (stdout/stderr). `diario.evento(tipo, fonte, **dati)`. Server: `avvio`, `richiesta-lenta` (≥1 s, esclusi video), `http-errore` (4xx su `/api/*`), `errore`, `salvataggio` / `salvataggio-concorrente` / `salvataggio-errore` / `salvataggio-conflitto`, `ripristino-versione`, `backup` / `backup-errore`, `stato` ogni 5 min (anche Panchina/HLS; `cpu_proc` dal `psutil.Process` tenuto in `_proc`, `cpu_pc` dall'ultimo campione), `uscita`, `carico-pc` (`carico_pc(motivo)`: CPU di tutti i processi su 1 s, i 6 più pesanti, al massimo uno al minuto; chiamato da POST `/api/diario` quando arriva un `input-lento` ≥ 500 ms o una `pagina-ferma`). Pagina (`Diario` in `comune.js`): errori JS, `blocco` (LoAF ≥200 ms), `input-lento`, `api-lenta`, `api-errore`, `salvataggio` / `salvataggio-concorrente` / `salvataggio-errore`, `uscita-pagina` / `uscita-errore`, `video-attesa`, `stato`; contesto da Rilevazione e Post-scout (`Diario.contesto`). API POST/GET `/api/diario`, GET `/api/diario/eventi` (`n`, `tipo`), POST `/api/diario/pacchetto` (zip in Download), `/api/diario/apri`.
 
 ## Priorità dei processi
-Lavori in sottofondo a priorità sotto il normale (`SOTTOFONDO` = `NO_WINDOW` | `BELOW_NORMAL_PRIORITY_CLASS`, ereditata dai figli): conversione video e motore/addestramento (`studio.py`, `sincronizza.py`, analisi video lanciata da `pannello.DETACHED` del motore), esportazione dei montaggi (`montaggio._esegui`), unione delle parti a registrazione finita (`video.py`). Cattura, diretta HLS, telefono e Panchina restano a priorità normale. Con il PC carico Chrome (Rilevazione, Post-scout) e la registrazione vengono prima; senza contesa i lavori vanno alla stessa velocità.
+Lavori in sottofondo a priorità sotto il normale (`SOTTOFONDO` = `NO_WINDOW` | `BELOW_NORMAL_PRIORITY_CLASS`, ereditata dai figli): conversione video e motore/addestramento (`studio.py`, `sincronizza.py`, analisi video lanciata da `pannello`, con `sistema.basso`/`staccato`; su Linux `nice`), esportazione dei montaggi (`montaggio._esegui`), unione delle parti a registrazione finita (`video.py`). Cattura, diretta HLS, telefono e Panchina restano a priorità normale. Con il PC carico Chrome (Rilevazione, Post-scout) e la registrazione vengono prima; senza contesa i lavori vanno alla stessa velocità.
 
 ## Copia di sicurezza (`backup.py`)
 - Uno zip al giorno `SpikeLabs-<PC>-AAAA-MM-GG.zip`: stagioni (scout, corretti, sync, `.bak`, squadre, salvati; esclusi video, `versioni/`, temporanei, file oltre 50 MB), file di configurazione, `partite.json`, calibrazioni e `.dvw`/`.json` di addestramento. Dentro `LEGGIMI.txt` con il ripristino.

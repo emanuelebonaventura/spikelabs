@@ -1,4 +1,4 @@
-"""Palla con i modelli VballNet (asigatchov, licenza MIT) in ONNX (DirectML o CPU, vedi dispositivo.py).
+"""Palla con i modelli VballNet (asigatchov, licenza MIT) (scheda video o CPU, vedi dispositivo.py).
 
 I modelli guardano 9 fotogrammi consecutivi in scala di grigi e danno, per
 ognuno, dove si trova la palla. Due famiglie:
@@ -12,6 +12,7 @@ import os
 import cv2
 import numpy as np
 
+from persone import ZERO_UNO
 from verita import HERE
 
 MODELS_DIR = os.path.join(HERE, "esterni", "fast-volleyball-tracking-inference", "models")
@@ -25,10 +26,8 @@ SEQ = 9
 
 class BallModel:
     def __init__(self, name="GridV3", threshold=0.5):
-        import onnxruntime as ort
-        path = os.path.join(MODELS_DIR, MODELS[name])
         import dispositivo
-        self.sess = ort.InferenceSession(path, providers=dispositivo.providers())
+        self.sess = dispositivo.sessione(os.path.join(MODELS_DIR, MODELS[name]))
         inp, out = self.sess.get_inputs()[0], self.sess.get_outputs()[0]
         self.in_name = inp.name
         self.h, self.w = inp.shape[2], inp.shape[3]
@@ -39,7 +38,7 @@ class BallModel:
 
     def prep(self, frame):
         g = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-        return cv2.resize(g, (self.w, self.h), interpolation=cv2.INTER_AREA).astype(np.float32) / 255.0
+        return cv2.LUT(cv2.resize(g, (self.w, self.h), interpolation=cv2.INTER_AREA), ZERO_UNO)
 
     def run(self, clip, frame_w, frame_h):
         """clip: 9 fotogrammi già preparati. Ritorna 9 righe [visibile, x, y, conf] in pixel del video."""

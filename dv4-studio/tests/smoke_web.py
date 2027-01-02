@@ -357,6 +357,7 @@ def main():
     finally:
         srv.shutdown()
         srv.server_close()
+        studio.telefono.TELEFONO.disattiva()     # aperto dalle pagine: altrimenti i suoi ffmpeg restano accesi
         if _DIARIO_TMP:
             shutil.rmtree(_DIARIO_TMP, ignore_errors=True)
 
